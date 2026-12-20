@@ -3,8 +3,9 @@
 Writes <TB_WORK>/build/kit/team-builder.html, one self-contained page (data and Python sources inlined; Pyodide is
 loaded from the jsDelivr CDN). Open it in a browser, no server needed. TB_WORK defaults to dist/ at the repository root.
 
-Optional inputs, left out of the repository (see tools/team-builder/local/README.md):
-  local/pve.json      PvE enemy stats for the Cairos / Dimension Hole / raid pickers (without it, type boss stats by hand)
+Inputs beside this file: app.html (the page template) and pve.json (PvE enemy and boss stats for the Cairos,
+Dimension Hole and raid pickers, from SWGT). Optional, left out of the repository (see local/README.md):
+  local/pve.json      overrides pve.json
   local/logged.json   logged reference teams for the "logged teams" picker
   TB_PYODIDE=<folder> a local Pyodide runtime: also builds the artifact variant that carries its own runtime
 """
@@ -17,10 +18,12 @@ src = os.environ.get('TB_SRC', os.path.join(HERE, 'app.html'))
 os.makedirs(W + '/test', exist_ok=True)
 html = open(src, encoding='utf-8').read()
 sys.path.insert(0, S)
-def _optional(name):
-    p = os.path.join(HERE, 'local', name)
-    return json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
-_pve = _optional('pve.json')
+def _optional(name, fallback=None):
+    for p in (os.path.join(HERE, 'local', name), fallback):
+        if p and os.path.exists(p):
+            return json.load(open(p, encoding='utf-8'))
+    return {}
+_pve = _optional('pve.json', os.path.join(HERE, 'pve.json'))
 for _c in _pve.values():
     for _d in _c.values():
         for _st in _d.values():

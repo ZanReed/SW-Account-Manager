@@ -13,7 +13,7 @@ Not affiliated with or endorsed by Com2uS. Summoners War is a trademark of Com2u
 | `tools/atb_sim.py` | Attack bar / turn order simulator (fills, boosts, speed buffs, cooldowns, overfill). |
 | `tools/sw_html.py` | HTML pages for the review and team reports. |
 | `tools/swarfarm_update.py` | Refreshes monster data from SWARFARM for new monsters or balance patches, politely rate-limited. |
-| `tools/team-builder/` | The browser app: `app.html` is the page template, `build.py` inlines the Python tools and data into one page that runs them with Pyodide. |
+| `tools/team-builder/` | The browser app: `app.html` is the page template, `build.py` inlines the Python tools and data into one page that runs them with Pyodide. `pve.json` holds enemy and boss stats (HP, DEF, speed, RES, element, passives) for every wave of the Cairos dungeons at Abyss Hard, Dimension Hole and rift raids. |
 | `tools/monster-data.json.gz`, `tools/team-data.json.gz` | Monster base stats, skills, skill-ups and leader skills, built from SWARFARM. |
 | `tests/` | Regression tests, a synthetic export fixture and a browser smoke test. |
 | `RULES.md` | The rune and game rules the tools follow, in plain words. |
@@ -72,7 +72,7 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - Monster and skill data: [SWARFARM](https://swarfarm.com) (bestiary API). Thank you to the SWARFARM team.
 - Export format: [SWEX](https://github.com/Xzandro/sw-exporter) by Xzandro.
 - With thanks to MozesSW and jx9, whose videos and guides taught much of the game knowledge behind these rules. The rules here are restated in our own words; any mistakes are ours.
-- Speed tick and damage checks were compared against SWGT and swcalc.cz.
+- PvE enemy and boss stats (`tools/team-builder/pve.json`): from [SWGT](https://swgt.io). Speed tick and damage checks were compared against SWGT and swcalc.cz.
 
 ## License
 
