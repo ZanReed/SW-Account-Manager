@@ -63,6 +63,23 @@ node tests/page_smoke.mjs
 
 CI runs the Python tests and the browser smoke test on every pull request.
 
+## For site owners
+
+This is a free, community-maintained engine, built to work alongside the sites the community already relies on
+(SWARFARM, SWGT, swcalc.cz and others) rather than to replace them. It holds no database of its own beyond the monster
+data it needs to calculate. The data, logs and rankings those sites collect stay theirs.
+
+If you run one of those sites, you're welcome to plug the engine into your own data: run the review or optimizer on
+your users' uploads, feed it your enemy stats or logged teams, or build premium features on top. The MIT license
+allows all of that. Issues and pull requests that make integration easier are very welcome, for example a cleaner
+input format or a hook for your data.
+
+**Fetching data politely.** The only network access in the tools is `tools/swarfarm_update.py`. It looks up only
+monsters missing from the bundled data, or ones a balance patch changed, at one request every 1.5 seconds with a hard
+cap of 50 requests per run, a generic User-Agent, and it stops on errors. Please keep any data fetching you add at least
+that light: prefer a site's official API or export, cache what you fetch, and never pull a site's data wholesale to
+rebuild what it offers.
+
 ## Contributing
 
 Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
