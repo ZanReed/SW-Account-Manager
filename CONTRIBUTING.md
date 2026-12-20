@@ -1,0 +1,18 @@
+# Contributing
+
+Thanks for helping. A few things keep the tools trustworthy for everyone:
+
+1. **Run the tests before you open a pull request.** `python tests/test_rune_builder.py` and
+   `python tests/test_fixture.py`. CI runs them, plus the browser smoke test, on every pull request.
+2. **Never commit a real SWEX export** or anything with a player's name, wizard id or guild. Use
+   `tests/fixtures/synthetic-export.json`, or extend `tests/make_fixture.py` (then run it and commit both).
+3. **Back mechanics with a source.** When you change how the game is modeled (damage, speed, a boss passive),
+   say in the pull request where the number comes from (in-game text, a damage log, a calculator you checked against),
+   and add a check to `tests/test_rune_builder.py` with the expected value.
+4. **Write rules in your own words.** Don't paste text from guides or videos; restate the mechanic and credit
+   the source.
+5. **Keep the attack bar model in sync.** `team_optimizer.py` carries a copy of `atb_sim.py`'s model; a test fails if
+   they drift apart. Change both.
+6. **Rebuild the page after changing the tools.** The browser app inlines `team_optimizer.py`, `sw_review.py`,
+   `sw_html.py` and the data: `python tools/team-builder/build.py`.
+7. Judgment numbers (cut-offs, weights) belong in the `SETTINGS` tables, not hard-coded, so users can change them.

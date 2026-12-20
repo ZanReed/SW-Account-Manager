@@ -1,0 +1,49 @@
+// Browser smoke test for the built team builder page (dist/build/kit/team-builder.html).
+//
+//   python tools/team-builder/build.py && node tests/page_smoke.mjs
+//
+// Loads the page in headless Chromium, loads the synthetic export, runs a quick optimize of the example team and
+// checks that a report comes back with no page errors. Pyodide comes from the CDN; set PYODIDE_BASE to a local
+// copy (a URL ending in /) to run offline.
+import { chromium } from 'playwright';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+let html = readFileSync(join(root, 'dist/build/kit/team-builder.html'), 'utf8');
+if (process.env.PYODIDE_BASE) html = html.replace(/\/\*BASES\*\/\[[^\]]*\]/, JSON.stringify([process.env.PYODIDE_BASE]));
+// served over http: a module worker made from a blob cannot start on a file:// page
+const server = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(html); });
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+
+const fails = [];
+const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || !detail ? '' : ': ' + detail}`); if (!ok) fails.push(name); };
+
+const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+const errors = [];
+page.on('pageerror', e => errors.push(e.message));
+if (process.env.DEBUG) { page.on('console', m => console.log('console:', m.text().slice(0, 300))); page.on('worker', w => w.on('console', m => console.log('worker:', m.text().slice(0, 300)))); }
+await page.goto(`http://127.0.0.1:${server.address().port}/`);
+await page.waitForFunction(() => document.querySelectorAll('.unit').length === 3, null, { timeout: 30000 });
+check('page: example team shows three monsters', true);
+
+await page.setInputFiles('#file', join(root, 'tests/fixtures/synthetic-export.json'));
+await page.waitForFunction(() => ['ok', 'err'].includes(document.getElementById('expinfo').className), null, { timeout: 30000 });
+check('page: the synthetic export loads', await page.$eval('#expinfo', e => e.className) === 'ok', await page.$eval('#expinfo', e => e.textContent));
+
+await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
+await page.click('#run');
+await page.waitForTimeout(500);
+await page.waitForFunction(() => document.getElementById('cancel').hidden, null, { timeout: 600000 });
+const status = await page.$eval('#status', e => e.textContent);
+const frame = page.frames().find(f => f !== page.mainFrame());
+const report = frame ? await frame.evaluate(() => document.body.innerText) : '';
+check('page: optimize finishes with a report', report.includes('Bernard') && report.includes('Julie'), status);
+check('page: no page errors', errors.length === 0, errors.join(' | ').slice(0, 300));
+
+await browser.close(); server.close();
+console.log(`\n${fails.length ? fails.length + ' FAILED: ' + fails.join('; ') : 'ALL PASSED'}`);
+process.exit(fails.length ? 1 : 0);

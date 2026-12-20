@@ -1,0 +1,137 @@
+# Rules the tools follow
+
+This is the rulebook behind `sw_review.py` and `team_optimizer.py`, in plain words. Where a rule is a number you might
+disagree with, it is a setting (`python tools/sw_review.py --list-settings`, or the "settings" key of a team file).
+Game mechanics here are restated in our own words; see the credits in the README.
+
+## 1. Judging a rune box
+
+**Your account sets the standard.** Runes are judged against the runes the account actually uses, slot by slot, not
+against a universal bar.
+
+What counts as in use:
+- Runes saved in decks, arena defense, siege defense and RTA (World Arena) rune builds.
+- Favorited World Arena units and their runes.
+- A unit wearing fewer than 6 runes is not really used: its runes count as spare unless a saved deck or RTA build
+  uses them.
+- The rune box itself is partly storage and says nothing about use.
+- A locked rune is a soft keep: flagged for a look, never told to sell. Locks can be out of date.
+
+Default verdict lines:
+- **Good spare**: at or above the in-use median efficiency for its slot, or 18+ speed.
+- **Likely sell**: finished (+12 or more), below the bottom 10% of in-use runes for its slot, and under 12 speed.
+
+**Always sell**
+- Slot 2 with a flat HP / ATK / DEF main stat.
+- A finished slot 4 or 6 with a flat main stat, unless it has 24+ speed.
+- A finished slot 1 / 3 / 5 with none of SPD, CR or HP% (Rage, Blade and Fatal are judged on damage rolls instead).
+- 5-star and lower runes.
+- Fatal with an HP% or DEF% main stat.
+- Weak sets (Focus, Enhance, Tolerance, Determination, Accuracy) under 18 speed. Strong accounts often keep nothing
+  under 24 speed for these.
+
+## 2. Efficiency and rune score
+
+Efficiency follows the common SWGT-style formula: each substat as a share of its max roll, the main stat by grade,
+divided by 2.8. Flat HP / ATK / DEF substats count at half weight.
+
+- **Current**: as the rune stands, gems and grinds included.
+- **Max (rolls)**: current + 0.2 for each upgrade roll left before +12.
+- **Max Hero / Max Legend**: every grindable line at that grade's max grind and an existing gem raised to that grade's
+  max gem (no new gem is invented). Ancient runes use the bigger ancient gem and grind ranges. Their starting rolls
+  are bigger too, but their upgrade rolls are normal size.
+- **With held grinds**: the best grindstone you actually own for each line (set-specific, Immemorial fits any set,
+  ancient runes need ancient materials), at the middle of its range, only where it beats the current grind.
+
+**Rune score**, for sorting sell candidates:
+
+```
+ROUND(((HP% + ATK% + DEF% + ACC% + RES%) / 40 + (SPD + CR) / 30 + CD / 35
+       + HP / 1875 * 0.35 + (ATK + DEF) / 100 * 0.35) * 100)
+```
+
+(flat HP, ATK, DEF are flat substat values; % stats are substat percentages.)
+
+## 3. What stats are worth
+
+- Grindable stats (SPD, HP%, ATK%, DEF%) are the most valuable substats.
+- Among the rest, CR, ACC and RES are high value.
+- CD is worth much less outside damage dealers, since it needs CR and scales off other stats. CD substats count at
+  half weight on every set except the damage sets. A slot 4 CD main stat counts in full. CD counts in full on runes
+  worn by a main damage dealer, whatever the set.
+- CR benchmarks: 70 for a working bruiser, 85 for a sure crit with element advantage, 100 for endgame RTA and nukers.
+- Bombs can't crit: CR and CD do nothing for bomb damage. There are no crushing hits.
+- Stat-granting passives and HP-scaling skills use the unit's base stats, not its runed totals.
+- In RTA, DEF counts at 38.5% when scoring bulk (a DEF% roll is worth about 0.9 of an HP% roll). Units whose skills
+  scale on DEF keep full DEF value.
+
+## 4. Sets
+
+- **Intangible** is premium: it can stand in for any set, so it is weighed against every set. One per build. It
+  completes a set only when it is the build's only broken set (4 Fatal + 1 Blade + 1 Intangible completes Blade;
+  3 Blade + 1 Guard + 1 Will + 1 Intangible completes nothing).
+- **Damage sets** (Rage, Blade, Fatal, Swift, Vampire) want CR, CD, ATK%, ACC and SPD; flat ATK is fine. CD keeps full
+  value. Fatal does not pair with HP% or DEF%. Fatal and Swift suit bombers (ATK, ACC, some speed). Swift also serves
+  speed supports, so a Swift rune is kept if it works either way.
+- **HP / DEF-scaling damage dealers** are built as bruisers even in RTA: about +20k bonus HP for DEF scalers, more for
+  HP scalers. Their runes are judged as tank runes with some damage on top, CD at half weight.
+- **Fight** (and Determination, Enhance) works like a leader skill: every completed set applies to the whole team and
+  stacks. Fight is farmed to need: having no spare Fight is normal, not a gap.
+
+**Reappraisal bases** (kept even when they look weak): Legend original grade only, sets Violent / Will / Swift /
+Despair, innate CR or ACC (RES maybe). Never a SPD innate (SPD is better as a grindable substat). Intangible can't be
+reappraised.
+
+**Slot 2 SPD runes** are good with many grindable lines, or with strong rolls (about 2.5+) into CR, ACC or RES,
+compared against the slot 2 SPD runes in use at their max grind potential.
+
+## 5. Gems and grinds
+
+- A rune in use is a gem/grind candidate when it is under 100% now but reaches 100% at Max Hero or Max Legend.
+- "Gem out" a dead line on a finished, ungemmed rune (a flat stat, or CD outside damage sets).
+- "Regem" when a Legend gem would add about 3% efficiency or more. Regemming a line to the same stat keeps its grind.
+- Grinding or gemming speed on a rune shared by speed-tuned decks changes every one of those tunes: the review warns.
+
+## 6. Accuracy, resistance and glancing
+
+- A debuff lands if the skill's chance procs and then beats resistance: resist chance = max(15%, target RES - ACC).
+  RES caps at 100%, so 85% ACC is the useful maximum.
+- A glancing hit stops debuffs and attack bar reduction, except Despair's stun, whose chance is halved instead.
+- Only non-damaging skills can't glance. Strips and cooldown resets never fail to a glance.
+
+## 7. Speed and turn order
+
+- Combat speed = base + rune speed + base x (lead + tower + Swift). Tick brackets at 7% per tick: 6 ticks = 239,
+  5 = 286, 4 = 358, 3 = 477.
+- Speed buff % = 30% x (1 + Speed Increasing Effect %), cut to a whole number. The buffed speed itself is not rounded
+  for turn order.
+- Towers apply in RTA too, speed totem included.
+- RTA speed leads aren't guaranteed (bans, leader pick): a team must move in the planned order with towers only and
+  with towers plus its lead.
+- The attack bar simulator gives each monster one move per tick; a fill goes to the lowest-bar ally (whole-percent
+  compare, ties to the later slot); overfill above 100% moves first.
+
+## 8. PvE speed teams
+
+- A team works only if every planned kill happens on your builds. A missed kill is a miss, not "close enough".
+- Damage varies about +-3% on a bell curve; a one-shot must survive the low roll (expected x 0.97 >= enemy HP).
+  Multi-hit chains roll each hit separately.
+- A team passes at 99%+ reliability. Then the optimizer hunts held grinds, gems and swaps that lower the fail chance.
+- If an opening AoE leaves clean-up to another AoE, it must take over 70% of each enemy's HP.
+- Random and multi-move kills are checked in the worst case (every pull and attack order), never on averages.
+- Enemies should never move in a good speed team. A crystal turn in Giants is a failed run.
+- Content bonuses on top of max buildings: 41% ATK and 20% HP/DEF base, 46/25 in Cairos, 46/40 in guild content.
+- Boss passives the optimizer models: Giants golems' damage reduction under 50% HP (checked between hits of a
+  multi-hit skill) and Fend Off counters; Necropolis reflect and Soul Barrier; Spiritual Realm halved CR; Steel
+  Fortress Steel Will; and others listed in `team_optimizer.py` (`target` keys).
+
+## 9. Artifacts and relics
+
+- Artifact lines are scored as the sum of all lines, not the best single line. Additional damage lines ignore DEF
+  for the added part; units that deal damage mainly through artifacts get artifacts picked for that.
+- ATK relics go only on units dealing ATK-based damage. Supports and tanks get HP relics.
+
+## 10. Data
+
+- Monster and skill data: SWARFARM. `swarfarm_update.py` refreshes only what changed.
+- Box space and rune economy are the player's call; the tools don't weigh them.
