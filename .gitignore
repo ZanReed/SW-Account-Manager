@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+node_modules/
+package-lock.json
+dist/
+rune-review-output/
+team-optimizer-output/
+# local-only data for the team builder (not redistributable)
+tools/team-builder/local/*.json
+tools/team-builder/pyodide-runtime/
+# never commit real exports
+*export*.json
+!tests/fixtures/synthetic-export.json

@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""End-to-end checks on the synthetic export (tests/fixtures/synthetic-export.json, made by make_fixture.py).
+
+    python tests/test_fixture.py
+
+They don't pin exact numbers (the runes are random); they check that a review and a team build run start to
+finish and obey the rules every result must keep: every rune gets a verdict, a build has six runes in six slots,
+no rune is used twice in one team, at most one Intangible rune per build, and the HTML pages are written.
+"""
+import json, os, subprocess, sys, tempfile
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLS = os.path.join(ROOT, 'tools')
+sys.path.insert(0, TOOLS)
+import sw_review as R
+import team_optimizer as T
+
+FIX = os.path.join(ROOT, 'tests', 'fixtures', 'synthetic-export.json')
+FAILS = []
+
+
+def check(name, ok, detail=''):
+    print(f"{'ok  ' if ok else 'FAIL'} {name}" + (f': {detail}' if detail and not ok else ''))
+    if not ok:
+        FAILS.append(name)
+
+
+D = json.load(open(FIX, encoding='utf-8'))
+n_runes = len(D['runes']) + sum(len(u.get('runes', [])) for u in D['unit_list'])
+
+# ---- rune review, through the command line as a user runs it
+with tempfile.TemporaryDirectory() as out:
+    r = subprocess.run([sys.executable, os.path.join(TOOLS, 'sw_review.py'), FIX, '--offline', '--out', out],
+                       capture_output=True, text=True)
+    check('review: exits cleanly', r.returncode == 0, r.stderr[-500:])
+    files = set(os.listdir(out)) if r.returncode == 0 else set()
+    for f in ('rune-review.html', 'summary.md', 'rune-verdicts.csv', 'gem-grind-targets.csv', 'artifact-verdicts.csv'):
+        check(f'review: writes {f}', f in files)
+    if 'rune-verdicts.csv' in files:
+        import csv
+        rows = list(csv.DictReader(open(os.path.join(out, 'rune-verdicts.csv'), encoding='utf-8')))
+        check('review: one row per rune', len(rows) == n_runes, f'{len(rows)} rows for {n_runes} runes')
+        vcol = next((k for k in rows[0] if k.lower() == 'verdict'), None) if rows else None
+        check('review: every rune has a verdict', vcol is not None and all(x[vcol] for x in rows))
+    if 'rune-review.html' in files:
+        page = open(os.path.join(out, 'rune-review.html'), encoding='utf-8').read()
+        check('review: HTML page is a full document', page.lstrip().lower().startswith('<!doctype html') and '</html>' in page)
+
+# ---- the review object itself
+rv = R.Review(json.loads(json.dumps(D)), R.load_monsters(os.path.join(TOOLS, 'monster-data.json.gz')))
+rv.runes(); rv.artifacts()
+check('review: saved decks count as in use', len(rv.used) > 0)
+
+# ---- team optimizer: the example siege team (Bernard / Julie / Galleon) on the quick search
+DATA = T.load_data(None, FIX)
+T.beam.__defaults__ = (200, 40, 8000)
+units, ctx, checks, notes = T.optimise(json.loads(json.dumps(T.EXAMPLE)), T.Account(D), DATA, log=lambda *a: None)
+check('team: builds all three units', len(units) == 3, str(len(units)))
+seen = set()
+for u in units:
+    res = u.result
+    runes = res['runes']
+    check(f'team: {u.name} has six runes', len(runes) == 6, str(len(runes)))
+    check(f'team: {u.name} has one rune per slot', sorted(r_['slot'] for r_ in runes) == [1, 2, 3, 4, 5, 6])
+    check(f'team: {u.name} wears at most one Intangible rune', sum(1 for r_ in runes if r_['set'] in (25, 'Intangible')) <= 1)
+    ids = {r_['id'] for r_ in runes}
+    check(f'team: {u.name} shares no rune with a teammate', not (ids & seen))
+    seen |= ids
+    check(f'team: {u.name} has a positive score', res['score'] > 0, str(res['score']))
+bern = next(u for u in units if u.name == 'Bernard')
+check('team: the speed unit is faster than base speed', bern.result['spd'] > bern.m['spd'], str(bern.result['spd']))
+
+print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
+sys.exit(1 if FAILS else 0)

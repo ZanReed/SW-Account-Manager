@@ -1,0 +1,166 @@
+"""Turn-order simulator with attack bar effects (fills, team boosts, speed buffs, cooldowns, overfill).
+
+Rules (Zan 2026-12-10/11; same model as team_optimizer.simulate, which matches SWGT's tick tables):
+- Everyone starts at 0%. Each tick every unit gains tick% x combat SPD (x speed buff, unrounded; dungeons/arena/siege 7%,
+  raids 4.5%, RTA 1.5%). When one or more bars reach 100%, the highest bar moves (overfill past 100% is kept, so an
+  ally at 104% moves before a unit filled to 100%); ties go to the player's side, then higher SPD, then list order.
+  The mover's bar is set to 0, then its skill's effects apply. Then the next tick: one move per tick (after every
+  turn everyone gains a tick), so a unit already over 100% still waits for the tick after the current move.
+- Fill skills (Teon / Light, Water Garuda / Konamiya "Resurge", Dova S2, Wind Nezuko S3, Wind Vermilion Bird Dancer S3):
+  +100% attack bar to the ally with the LOWEST bar, never the user itself. Dova's S2 also speed-buffs that ally.
+- Team boosts ("Increase ATB" on all allies, e.g. Bernard S3 30% x skill-ups 1.15 = 34.5%) and self boosts.
+- Team speed buff (Bernard S3, 2 turns): +floor(30 x (1 + receiver's SPD UP effect)) + floor(30 x team buff effect) %,
+  e.g. Miriam in the team adds 35% effect -> +40%. A buff counts down at the end of each of the receiver's turns, except
+  the turn in which it was given to itself.
+- Cooldowns: a skill with cooldown N (after "Cooltime Turn -1" skill-ups, max skills assumed) can be used again N own
+  turns later (used on turn t, ready on turn t+N).
+- Passives that speed-buff the unit itself (Agrius) apply on every one of its turns.
+- Checked against the source code of SWGT's Speed Tick Bracket Calculator and of swcalc.cz's speed tuner (2026-12-11): one
+  move per tick, highest bar at or above 100% moves, mover's bar to 0, its effects apply, then everyone gains the tick;
+  swcalc compares "lowest bar" in whole percent and breaks ties toward the later slot; a speed buff counts down at the
+  start of the receiver's turn (same timing as here).
+- AI: fill/boost skills are used whenever available (Zan: Garuda always uses S2 when it can, on the lowest-bar ally);
+  otherwise the highest-numbered available active skill. Override per unit with "ai": [3, 1] (slots in priority order).
+- Additional Turn (e.g. Talia S2): the unit moves again right away.
+- Enemies only race for turns (their skills are not modelled).
+
+Usage:
+  python atb_sim.py plan.json [--data team-data.json.gz]
+plan.json:
+  {"tick": 0.07, "team_buff_effect": {"spd": 0},
+   "units": [{"name": "Agrius", "spd": 280, "spd_up_effect": 17}, {"name": "Teon", "spd": 305}, ...],
+   "enemies": [{"name": "Boss", "spd": 163}], "turns": 12}
+  Unit keys: name (as in the monster data), optional element / awaken, spd (combat SPD, with lead and tower),
+  spd_up_effect (artifact Speed Increasing Effect %), ai (skill slot priority), bar (starting attack bar %, default 0), skills (override: list of
+  {"slot", "cd", "fill", "team_atb", "self_atb", "team_spd", "target_spd", "extra_turn"}).
+"""
+import argparse, gzip, json, math, os, re, sys
+
+def buff_pct(base, effect_pct=0, team_pct=0):
+    return math.floor(base * (1 + effect_pct / 100) + 1e-9) + math.floor(base * team_pct / 100 + 1e-9)
+
+def skill_effects(s):
+    """Attack-bar-relevant effects of one skill, from SWARFARM effects [name, chance, qty, aoe, self]."""
+    mult = sum(float(x) for u in s.get('ups', []) for x in re.findall(r'Attack Bar Recovery[^+]*\+(\d+)%', u)) / 100
+    cd = s.get('cd')
+    if cd: cd = cd - sum(1 for u in s.get('ups', []) if 'Cooltime Turn -1' in u)
+    e = dict(slot=s['slot'], name=s.get('name', ''), cd=cd or 0, fill=0, team_atb=0, self_atb=0, team_spd=0, target_spd=0,
+             self_spd=0, extra_turn=False, passive='(Passive)' in s.get('name', ''))
+    for nm, ch, qty, aoe, selfe in s.get('eff', []):
+        if nm == 'Increase ATB':
+            if selfe: e['self_atb'] = max(e['self_atb'], qty * (1 + mult))
+            elif aoe: e['team_atb'] = max(e['team_atb'], qty * (1 + mult))
+            else: e['fill'] = 100 if qty in (0, 100) else qty * (1 + mult)
+        elif nm == 'Increase ATK SPD':
+            if aoe: e['team_spd'] = qty or 2
+            elif selfe: e['self_spd'] = qty or 1
+            else: e['target_spd'] = qty or 2
+        elif nm == 'Additional Turn' and selfe:
+            e['extra_turn'] = True
+    return e
+
+def find_monster(data, name, element=None, awaken=None):
+    c = [m for m in data.values() if isinstance(m, dict) and m.get('name', '').lower() == name.lower()
+         and (element is None or m.get('element', '').lower() == element.lower())
+         and (awaken is None or m.get('awaken') == awaken)]
+    if not c: sys.exit(f'{name}: not in the monster data (check name / element / awaken)')
+    # prefer the version with an attack bar skill, then the highest awakening
+    c.sort(key=lambda m: (any(skill_effects(s)['fill'] or skill_effects(s)['team_atb'] for s in m['skills']), m.get('awaken') or 0), reverse=True)
+    return c[0]
+
+def simulate_plan(plan, data=None, log=None):
+    tick = plan.get('tick', 0.07); team_eff = (plan.get('team_buff_effect') or {}).get('spd', 0)
+    U = []
+    for i, u in enumerate(plan['units']):
+        if u.get('skills'):
+            sk = [dict(dict(slot=0, name='', cd=0, fill=0, team_atb=0, self_atb=0, team_spd=0, target_spd=0, self_spd=0,
+                            extra_turn=False, passive=False), **x) for x in u['skills']]
+        else:
+            m = find_monster(data, u['name'], u.get('element'), u.get('awaken'))
+            sk = [skill_effects(s) for s in m['skills']]
+        every = [s for s in sk if s['passive'] and s['self_spd']]   # e.g. Agrius: speed buff on himself every turn
+        sk = [s for s in sk if not s['passive']]
+        U.append(dict(name=u.get('label', u['name']), side='A', spd=u['spd'], eff=u.get('spd_up_effect', 0), bar=float(u.get('bar', 0)), buff=0,
+                      buff_self_new=False, skills=sk, cdleft={s['slot']: int((u.get('cd_start') or {}).get(s['slot'], 0)) for s in sk}, ai=u.get('ai'), order=i,
+                      every_spd=max([s['self_spd'] for s in every] + [u.get('self_spd_every_turn', 0)])))
+    for j, e in enumerate(plan.get('enemies', [])):
+        U.append(dict(name=e.get('name', f'Enemy{j + 1}'), side='E', spd=e['spd'], eff=0, bar=0.0, buff=0, buff_self_new=False,
+                      skills=[], cdleft={}, ai=None, order=100 + j, every_spd=0))
+    allies = [u for u in U if u['side'] == 'A']
+    def eff_spd(u):
+        return u['spd'] * (1 + buff_pct(30, u['eff'], team_eff) / 100) if u['buff'] > 0 else u['spd']
+    def pick(u):
+        ready = [s for s in u['skills'] if u['cdleft'][s['slot']] <= 0]
+        if not ready: return None
+        if u['ai']:
+            for sl in u['ai']:
+                for s in ready:
+                    if s['slot'] == sl: return s
+        atb = [s for s in ready if s['fill'] or s['team_atb']]
+        if atb: return max(atb, key=lambda s: s['slot'])
+        return max(ready, key=lambda s: s['slot'])
+    seq = []; turns = plan.get('turns', 12); ticks = 0
+    while len(seq) < turns and ticks < 100000:
+        ticks += 1
+        for u in U: u['bar'] += tick * 100 * eff_spd(u) / 100
+        for _once in (1,):   # one move per tick: after every turn, everyone gains a tick (Zan's ATB guide; matches SWGT)
+            ready = [u for u in U if u['bar'] >= 100]
+            if not ready or len(seq) >= turns: break
+            mover = max(ready, key=lambda u: (round(u['bar'], 9), u['side'] == 'A', u['spd'], -u['order']))
+            extra = True
+            while extra and len(seq) < turns:
+                extra = False
+                bars_before = {u['name']: round(u['bar'], 2) for u in U}
+                mover['bar'] = 0.0
+                s = pick(mover) if mover['side'] == 'A' else None
+                note = []
+                if s:
+                    if s['cd']: mover['cdleft'][s['slot']] = s['cd']
+                    if s['fill']:
+                        cand = [a for a in allies if a is not mover]
+                        if cand:
+                            tgt = min(cand, key=lambda a: (math.trunc(a['bar'] + 1e-9), -a['order']))   # swcalc: whole %, tie -> later slot
+                            tgt['bar'] += s['fill']; note.append(f"fills {tgt['name']} +{s['fill']:g}% -> {tgt['bar']:.1f}%")
+                            if s['target_spd']: tgt['buff'] = max(tgt['buff'], s['target_spd']); note.append(f"SPD buff on {tgt['name']}")
+                    if s['team_atb']:
+                        for a in allies:
+                            if a is not mover: a['bar'] += s['team_atb']
+                        note.append(f"team +{s['team_atb']:g}% ATB")
+                    if s['team_spd']:
+                        for a in allies:
+                            a['buff'] = max(a['buff'], s['team_spd'])
+                        mover['buff_self_new'] = True; note.append('team SPD buff')
+                    if s['self_spd']:
+                        mover['buff'] = max(mover['buff'], s['self_spd']); mover['buff_self_new'] = True
+                    if s['self_atb']: mover['bar'] += s['self_atb']; note.append(f"self +{s['self_atb']:g}% ATB")
+                    extra = s['extra_turn']
+                if mover.get('every_spd'):
+                    mover['buff'] = max(mover['buff'], mover['every_spd']); mover['buff_self_new'] = True; note.append('self SPD buff (passive)')
+                seq.append(dict(n=len(seq) + 1, name=mover['name'], side=mover['side'], skill=s['slot'] if s else None,
+                                skill_name=s['name'] if s else '', notes='; '.join(note), bars=bars_before))
+                # end of turn: cooldowns and own buff count down
+                if mover['buff'] > 0 and not mover['buff_self_new']: mover['buff'] -= 1
+                mover['buff_self_new'] = False
+                for k in list(mover['cdleft']):
+                    if s and k == s['slot']: continue
+                    if mover['cdleft'][k] > 0: mover['cdleft'][k] -= 1
+                if s and s['cd']: mover['cdleft'][s['slot']] = s['cd'] - 1
+                if extra and log: log(f"  {mover['name']} takes an additional turn")
+    return seq
+
+def report(seq):
+    L = []
+    for t in seq:
+        L.append(f"{t['n']:>2}. {t['name']}" + (f" S{t['skill']} {t['skill_name']}" if t['skill'] else '') + (f" ({t['notes']})" if t['notes'] else ''))
+    return '\n'.join(L)
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('plan'); ap.add_argument('--data', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'team-data.json.gz'))
+    a = ap.parse_args()
+    plan = json.load(open(a.plan, encoding='utf-8'))
+    data = json.load(gzip.open(a.data, 'rt', encoding='utf-8'))
+    print(report(simulate_plan(plan, data)))
+
+if __name__ == '__main__':
+    main()
