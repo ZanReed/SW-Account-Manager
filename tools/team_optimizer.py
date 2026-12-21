@@ -136,6 +136,8 @@ SETTINGS = [
     ('KILL_SAMPLES', 20000, 2, 'Success rate', 'Runs simulated per planned kill', 'More runs give a steadier success rate and take longer.', 1000, 200000, 1000, 'runs'),
     ('KILL_DEFAULT_RES', 50, 2, 'Success rate', 'Enemy resistance when a planned kill names none', 'Abyss Hard enemies have 50.', 0, 100, 5, '% RES'),
     ('DEBUFF_DEFAULT_RES', 15, 2, 'Success rate', 'Enemy resistance for debuff odds when none is given', '15 is an enemy with no resistance built.', 0, 100, 5, '% RES'),
+    ('STYLE_LEAN', 0.5, 2, 'Build styles', 'How hard "Lean" pushes toward a style target', 'A build missing a target by 10% loses this x 10% of its score (Lean strength).', 0, 5, 0.1, 'x'),
+    ('STYLE_FIRM', 1.5, 2, 'Build styles', 'How hard "Firm" pushes toward a style target', 'A build missing a target by 10% loses this x 10% of its score (Firm strength, the default).', 0, 10, 0.1, 'x'),
     ('TURN_SIM_TURNS', 12, 2, 'Turn order', 'Moves simulated in the turn order', 'How many moves of the opening the turn order shows and checks.', 4, 40, 1, 'moves'),
 ]
 SETTING_KEYS = {s[0]: s for s in SETTINGS}
@@ -156,11 +158,44 @@ def apply_settings(values=None):
     g['CHANGED'] = {k: v for k, v in new.items() if v != SETTING_KEYS[k][1]}
     return dict(CHANGED)
 
+def styles_schema():
+    """Build styles for the page: {styles: {id: {label, goal, targets, help, artifact_damage}}, help: {target key: note}}."""
+    return {'styles': {k: dict(label=v['label'], goal=v['goal'], targets=v['targets'], help=v['help'], artifact_damage=bool(v.get('artifact_damage')))
+                       for k, v in STYLES.items()}, 'help': STYLE_TARGET_HELP}
+
 def settings_schema():
     f = ('key', 'default', 'level', 'group', 'label', 'help', 'min', 'max', 'step', 'unit')
     return {'settings': [dict(zip(f, s)) for s in SETTINGS]}
 BRUISER_CR_FLOOR = 70; RELIABLE_RATE = 0.99; TRADE_MIN_GAIN = 1.0; TRADE_MAX_LOSS = 5.0; DAMAGE_ROLL = 0.03
 KILL_SAMPLES = 20000; KILL_DEFAULT_RES = 50; DEBUFF_DEFAULT_RES = 15; TURN_SIM_TURNS = 12
+STYLE_LEAN = 0.5; STYLE_FIRM = 1.5
+PVE_CONTENT = ('dungeon', 'raid', 'toa', 'pve')
+# Build styles (Zan 2026-12-21): the player picks a direction for a monster without typing numbers. The same list is offered
+# for every monster and the tool never says which one a unit should use. Each style = a goal, a bulk/damage tilt (bruiser
+# score = damage^d x bulk^b), soft targets (a build short of one loses score in proportion, see STYLE_LEAN / STYLE_FIRM;
+# strength "must" turns them into floors) and sets the search makes sure to try. Target numbers are this tool's starting
+# values drawn from the RTA archetype research, not rules from Zan. Keys: CR, CD, RES, ACC (combat), HP+ / SPD+ (green "+").
+STYLES = {
+    'speed_first':  dict(help='As fast as possible, with bulk only to break ties.', label='Speed first', goal='speed', targets={}, sets=['Swift', 'Violent']),
+    'speed_addl':   dict(help='Fast and bulky, with artifacts picked for additional damage per hit (by SPD, then by the stat its skills scale on). Every hit carries that damage, so it suits monsters that hit often.', label='Speed add-damage', goal='tank', artifact_damage=True, targets={'SPD+': 100, 'HP+': 20000}, sets=['Swift', 'Violent', 'Will']),
+    'tanky_bruiser': dict(help='Damage times bulk, leaning on bulk: a functional crit rate and a lot of HP.', label='Tanky bruiser', goal='bruiser', tilt=(0.7, 1.3), targets={'CR': 70, 'HP+': 25000}, sets=['Violent', 'Will']),
+    'crit_bruiser': dict(help='Damage times bulk, leaning on damage: every hit crits and crits land hard.', label='Crit bruiser', goal='bruiser', tilt=(1.3, 0.7), targets={'CR': 100, 'CD': 150}, sets=['Violent', 'Rage', 'Blade']),
+    'acc_controller': dict(help='Bulky and fairly fast, with enough accuracy to land debuffs. Count the artifact accuracy line of the debuff skill under stat floors.', label='Accuracy controller', goal='tank', targets={'ACC': 60, 'SPD+': 80}, sets=['Violent', 'Will', 'Accuracy']),
+    'res_wall':     dict(help='Bulky with resistance at the cap, so few enemy debuffs land.', label='RES wall', goal='tank', targets={'RES': 100}, sets=['Violent', 'Will', 'Endure']),
+    'res_acc_wall': dict(help='Resistance at the cap and accuracy at the useful maximum on the same build. Hard to reach: it needs a deep box.', label='RES and ACC wall (hard)', goal='tank', targets={'RES': 100, 'ACC': 85}, sets=['Violent', 'Will', 'Endure', 'Accuracy']),
+    'tank_healer':  dict(help='Very bulky with some resistance. Heals that scale on HP grow with it.', label='Tank healer', goal='tank', targets={'HP+': 30000, 'RES': 70}, sets=['Violent', 'Will', 'Energy']),
+    'slow_nuker':   dict(help='The hardest single hit it can land. Speed is not pushed, so set a speed minimum if it has to move early.', label='Nuker', goal='damage', targets={'CR': 100, 'CD': 200}, sets=['Violent', 'Rage', 'Fatal']),
+    'speed_booster': dict(help='As fast as possible with some resistance, for monsters that move the team.', label='Speed booster', goal='speed', targets={'RES': 70}, sets=['Swift', 'Will']),
+}
+STYLE_TARGET_HELP = {
+    'CR': 'Crit Rate. 70 = a bruiser crits often enough to count; 85 + the 15% against the element you are strong into = sure crit there; 100 = every hit crits. Builds under the target score lower.',
+    'CD': 'Crit DMG: how hard crits land. Only counts if the monster actually crits; ignored on fixed-damage or never-crit skills.',
+    'ACC': 'Accuracy. 60 lands most debuffs on enemies up to about 75 RES; 85 is the useful maximum (a 100 RES enemy then resists only the minimum 15%).',
+    'RES': 'Resistance. 70 blocks most debuffs from low-accuracy enemies; 100 is the cap (only the minimum 15% get through, minus the attacker\'s ACC). The optimizer gives up bulk to reach it.',
+    'HP+': 'Bonus HP from runes and artifacts on top of the base (the green + on the monster screen): how tanky the build aims to be.',
+    'SPD+': 'The green + speed on the monster screen. Faster means more turns and more additional damage from SPD artifact lines.',
+}
+STYLE_KEYS = {'CR': 'cr', 'CD': 'cd', 'RES': 'res', 'ACC': 'acc', 'HP+': 'hp_plus', 'SPD+': 'spd_plus'}
 # Deborah: enemies' ATK / DEF / SPD decreases are 30% stronger (15% on a boss), so a DEF break takes 91% (80.5%) instead of 70%.
 # Euldong: allies' CRIT DMG +100% when they attack (the game says it does not stack with other CRIT DMG increases; none are modelled).
 # Always-on stat bonuses from a monster's own passive (sweep of every passive text, Zan 2026-12-21: "account for all things
@@ -361,6 +396,10 @@ TEAM_HELP = """Team file keys (JSON):
     crit         "auto" (default: skills that always crit are read from ALWAYS_CRIT) | "always" (every attack crits: CR counts
                  for nothing) | "never" (not built to crit: CR and CD count for nothing, no bruiser CR floor) | [2] = these
                  skill numbers always crit
+    style        build style, picked by the player (the tool never recommends one): speed_first | speed_addl | tanky_bruiser | crit_bruiser | acc_controller | res_wall | res_acc_wall | tank_healer | slow_nuker | speed_booster
+                 Sets the goal and soft targets (a build short of a target scores lower but is allowed). "style_targets":
+                 {"CR": 90, "RES": 0} changes or drops targets (keys CR, CD, RES, ACC, HP+, SPD+); "style_strength":
+                 lean | firm (default; must in PvE, siege offense, arena and WGB) | must (= floors). Hard floors still win. See STYLES.
     use_runes    [rune ids] and use_arts [artifact ids]: this unit takes exactly these pieces and picks before everyone else
                  (team "alternatives": true also returns up to nine other builds per unit in result['alts'])
     priority     number, default 1. A higher number picks its runes before the other units (and before the other decks of a
@@ -562,6 +601,35 @@ class Unit:
         self.crit = c
         self.locked = bool(spec.get('locked'))
         self.priority = float(spec.get('priority') or 1)
+        self.style = None; self.soft = {}
+        if spec.get('style'):
+            stl = STYLES.get(str(spec['style']).lower())
+            if not stl: sys.exit(f"{spec['name']}: unknown style '{spec['style']}' (styles: {', '.join(STYLES)})")
+            self.style = str(spec['style']).lower()
+            strength = str(spec.get('style_strength', 'firm')).lower()
+            if strength not in ('lean', 'firm', 'must'): sys.exit(f"{spec['name']}: style_strength must be lean, firm or must")
+            tg = dict(stl['targets'])
+            for k, v in (spec.get('style_targets') or {}).items():
+                K = k.upper()
+                if K not in STYLE_KEYS: sys.exit(f"{spec['name']}: unknown style target '{k}' (use {', '.join(STYLE_KEYS)})")
+                if v in (None, '', 0): tg.pop(K, None)
+                else: tg[K] = float(v)
+            self.dmg_skills_ = [s for s in self.m['skills'] if not s.get('passive') and s['mult']]
+            if stl['goal'] == 'damage' and not self.dmg_skills_: stl = dict(stl, goal='bruiser')
+            spec['goal'] = stl['goal']
+            if stl.get('artifact_damage') and 'artifact_damage' not in spec: spec['artifact_damage'] = True
+            # sets the search must try (soft: nothing is forbidden)
+            self.style_sets = [x for x in stl['sets'] if x.lower() in SETID]
+            if strength == 'must':
+                fl = dict(spec.get('floors') or {})
+                for k, v in tg.items(): fl[k] = max(float(fl.get(k, 0)), v)
+                spec['floors'] = fl
+            else:
+                self.soft = tg; self.soft_w = STYLE_LEAN if strength == 'lean' else STYLE_FIRM
+                if 'CR' not in {k.upper() for k in (spec.get('floors') or {})}:   # the style's soft CR replaces the bruiser's hard CR 70
+                    spec['floors'] = dict(spec.get('floors') or {}, CR=0)
+            self.style_strength = strength
+            self.tilt = stl.get('tilt')
         self.goal = spec.get('goal', 'damage')
         if self.goal not in ('speed', 'damage', 'bruiser', 'tank'):
             sys.exit(f"{self.name}: unknown goal '{self.goal}' (use speed, damage, bruiser or tank)")
@@ -586,6 +654,7 @@ class Unit:
         self.result = None
 
     crit, locked, passives = 'auto', False, ()
+    style, soft, soft_w, tilt, style_sets, style_strength = None, {}, 0.0, None, (), None
     priority = 1.0   # defaults for units built without __init__ (tests)
 
     def always_crit(self, s):
@@ -751,6 +820,12 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     acc_sk = spec.get('acc_skill')
     acc_line = L.get({1: 407, 2: 408, 3: 409}.get(acc_sk, 0), 0)
     goal = mode or unit.goal
+    tilt_ = unit.tilt if goal == 'bruiser' and not mode else None
+    soft_ = {} if mode else {k: (STYLE_KEYS[k], float(v)) for k, v in (unit.soft or {}).items() if v}
+    if soft_ and ('CR' in soft_ or 'CD' in soft_):   # crit targets only where the monster's damage can crit
+        if not unit.dmg_skills or not unit.needs_cr(unit.dmg_skills): soft_.pop('CR', None)
+        if not unit.dmg_skills or unit.crit == 'never' or not unit.uses_cd(unit.dmg_skills): soft_.pop('CD', None)
+    soft_w_ = unit.soft_w
     elem_atk = b['element_atk'] / 100
     ps_ = passive_stats(m) if spec.get('passive_stats', True) and getattr(ctx, 'passive_stats_on', True) else passive_stats({})
     ps_['acc'] += getattr(ctx, 'ally_acc', {}).get(m['name'], 0)
@@ -1001,7 +1076,8 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             if cap is not None: sc = np.minimum(sc, cap) + 0.01 * np.maximum(0, sc - cap)
             for sk_, w_, tg_, co_ in extras: sc = sc + w_ * damage(st, [sk_], tg=tg_, coop=co_)
         elif goal == 'bruiser':
-            sc = damage(st, dsk) * ehp(st) / 1e6 if dsk else ehp(st)
+            if tilt_ and dsk: sc = (np.maximum(damage(st, dsk), 1) / 1e3) ** tilt_[0] * (ehp(st) / 1e3) ** tilt_[1]
+            else: sc = damage(st, dsk) * ehp(st) / 1e6 if dsk else ehp(st)
         else:
             sc = ehp(st)
         if art_dmg and goal in ('tank', 'bruiser'):
@@ -1009,6 +1085,12 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             # picked for additional damage per hit). Score = bulk x the summed additional damage of one hit (DEF never
             # reduces it). The even weighting of the two is this tool's own choice, not a rule from Zan.
             sc = ehp(st) * np.maximum(1.0, addl(st))
+        if soft_:   # build style soft targets: lose score in proportion to each shortfall
+            mult = 1.0
+            for k_, (sk_, v_) in soft_.items():
+                x_ = st[sk_] + (acc_line if k_ == 'ACC' else 0)
+                mult = mult * np.clip(1 - soft_w_ * np.maximum(0, 1 - x_ / v_), 0.05, 1)
+            sc = sc * mult
         return sc, ok
     fn.dims = {'speed': [HP, HPP, DEF, DEFP, SPD], 'damage': [ATK, ATKP, SPD, CR, CD, HP, HPP, DEF, DEFP],
                'bruiser': [HP, HPP, ATK, ATKP, DEF, DEFP, SPD, CR, CD], 'tank': [HP, HPP, DEF, DEFP, SPD]}[goal]
@@ -1027,6 +1109,10 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         fn.dims = [d for d in fn.dims if d not in drop]
     fn.damage = damage; fn.hit_probs = hit_probs
     fn.dims_goal = list(fn.dims)
+    for k_ in soft_:
+        fn.dims = fn.dims + {'CR': [CR], 'CD': [CD], 'RES': [IDX[STID['RES']]], 'ACC': [IDX[STID['ACC']]], 'HP+': [HP, HPP], 'SPD+': [SPD]}[k_]
+    fn.dims = list(dict.fromkeys(fn.dims))
+    fn.soft = soft_
     if floors:
         for k in floors:
             k = k.upper()
@@ -1068,6 +1154,28 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     fn.def_w = def_w
     return fn
 
+def style_report(u):
+    """What a build style asked of a finished build: {label, strength, targets: [{key, want, have, met}], dropped: [keys]}."""
+    st = u.result['stats']; f_, L_ = art_flat(u.result['arts'])
+    acc_line = L_.get({1: 407, 2: 408, 3: 409}.get(u.spec.get('acc_skill'), 0), 0)
+    want = dict(u.soft) if u.style_strength != 'must' else {k: v for k, v in (u.spec.get('floors') or {}).items() if k.upper() in STYLE_KEYS and v}
+    rows, dropped = [], []
+    for k, v in want.items():
+        K = k.upper()
+        if K in ('CR', 'CD') and u.style_strength != 'must':
+            crit_ok = u.dmg_skills and u.needs_cr(u.dmg_skills) if K == 'CR' else u.dmg_skills and u.crit != 'never' and u.uses_cd(u.dmg_skills)
+            if not crit_ok: dropped.append(K); continue
+        have = float(np.ravel(st[STYLE_KEYS[K]])[0]) + (acc_line if K == 'ACC' else 0)
+        rows.append(dict(key=K, want=float(v), have=round(have, 1), met=have >= float(v) - 1e-9))
+    return dict(style=u.style, label=STYLES[u.style]['label'], strength=u.style_strength, targets=rows, dropped=dropped)
+
+def style_note(u, rep):
+    fmt = lambda k, x: f"+{x:,.0f}" if k.endswith('+') else f"{x:,.0f}"
+    parts = [f"{r['key']} {fmt(r['key'], r['have'])} of {fmt(r['key'], r['want'])}" + ('' if r['met'] else ' (short)') for r in rep['targets']]
+    txt = f"{u.name}: build style \"{rep['label']}\" ({rep['strength']})" + (': ' + ', '.join(parts) if parts else '')
+    if rep['dropped']: txt += f". {' and '.join(rep['dropped'])} target{'s' if len(rep['dropped']) > 1 else ''} dropped: this monster's damage can't crit or doesn't use it"
+    return txt + '.'
+
 # ---------------------------------------------------------------- search
 def pareto(rs, dims, both=()):
     """Non-dominated runes on dims (higher is better). Dims in both count in both directions, so runes that differ
@@ -1091,6 +1199,14 @@ def tracked_sets(spec, goal):
     if 'CR' in fl: t |= {4}
     if fl & {'DEF', 'DEF+'}: t |= {2}
     if fl & {'HP', 'HP+'}: t |= {1}
+    stl = STYLES.get(str(spec.get('style') or '').lower())
+    if stl:   # sets a build style makes sure the search tries, and the sets that feed its soft targets
+        t |= {SETID[x.lower()] for x in stl['sets']}
+        tg = set(stl['targets']) | {k.upper() for k in (spec.get('style_targets') or {})}
+        if 'ACC' in tg: t |= {6, 22}
+        if 'RES' in tg: t |= {7, 23}
+        if 'CR' in tg: t |= {4}
+        if 'HP+' in tg: t |= {1}
     if spec.get('four_sets'): t -= {x for x in (5, 8) if SETS[x] not in spec['four_sets']}
     return sorted(t)
 
@@ -1634,6 +1750,7 @@ def optimise(team, acc, data, log=print):
                 for k_ in ('min_plus', 'max_plus'):
                     if tr_.get(k_) is not None and sp_.get(k_) is None: sp_[k_] = tr_[k_]
                 s['speed'] = sp_
+    hard_style_default(team, team['units'])
     units = [Unit(s, acc, data) for s in team['units']]
     ctx = Ctx(team, units, data)
     byname = {u.name.lower(): u for u in units}
@@ -2361,6 +2478,9 @@ def optimise(team, acc, data, log=print):
                              + ('. It changes speed: run again to recheck the turn order' if c_['changes_speed'] else '')
                              + (f". The rune is also used by: {', '.join(c_['shared'])}" if c_['shared'] else '') + '.')
             if all_rate is not None: notes.append(f"Upgrade hunt: with all {len(top)} listed changes done, the success rate would be about {all_rate:.1%} (now {base_rate:.1%}). Grind and gem values are the middle of each range.")
+    for u in units:   # build styles: what each style asked for and what the build reached
+        if u.style and u.result and not u.result.get('locked') and u.result.get('runes'):
+            u.result['style'] = style_report(u); notes.append(style_note(u, u.result['style']))
     return units, ctx, check, notes
 
 # ---------------------------------------------------------------- real turn order (attack bar simulation)
@@ -2562,6 +2682,18 @@ def deck_teams(team):
     return out
 
 
+def hard_style_default(team, units):
+    """Zan 2026-12-21/22: a picked build style's targets start as hard minimums (Must) in PvE (Temple of Chaos too),
+    siege offense, arena and World Guild Battle offense. RTA, siege defense and World Guild Battle defense stay soft.
+    A unit's own "style_strength" always wins."""
+    c = team.get('content')
+    hard = (c in PVE_CONTENT + ('arena',) or (c == 'siege' and team.get('pool', 'all') != 'siege-def')
+            or (c == 'wgb' and team.get('side', 'offense') != 'defense'))
+    if not hard: return
+    for s_ in units:
+        if s_.get('style') and 'style_strength' not in s_: s_['style_strength'] = 'must'
+
+
 def optimise_decks(team, acc, data, log=print):
     """Builds every deck of team["decks"] from one pool: a rune or artifact picked by an earlier deck is out of the pool
     for the later ones, and one monster can stand in only one deck (Temple of Chaos rule, Zan 2026-12-20). Relics are
@@ -2571,6 +2703,7 @@ def optimise_decks(team, acc, data, log=print):
     if not decks: sys.exit('The team file has no deck with monsters in it')
     seen = {}
     for name, dt in decks:
+        hard_style_default(dt, dt['units'])
         for u in [Unit(s, acc, data) for s in dt['units']]:
             if u.uid in seen:
                 sys.exit(f'{u.name} is in both {seen[u.uid]} and {name}. A monster can be used in only one deck of a run.')
@@ -2699,6 +2832,10 @@ def write_report(units, ctx, check, notes, acc, data, out, team):
             ad = sum(float(np.ravel(st[k])[0]) * L_.get(c, 0) / 100 for k, c in (('atk', 219), ('hp', 218), ('df', 220), ('spd', 221)))
             notes.append(f"{u.name}: artifact-damage unit, artifacts picked for additional damage: about {ad:,.0f} per hit, before buffs (DEF does not reduce it)"
                          + ('' if u.goal in ('tank', 'bruiser') else '; this only applies on the tank and bruiser goals, so it was ignored here'))
+    for u in units:
+        if u.style and u.result and not u.result.get('locked') and 'style' not in u.result:
+            u.result['style'] = style_report(u)
+            notes.append(style_note(u, u.result['style']))
     for f in sorted(FORMULA_ERRORS): notes.append(f"A skill formula could not be read and was scored as 0 damage: {f}")
     for n in notes: L.append(f'\n- {n}')
     rows, ud = [], {}

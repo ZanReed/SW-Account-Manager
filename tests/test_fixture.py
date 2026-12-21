@@ -69,5 +69,17 @@ for u in units:
 bern = next(u for u in units if u.name == 'Bernard')
 check('team: the speed unit is faster than base speed', bern.result['spd'] > bern.m['spd'], str(bern.result['spd']))
 
+# build styles (2026-12-21): player-picked direction with soft targets
+def _style(**kw):
+    t = {"content": "rta", "units": [dict(name='Galleon', **kw)]}
+    return T.optimise(t, T.Account(D), DATA, log=lambda *a: None)[0][0].result
+s_none = _style(goal='bruiser')
+s_wall = _style(style='res_wall'); s_must = _style(style='res_wall', style_strength='must')
+check('styles: ten styles, each with a help line and known target keys', len(T.STYLES) == 10 and all(v.get('help') and all(k in T.STYLE_KEYS for k in v['targets']) for v in T.STYLES.values()))
+check('styles: every target key has an "i" note', all(k in T.STYLE_TARGET_HELP for k in T.STYLE_KEYS))
+check('styles: RES wall raises resistance over no style', float(s_wall['stats']['res']) >= float(s_none['stats']['res']), f"{s_wall['stats']['res']} vs {s_none['stats']['res']}")
+check('styles: the result carries the style report', s_wall.get('style', {}).get('label') == 'RES wall')
+check('styles: Must makes the RES target a floor (met or no build)', all(t_['met'] for t_ in s_must['style']['targets']))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)

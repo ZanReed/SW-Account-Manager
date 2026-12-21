@@ -40,6 +40,8 @@ assert '/*LOGGED*/{}' in html
 html = html.replace('/*LOGGED*/{}', json.dumps(_logged, separators=(',', ':'), ensure_ascii=False))
 assert '/*OPTSETTINGS*/{}' in html
 html = html.replace('/*OPTSETTINGS*/{}', json.dumps(_T.settings_schema(), separators=(',', ':')))
+assert '/*STYLES*/{}' in html
+html = html.replace('/*STYLES*/{}', json.dumps(_T.styles_schema(), separators=(',', ':')))
 assert '/*CRITDATA*/{}' in html
 html = html.replace('/*CRITDATA*/{}', json.dumps({'names': sorted(_T.ALWAYS_CRIT), 'only': {k: sorted(v) for k, v in _T.ALWAYS_CRIT_ONLY.items()}, 'passive': sorted(_T.ALWAYS_CRIT_PASSIVE)}))
 opt = open(S + 'team_optimizer.py', 'rb').read(); swh = open(S + 'sw_html.py', 'rb').read()
