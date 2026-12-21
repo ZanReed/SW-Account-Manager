@@ -85,6 +85,8 @@ ELEM_DMG_LINE = {'Fire': 300, 'Water': 301, 'Wind': 302, 'Light': 303, 'Dark': 3
 #       + no_buff_bonus when the target has no buffs (target "buffed": false)
 #   ('chance', p): ignores DEF on a p chance per hit (expected value)
 #   ('boss_spd', s): boss battles only (target "boss": true): full ignore once buffed combat SPD >= s (Mozes: Agrius > 375), else none
+#   ('def_ratio', r): full ignore when the target's DEF (after DEF break / DEF buff) is r x the attacker's combat ATK or less
+#       (Sonia S2 Guard Crush: "if the target's Defense is 60% or less than your Attack Power"), else none
 #   ('cond',): needs a target state the tool doesn't model (debuffed, frozen, attack bar, DEF comparison); off unless the
 #       unit sets "ignore_def": true or [skill numbers]
 IGNORE_DEF_RULES = {
@@ -94,6 +96,7 @@ IGNORE_DEF_RULES = {
     "Hawk's Eye (Passive)": ('chance', 0.20),                            # 20% (+15% per harmful effect, not modelled)
     'Dark Dragon Attack': ('chance', 0.25),
     'Spear of Penetration (Passive)': ('boss_spd', 375),                 # Agrius
+    'Guard Crush': ('def_ratio', 0.6),                                   # Sonia S2: target DEF <= 60% of her ATK (was scored as always)
     'Hyakuretsukyaku': ('cond',), 'Blade Dance of Night': ('cond',), 'Hoyokusen': ('cond',), 'Meteor Strike': ('cond',),
     'Thunder Strike': ('cond',), 'Aggressive Assault': ('cond',), 'Jet Engine (Passive)': ('cond',),
 }
@@ -122,6 +125,34 @@ COND_CRIT = {'Deadly Swing', 'Crush Iceberg', 'Nightmare', 'Killing Wave', 'Squa
 # Hard stat rules per monster, added to every team (Zan 2026-12-10). Keys like the unit "floors"; "DEF+" etc. are the
 # monster screen's green bonus (runes, rune sets and artifacts; before towers, buildings, leader and content bonuses).
 UNIT_FLOORS = {'Icaru': {'DEF+': 2381}}   # Mozes runs Icaru at +2381 DEF on every team
+# Sonia-proof builds (2026-12-21, Zan's ask, idea from Mark Nachazel's Sonia proof calculator,
+# https://github.com/marknach/sonia-proof-calculator). Sonia's S2 Guard Crush ignores DEF when the target's DEF is 60% or
+# less of her ATK, so a unit is Sonia-proof once its combat DEF is above 60% of the enemy Sonia's combat ATK.
+# Unit key "sonia_proof": true (assume SONIA_PROOF_ATK) | a number (the enemy Sonia's combat ATK) |
+# {"atk_plus": 2100, "lead": 0} (her monster-screen +ATK and an ATK leader %, enemy towers at max, same content bonus).
+SONIA_BASE_ATK = 867            # Sonia (Wind Desert Queen) level 40 base ATK, SWARFARM
+GUARD_CRUSH_RATIO = 0.6
+SONIA_PROOF_ATK = 3000          # default enemy Sonia combat ATK: a starting guess, not a rule (set the Sonia you expect)
+
+def sonia_atk(ctx, v):
+    """The enemy Sonia's combat ATK for a "sonia_proof" value."""
+    if v is True: return float(SONIA_PROOF_ATK)
+    if isinstance(v, (int, float)) and not isinstance(v, bool): return float(v)
+    if isinstance(v, dict):
+        if v.get('atk') is not None: return float(v['atk'])
+        cb = getattr(ctx, 'content_bonus', {}) or {}
+        pct = MAX_BUILDINGS['atk'] + MAX_BUILDINGS['element_atk'] + cb.get('atk', 0) + float(v.get('lead') or 0)
+        return SONIA_BASE_ATK * (1 + pct / 100) + float(v.get('atk_plus') or 0)
+    sys.exit(f'"sonia_proof" must be true, a number (enemy Sonia combat ATK) or {{"atk_plus": N, "lead": pct}}, not {v!r}')
+
+def sonia_proof_def(ctx, v):
+    """Lowest whole combat DEF that is above 60% of the enemy Sonia's combat ATK."""
+    return math.floor(GUARD_CRUSH_RATIO * sonia_atk(ctx, v) + 1e-9) + 1
+
+def ignore_def_atk(v):
+    """"ignore_def_vs": target DEF (or {"def": N}) -> the combat ATK a DEF-ratio skill (Guard Crush) needs to ignore it."""
+    d = float(v.get('def') if isinstance(v, dict) else v)
+    return math.ceil(d / GUARD_CRUSH_RATIO - 1e-9)
 RTA_DEF_WEIGHT = 0.25 * 1 + 0.45 * 0.3 + 0.30 * 0   # = 0.385, see ehp() in make_fn (Zan 2026-12-16)
 # The optimizer's judgment numbers, adjustable with team "settings": {KEY: number} (the rest of the numbers in this file
 # are game facts, or already team / unit keys). Same shape as sw_review.SETTINGS:
@@ -355,6 +386,9 @@ TEAM_HELP = """Team file keys (JSON):
     artifact_damage  true on a tank or bruiser goal = artifact-damage unit: built bulky, artifacts picked for the summed
                  additional damage per hit (Ramael and Judiah, Ganymede)
     ignore_def   damage skills that ignore DEF come from the skill data; false turns it off, [3] names the skill numbers
+    sonia_proof  true | 3000 | {"atk_plus": 2100, "lead": 0}: keep combat DEF above 60% of an enemy Sonia's combat ATK so her
+                 Guard Crush (S2) can't ignore it (true = SONIA_PROOF_ATK; dict = her screen +ATK, enemy towers at max)
+    ignore_def_vs  1800 (or {"def": 1800}): Sonia side, an ATK floor so Guard Crush ignores DEF up to that target DEF
     skill_levels "max" (default: max skill-ups) or "export" (the export's skill levels, e.g. 2A units not skilled up)
     extra_skills damage goal: more skills scored with the main one, e.g. [{"skill": 1, "weight": 1.5, "coop": true,
                  "target": {...}}] = the S1 a unit swings when an ally's Team Up pulls it, weighted by the expected pulls
@@ -729,6 +763,8 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     min_sets = {SETID[k.lower()]: int(v) for k, v in (spec.get('min_sets') or {}).items()}
     floors = dict(spec.get('floors') or {})
     for k, v in UNIT_FLOORS.get(m['name'], {}).items(): floors[k] = max(v, floors.get(k, 0))   # hard rules win
+    if spec.get('sonia_proof'): floors['DEF'] = max(floors.get('DEF', 0), sonia_proof_def(ctx, spec['sonia_proof']))
+    if spec.get('ignore_def_vs'): floors['ATK'] = max(floors.get('ATK', 0), ignore_def_atk(spec['ignore_def_vs']))
     # "+" keys = the monster screen's numbers (2026-12-20, Zan: one switch between "+" and combat stats). HP+/ATK+/DEF+/SPD+
     # are the green bonus (SPD+ = rune SPD + the Swift bonus, the number players quote). CR+/CD+/RES+/ACC+ are the screen
     # totals (base + runes, sets, artifacts): turned into combat floors by adding the leader, teammates' aura sets and buildings.
@@ -895,6 +931,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             elif rule[0] == 'full': fdef = fdef_full
             elif rule[0] == 'chance': fdef = rule[1] * fdef_full + (1 - rule[1]) * fdef_normal
             elif rule[0] == 'boss_spd': fdef = np.where(spdv >= rule[1], fdef_full, fdef_normal) if tgt.get('boss') else fdef_normal
+            elif rule[0] == 'def_ratio': fdef = np.where(tdef <= rule[1] * atk + 1e-9, fdef_full, fdef_normal)
             else: fdef = None   # lost_hp: per hit below
             # 'Buff Bonus Damage' (e.g. Julie S3): flat +X% skill damage when the target has any buff (Zan: flat 50%).
             if tgt.get('buffed'): raw = raw * (1 + max([e[2] for e in s['eff'] if e[0] == 'Buff Bonus Damage'] or [0]) / 100)
@@ -1085,7 +1122,7 @@ def tracked_sets(spec, goal):
     t = {'speed': {3}, 'damage': {3, 5, 8, 4, 19}, 'bruiser': {3, 5, 8, 4, 19, 1, 2}, 'tank': {3, 1, 2, 20, 21}}[goal]
     t = set(t)
     for s in spec.get('four_sets', []) + spec.get('two_sets', []) + list(spec.get('min_sets') or {}): t.add(SETID[s.lower()])
-    fl = {k.upper() for k in (spec.get('floors') or {})}
+    fl = {k.upper() for k in (spec.get('floors') or {})} | ({'DEF'} if spec.get('sonia_proof') else set())
     if 'ACC' in fl: t |= {6, 22}
     if 'RES' in fl: t |= {7, 23}
     if 'CR' in fl: t |= {4}
@@ -1842,7 +1879,7 @@ def optimise(team, acc, data, log=print):
             return ts
         def fn_factory(f, L, relax=False, u=u, lo=lo, hi=hi, buffs=buffs, lo0=lo0, hi0=hi0):
             if relax:
-                spec2 = dict(u.spec); spec2.pop('floors', None)
+                spec2 = dict(u.spec); spec2.pop('floors', None); spec2.pop('sonia_proof', None); spec2.pop('ignore_def_vs', None)
                 uu = Unit.__new__(Unit); uu.__dict__.update(u.__dict__); uu.spec = spec2
                 return make_fn(uu, ctx, L, f, ts_for(u), buffs, 0, 10_000, relic=cur_rel[0])
             return make_fn(u, ctx, L, f, ts_for(u), buffs, lo, hi, relic=cur_rel[0], spd0_lo=lo0, spd0_hi=hi0)
@@ -1859,7 +1896,7 @@ def optimise(team, acc, data, log=print):
         attr = ELEM_ID[u.m['element']]; style = {v: k for k, v in STYLE.items()}.get(u.m['archetype'], 0)
         c1 = [a for a in apool if a['type'] == 1 and a['attr'] in (attr, 98)]
         c2 = [a for a in apool if a['type'] == 2 and a['style'] in (style, 98)]
-        ufl = {k.upper() for k in (u.spec.get('floors') or {})} | {k.upper() for k in UNIT_FLOORS.get(u.m['name'], {})}
+        ufl = {k.upper() for k in (u.spec.get('floors') or {})} | {k.upper() for k in UNIT_FLOORS.get(u.m['name'], {})} | ({'DEF'} if u.spec.get('sonia_proof') else set())
         want_main = 'DEF' if ufl & {'DEF', 'DEF+'} else 'HP' if ufl & {'HP', 'HP+'} else None
         cur_arts = [max(c, key=lambda a: (a['L'].get(acc_line, 0), AMAIN[a['main']] == want_main, a['mainval'])) for c in (c1, c2) if c]
         best = (-1e18, None)
@@ -2682,11 +2719,22 @@ def write_report(units, ctx, check, notes, acc, data, out, team):
             fx = [s['slot'] for s in u.result.get('skill_objs', []) if is_fixed(s['mult'])]
             if ign:
                 kinds = {'full': 'fully', 'lost_hp': 'in proportion to the target\'s lost HP, read before each hit', 'chance': 'on its chance per hit',
-                         'boss_spd': 'in boss battles once buffed SPD reaches the threshold'}
+                         'boss_spd': 'in boss battles once buffed SPD reaches the threshold',
+                         'def_ratio': f"when the target's DEF ({ctx.target['defense']:,.0f}) is 60% of its ATK or less: "
+                                      + ('met' if ctx.target['defense'] <= GUARD_CRUSH_RATIO * float(np.ravel(u.result['stats']['atk'])[0]) else 'NOT met')
+                                      + " with this build before any DEF break (DEF break counts in the damage)"}
                 parts = [f"skill {s['slot']} {kinds.get(u.result['def_rule'](s)[0], '')}" for s in u.result.get('skill_objs', []) if u.result['ignores_def'](s)]
                 notes.append(f"{u.name}: scored as ignoring DEF: {'; '.join(parts)} (rules in IGNORE_DEF_RULES; \"ignore_def\": false turns it off)")
             if fx: notes.append(f"{u.name}: skill {', '.join(map(str, fx))} deals fixed damage (no DEF, crit or artifact terms)")
     notes.extend(getattr(ctx, 'passive_notes', []))
+    for u in units:
+        if u.result and u.spec.get('sonia_proof'):
+            sa = sonia_atk(ctx, u.spec['sonia_proof']); need = sonia_proof_def(ctx, u.spec['sonia_proof']); d_ = float(np.ravel(u.result['stats']['df'])[0])
+            notes.append(f"{u.name}: Sonia-proof: combat DEF {d_:,.0f} against {need:,} needed (above 60% of an enemy Sonia at {sa:,.0f} combat ATK), "
+                         f"so her Guard Crush (S2) {'cannot' if d_ >= need else 'CAN'} ignore its DEF. A DEF break on this unit still lets it through.")
+        if u.result and u.spec.get('ignore_def_vs'):
+            a_ = float(np.ravel(u.result['stats']['atk'])[0]); need = ignore_def_atk(u.spec['ignore_def_vs'])
+            notes.append(f"{u.name}: ignores DEF up to {GUARD_CRUSH_RATIO * a_:,.0f} DEF with {a_:,.0f} combat ATK (asked: {need:,} ATK).")
     for u in units:
         rule = UNIT_FLOORS.get(u.m['name'])
         if rule and u.result:

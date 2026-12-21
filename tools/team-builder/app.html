@@ -360,6 +360,8 @@ function unitSpec(u, view) {
     const fl = {}; for (const [k] of FLOORS) if (u.floors && u.floors[k] !== '' && u.floors[k] != null && !isNaN(+u.floors[k])) fl[k + P] = +u.floors[k];
     if (Object.keys(fl).length) s.floors = fl;
     if (u.accSkill) s.acc_skill = +u.accSkill;
+    if (u.sonia && !u.locked) s.sonia_proof = +u.soniaAtk > 0 ? +u.soniaAtk : true;
+    if (u.name === 'Sonia' && +u.gcDef > 0 && !u.locked) s.ignore_def_vs = +u.gcDef;
     { const ds = {}; for (const [k, v] of Object.entries(u.scale || {})) if (+v > 0 && Math.abs(+v - 1) > 1e-9) ds[k] = Math.round(+v * 10000) / 10000; if (Object.keys(ds).length) s.damage_scale = ds; }
     const sp = {}; if (u.smin) sp[P ? 'min_plus' : 'min'] = +u.smin; if (u.smax) sp[P ? 'max_plus' : 'max'] = +u.smax; if (u.faster) sp.faster_than = u.faster; if (u.slower) sp.slower_than = u.slower;
     { const em = enemyMinSpeed(); if (em && !u.locked && !s.use_runes && !(sp.min >= em)) sp.min = em; }
@@ -413,7 +415,7 @@ function warnings() {
 const TEAMS_KEY = 'sw-team-builder-teams-v1';
 // standing calls: the settings a monster always gets, saved on this device and applied when the monster is added
 const CALLS_KEY = 'sw-standing-calls-v1';
-const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost'];
+const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost', 'sonia', 'soniaAtk', 'gcDef'];
 function calls() { try { return JSON.parse(localStorage.getItem(CALLS_KEY)) || {}; } catch (e) { return {}; } }
 function saveCalls(c) { try { localStorage.setItem(CALLS_KEY, JSON.stringify(c)); } catch (e) {} }
 const callKey = u => u.name + '|' + (u.element || '');
@@ -878,8 +880,13 @@ function unitCard(u, i) {
       el('summary', { text: 'Sets and main stats: ' + ([u.four.length ? u.four.join(' or ') : '', ...[2, 4, 6].map(s => (u.mains[s] || []).length ? `slot ${s} ${u.mains[s].join('/')}` : '')].filter(Boolean).join(', ') || 'any') }), el('div', {},
       el('div', { class: 'grp' }, el('span', { text: 'Allowed 4-sets (none picked = any)' }), chipSet(FOUR, u.four, render)),
       el('div', { class: 'row' }, ...[2, 4, 6].map(s => el('div', { class: 'grp', style: 'flex:1 1 200px' }, el('span', { text: `Slot ${s} main stat` }), chipSet(MAINS[s], u.mains[s], render)))))),
-    u.locked ? null : el('details', { ...(u.open ? { open: true } : {}), on: { toggle: e => { u.open = e.target.open; } } }, el('summary', { text: 'Stat floors, speed rules and 2-sets' }), el('div', {},
+    u.locked ? null : el('details', { ...(u.open ? { open: true } : {}), on: { toggle: e => { u.open = e.target.open; } } }, el('summary', { text: 'Stat floors, Sonia-proof, speed rules and 2-sets' + (u.sonia ? ' (Sonia-proof on)' : '') }), el('div', {},
       el('div', { class: 'row' }, ...FLOORS.map(([f, t]) => field('Min ' + t + (['HP', 'DEF', 'ATK'].includes(f) ? PL() : ''), num(k + 'f-' + f, u.floors[f], v => u.floors[f] = v, f === 'CR' && u.goal === 'bruiser' ? '70' : ''), 's'))),
+      el('div', { class: 'row' }, field('Sonia-proof', sel(k + 'sonia', [['', 'No'], ['1', 'Yes']], u.sonia ? '1' : '', v => u.sonia = v === '1')),
+        u.sonia ? field('Enemy Sonia combat ATK', num(k + 'soniaatk', u.soniaAtk, v => u.soniaAtk = v, '3000'), 's') : null,
+        u.name === 'Sonia' ? field('Guard Crush: ignore DEF up to', num(k + 'gcdef', u.gcDef, v => u.gcDef = v, ''), 's') : null),
+      u.sonia ? el('span', { class: 'mut', text: `Sonia's skill 2 (Guard Crush) ignores DEF when the target's DEF is 60% of her ATK or less. This keeps the monster's combat DEF at ${(Math.floor(0.6 * (+u.soniaAtk > 0 ? +u.soniaAtk : 3000)) + 1).toLocaleString()} or more (just above 60% of the enemy Sonia's ATK). Combat ATK is her full battle ATK with towers. 3,000 is only a starting guess, so type the Sonia you expect to face. A DEF break on this monster still lets her through. Idea from Mark Nachazel's Sonia proof calculator.` }) : null,
+      u.name === 'Sonia' && +u.gcDef > 0 ? el('span', { class: 'mut', text: `Needs ${Math.ceil(+u.gcDef / 0.6 - 1e-9)} combat ATK for Guard Crush to ignore ${+u.gcDef} DEF.` }) : null,
       el('div', { class: 'row' }, field('Accuracy counts the artifact line of', sel(k + 'acc', [['', 'No skill'], ...sk.map(s => [String(s.slot), `Skill ${s.slot}: ${s.name}`])], u.accSkill ? String(u.accSkill) : '', v => u.accSkill = v))),
       el('div', { class: 'row' }, field(state.view === 'plus' ? 'Min speed (+)' : 'Min combat speed', num(k + 'smin', u.smin, v => u.smin = v), 's'), field(state.view === 'plus' ? 'Max speed (+)' : 'Max combat speed', num(k + 'smax', u.smax, v => u.smax = v), 's'),
         field('Faster than', sel(k + 'faster', [['', 'No rule'], ...others], u.faster || '', v => u.faster = v)), field('Slower than', sel(k + 'slower', [['', 'No rule'], ...others], u.slower || '', v => u.slower = v))),

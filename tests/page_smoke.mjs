@@ -34,6 +34,13 @@ await page.setInputFiles('#file', join(root, 'tests/fixtures/synthetic-export.js
 await page.waitForFunction(() => ['ok', 'err'].includes(document.getElementById('expinfo').className), null, { timeout: 30000 });
 check('page: the synthetic export loads', await page.$eval('#expinfo', e => e.className) === 'ok', await page.$eval('#expinfo', e => e.textContent));
 
+// Sonia-proof switch on the third monster (Galleon): its team file gets "sonia_proof" and the report says so
+await page.$$eval('.unit details', ds => ds.forEach(d => { d.open = true; }));
+await page.$eval('#u2-sonia', e => { e.value = '1'; e.dispatchEvent(new Event('change', { bubbles: true })); });
+await page.fill('#u2-soniaatk', '2200');
+await page.waitForTimeout(300);
+check('page: Sonia-proof goes into the team file', /"sonia_proof": 2200/.test(await page.$eval('#json', e => e.value)));
+
 await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.click('#run');
 await page.waitForTimeout(500);
@@ -42,6 +49,7 @@ const status = await page.$eval('#status', e => e.textContent);
 const frame = page.frames().find(f => f !== page.mainFrame());
 const report = frame ? await frame.evaluate(() => document.body.innerText) : '';
 check('page: optimize finishes with a report', report.includes('Bernard') && report.includes('Julie'), status);
+check('page: report has the Sonia-proof note', report.includes('Sonia-proof'), report.slice(0, 200));
 check('page: no page errors', errors.length === 0, errors.join(' | ').slice(0, 300));
 
 await browser.close(); server.close();

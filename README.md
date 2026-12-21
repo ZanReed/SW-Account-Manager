@@ -89,6 +89,7 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - Monster and skill data: [SWARFARM](https://swarfarm.com) (bestiary API). Thank you to the SWARFARM team.
 - Export format: [SWEX](https://github.com/Xzandro/sw-exporter) by Xzandro.
 - With thanks to MozesSW and jx9, whose videos and guides taught much of the game knowledge behind these rules. The rules here are restated in our own words; any mistakes are ours.
+- The Sonia-proof build option follows Mark Nachazel's [Sonia proof calculator](https://github.com/marknach/sonia-proof-calculator) (the idea and the threshold; no code was copied).
 - PvE enemy and boss stats (`tools/team-builder/pve.json`): from [SWGT](https://swgt.io). Speed tick and damage checks were compared against SWGT and swcalc.cz.
 
 ## License
