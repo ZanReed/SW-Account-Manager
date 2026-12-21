@@ -486,6 +486,21 @@ if len(sys.argv) > 1:
         pkids = [r_['id'] for x in pk for u_ in x[2] for r_ in u_.result['runes']]
         check('priority in decks: no rune is used twice', len(set(pkids)), len(pkids))
         check('priority in decks: a later deck\'s priority unit gets the first-pick build', abs([u_ for u_ in pk[1][2] if u_.name == 'Liam'][0].result['score'] - p1['Liam']) < 1e-6 * p1['Liam'] or [u_ for u_ in pk[1][2] if u_.name == 'Liam'][0].result['score'] >= p1['Liam'], True)
+        # ---- speed chain + retry (2026-12-22, player feedback: a priority unit at the top of a move order starved the units
+        # behind it). The priority unit must keep room above the others' own minimums, so everyone gets a build.
+        ct = {"content": "dungeon", "speed_margin": 5, "target": {"def": 1500, "max_hp": 300000, "element": "Dark"}, "turn_order": ["Julie", "Sabrina", "Liam"],
+              "units": [{"name": "Julie", "goal": "damage", "priority": 3}, {"name": "Sabrina", "goal": "damage", "speed": {"min": 190}}, {"name": "Liam", "goal": "damage", "speed": {"min": 185}}]}
+        cu, _, _, cn = T.optimise(json.loads(json.dumps(ct)), T.Account(D), DATA, log=quiet)
+        cs = {u_.name: (u_.result or {}).get('spd') for u_ in cu}
+        check('speed chain: every unit behind a priority unit still gets a build', all(v_ for v_ in cs.values()), True)
+        check('speed chain: the move order holds with the gap', bool(all(cs.values()) and cs['Julie'] >= cs['Sabrina'] + 5 and cs['Sabrina'] >= cs['Liam'] + 5), True)
+        ct2 = json.loads(json.dumps(ct)); ct2['units'][1]['floors'] = {"ACC": 300}   # no build can reach it
+        cu2, _, _, cn2 = T.optimise(ct2, T.Account(D), DATA, log=quiet)
+        check('retry: an impossible unit stays without a build, the rest are built', [bool(u_.result) for u_ in cu2], [True, False, True])
+        check('retry: the notes say the retry did not help', any(n_.startswith('Build order: building Sabrina first did not') for n_ in cn2), True)
+        check('retry: the no-build note names what set the speed window', any('Sabrina: no build' in n_ and 'speed window comes from' in n_ for n_ in cn2), True)
+        cids = [r_['id'] for u_ in cu2 if u_.result for r_ in u_.result['runes']]
+        check('retry: no rune is used twice after a retry', len(set(cids)), len(cids))
         # ---- real turn order (2026-12-20): "turn_sim" feeds kill checks and debuff odds
         tt = {"content": "dungeon", "leader": "Galleon", "target": {"def": 1224, "max_hp": 35610, "element": "Water", "res": 50},
               "units": [{"name": "Bernard", "goal": "speed"}, {"name": "Galleon", "goal": "bruiser"}, {"name": "Julie", "goal": "damage", "skill": 3}],
