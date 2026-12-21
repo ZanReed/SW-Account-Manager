@@ -999,6 +999,8 @@ function styleBlock(u, k) {
       st ? el('div', { class: 'f' }, el('div', { class: 'lab' }, el('span', { text: 'Strength' }), info(STYLE_STRENGTH_HELP)), sel(k + 'stys', [['lean', 'Lean'], ['firm', 'Firm'], ['must', 'Must']], u.styleS || 'firm', v => u.styleS = v)) : null));
   if (!st) { out.append(el('span', { class: 'mut', text: 'Optional. Tell the optimizer the direction you want for this monster, such as tanky, crit or a resistance wall, without typing numbers. It is your call: the page never says which style a monster should use.' })); return out; }
   out.append(el('span', { class: 'mut', text: st.help + (state.content !== 'rta' ? ' The target numbers were drawn from RTA builds.' : '') + (hardIdeal() ? ' In PvE, Temple of Chaos, siege offense, arena and World Guild Battle offense the strength starts at Must: these teams need builds that hit their numbers every time.' : '') }));
+  if ((st.sets || []).length) out.append(el('div', { class: 'lab' }, el('span', { class: 'mut', text: 'Set leanings: ' + st.sets.join(', ') }),
+    info('Leanings make sure the search tries these sets for this monster. Nothing is required or forbidden, and a leaned set gets no extra score: the stats decide. Must hardens the stat targets only, never the sets. To require a set, choose it under "Sets and main stats" below.')));
   if (u.style === 'res_acc_wall') out.append(el('span', { class: 'tag', style: 'align-self:flex-start', text: 'Hard to reach' }));
   const T = { ...st.targets, ...(u.styleT || {}) };
   const keys = Object.keys(T);
