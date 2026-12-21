@@ -35,6 +35,7 @@ await page.waitForFunction(() => ['ok', 'err'].includes(document.getElementById(
 check('page: the synthetic export loads', await page.$eval('#expinfo', e => e.className) === 'ok', await page.$eval('#expinfo', e => e.textContent));
 
 // Sonia-proof switch on the third monster (Galleon): its team file gets "sonia_proof" and the report says so
+await page.evaluate(() => { setMode('rta'); state.pool = 'all'; render(); });   // Sonia-proof shows in RTA only
 await page.$$eval('.unit details', ds => ds.forEach(d => { d.open = true; }));
 await page.$eval('#u2-sonia', e => { e.value = '1'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.fill('#u2-soniaatk', '2200');

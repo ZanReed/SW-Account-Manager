@@ -129,10 +129,12 @@ UNIT_FLOORS = {'Icaru': {'DEF+': 2381}}   # Mozes runs Icaru at +2381 DEF on eve
 # https://github.com/marknach/sonia-proof-calculator). Sonia's S2 Guard Crush ignores DEF when the target's DEF is 60% or
 # less of her ATK, so a unit is Sonia-proof once its combat DEF is above 60% of the enemy Sonia's combat ATK.
 # Unit key "sonia_proof": true (assume SONIA_PROOF_ATK) | a number (the enemy Sonia's combat ATK) |
-# {"atk_plus": 2100, "lead": 0} (her monster-screen +ATK and an ATK leader %, enemy towers at max, same content bonus).
+# {"atk_plus": 2100, "lead": 0} (her monster-screen +ATK and an ATK leader %, enemy towers at max).
+# RTA only (Zan 2026-12-21): once Sonia has an ATK buff no unit can be kept out of range, and siege traps are other units
+# (e.g. Water Rigna / Ciri), so the key is ignored outside content "rta". The threshold is against her unbuffed ATK.
 SONIA_BASE_ATK = 867            # Sonia (Wind Desert Queen) level 40 base ATK, SWARFARM
 GUARD_CRUSH_RATIO = 0.6
-SONIA_PROOF_ATK = 3000          # default enemy Sonia combat ATK: a starting guess, not a rule (set the Sonia you expect)
+SONIA_PROOF_ATK = 3000          # default enemy Sonia combat ATK (Zan 2026-12-21: 3,000 for now)
 
 def sonia_atk(ctx, v):
     """The enemy Sonia's combat ATK for a "sonia_proof" value."""
@@ -386,8 +388,8 @@ TEAM_HELP = """Team file keys (JSON):
     artifact_damage  true on a tank or bruiser goal = artifact-damage unit: built bulky, artifacts picked for the summed
                  additional damage per hit (Ramael and Judiah, Ganymede)
     ignore_def   damage skills that ignore DEF come from the skill data; false turns it off, [3] names the skill numbers
-    sonia_proof  true | 3000 | {"atk_plus": 2100, "lead": 0}: keep combat DEF above 60% of an enemy Sonia's combat ATK so her
-                 Guard Crush (S2) can't ignore it (true = SONIA_PROOF_ATK; dict = her screen +ATK, enemy towers at max)
+    sonia_proof  RTA only. true | 3000 | {"atk_plus": 2100, "lead": 0}: keep combat DEF above 60% of an enemy Sonia's
+                 unbuffed combat ATK so her Guard Crush (S2) can't ignore it (true = SONIA_PROOF_ATK; dict = her screen +ATK)
     ignore_def_vs  1800 (or {"def": 1800}): Sonia side, an ATK floor so Guard Crush ignores DEF up to that target DEF
     skill_levels "max" (default: max skill-ups) or "export" (the export's skill levels, e.g. 2A units not skilled up)
     extra_skills damage goal: more skills scored with the main one, e.g. [{"skill": 1, "weight": 1.5, "coop": true,
@@ -763,7 +765,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     min_sets = {SETID[k.lower()]: int(v) for k, v in (spec.get('min_sets') or {}).items()}
     floors = dict(spec.get('floors') or {})
     for k, v in UNIT_FLOORS.get(m['name'], {}).items(): floors[k] = max(v, floors.get(k, 0))   # hard rules win
-    if spec.get('sonia_proof'): floors['DEF'] = max(floors.get('DEF', 0), sonia_proof_def(ctx, spec['sonia_proof']))
+    if spec.get('sonia_proof') and ctx.content == 'rta': floors['DEF'] = max(floors.get('DEF', 0), sonia_proof_def(ctx, spec['sonia_proof']))
     if spec.get('ignore_def_vs'): floors['ATK'] = max(floors.get('ATK', 0), ignore_def_atk(spec['ignore_def_vs']))
     # "+" keys = the monster screen's numbers (2026-12-20, Zan: one switch between "+" and combat stats). HP+/ATK+/DEF+/SPD+
     # are the green bonus (SPD+ = rune SPD + the Swift bonus, the number players quote). CR+/CD+/RES+/ACC+ are the screen
@@ -2728,10 +2730,12 @@ def write_report(units, ctx, check, notes, acc, data, out, team):
             if fx: notes.append(f"{u.name}: skill {', '.join(map(str, fx))} deals fixed damage (no DEF, crit or artifact terms)")
     notes.extend(getattr(ctx, 'passive_notes', []))
     for u in units:
-        if u.result and u.spec.get('sonia_proof'):
+        if u.result and u.spec.get('sonia_proof') and ctx.content != 'rta':
+            notes.append(f"{u.name}: Sonia-proof is an RTA option, so it was not used in {ctx.content}.")
+        elif u.result and u.spec.get('sonia_proof'):
             sa = sonia_atk(ctx, u.spec['sonia_proof']); need = sonia_proof_def(ctx, u.spec['sonia_proof']); d_ = float(np.ravel(u.result['stats']['df'])[0])
             notes.append(f"{u.name}: Sonia-proof: combat DEF {d_:,.0f} against {need:,} needed (above 60% of an enemy Sonia at {sa:,.0f} combat ATK), "
-                         f"so her Guard Crush (S2) {'cannot' if d_ >= need else 'CAN'} ignore its DEF. A DEF break on this unit still lets it through.")
+                         f"so her Guard Crush (S2) {'cannot' if d_ >= need else 'CAN'} ignore its DEF while she has no ATK buff. An ATK buff on her or a DEF break on this unit still lets her through.")
         if u.result and u.spec.get('ignore_def_vs'):
             a_ = float(np.ravel(u.result['stats']['atk'])[0]); need = ignore_def_atk(u.spec['ignore_def_vs'])
             notes.append(f"{u.name}: ignores DEF up to {GUARD_CRUSH_RATIO * a_:,.0f} DEF with {a_:,.0f} combat ATK (asked: {need:,} ATK).")

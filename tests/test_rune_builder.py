@@ -89,12 +89,13 @@ _cr = ctx(); _cr.content_bonus = {}
 # RTA, enemy Sonia +2,000 on screen, max towers (20% ATK + 21% Wind ATK): 867 x 1.41 + 2,000 = 3,222.47 ATK.
 # Mark Nachazel's calculator (non-guild) asks for ceil(DEF / 0.6) total ATK, so 1,934 DEF needs 3,224 > 3,222.47: proof; 1,933 needs 3,222: not.
 check('Sonia-proof from her screen +ATK (RTA): 1,934 DEF', T.sonia_proof_def(_cr, {'atk_plus': 2000}), 1934)
-_cg = ctx(); _cg.content_bonus = T.CONTENT_BONUS['siege']
-check('Sonia-proof in guild content uses the 46% ATK total (Mozes): 867 x 1.46 + 2,000', T.sonia_atk(_cg, {'atk_plus': 2000}), 867 * 1.46 + 2000, 1e-6)
 check('Sonia side: ignore DEF up to 1,800 needs 3,000 combat ATK', T.ignore_def_atk(1800), 3000)
-_sp = T.make_fn(unit(julie, goal='tank', sonia_proof=3000), ctx(), {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
+_crt = ctx(); _crt.content = 'rta'
+_sp = T.make_fn(unit(julie, goal='tank', sonia_proof=3000), _crt, {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
 check('Sonia-proof floor rejects 1,800 combat DEF', bool(_sp(*line(DEF=1800 - julie['def_']), None)[1][0]), False)
 check('Sonia-proof floor accepts 1,801 combat DEF', bool(_sp(*line(DEF=1801 - julie['def_']), None)[1][0]), True)
+_sps = T.make_fn(unit(julie, goal='tank', sonia_proof=3000), ctx(), {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
+check('Sonia-proof is RTA only: siege ignores it (1,800 DEF accepted)', bool(_sps(*line(DEF=1800 - julie['def_']), None)[1][0]), True)
 _son = mon('Sonia')
 def _gc(atk_total, tdef):
     f = T.make_fn(unit(_son, goal='damage', skill=2), ctx(defense=tdef), {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
