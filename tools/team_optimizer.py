@@ -169,6 +169,7 @@ def settings_schema():
 BRUISER_CR_FLOOR = 70; RELIABLE_RATE = 0.99; TRADE_MIN_GAIN = 1.0; TRADE_MAX_LOSS = 5.0; DAMAGE_ROLL = 0.03
 KILL_SAMPLES = 20000; KILL_DEFAULT_RES = 50; DEBUFF_DEFAULT_RES = 15; TURN_SIM_TURNS = 12
 STYLE_LEAN = 0.5; STYLE_FIRM = 1.5
+PVE_CONTENT = ('dungeon', 'raid', 'toa', 'pve')
 # Build styles (Zan 2026-12-21): the player picks a direction for a monster without typing numbers. The same list is offered
 # for every monster and the tool never says which one a unit should use. Each style = a goal, a bulk/damage tilt (bruiser
 # score = damage^d x bulk^b), soft targets (a build short of one loses score in proportion, see STYLE_LEAN / STYLE_FIRM;
@@ -183,7 +184,7 @@ STYLES = {
     'res_wall':     dict(help='Bulky with resistance at the cap, so few enemy debuffs land.', label='RES wall', goal='tank', targets={'RES': 100}, sets=['Violent', 'Will', 'Endure']),
     'res_acc_wall': dict(help='Resistance at the cap and accuracy at the useful maximum on the same build. Hard to reach: it needs a deep box.', label='RES and ACC wall (hard)', goal='tank', targets={'RES': 100, 'ACC': 85}, sets=['Violent', 'Will', 'Endure', 'Accuracy']),
     'tank_healer':  dict(help='Very bulky with some resistance. Heals that scale on HP grow with it.', label='Tank healer', goal='tank', targets={'HP+': 30000, 'RES': 70}, sets=['Violent', 'Will', 'Energy']),
-    'slow_nuker':   dict(help='The hardest single hit it can land, with speed not pushed.', label='Slow nuker', goal='damage', targets={'CR': 100, 'CD': 200}, sets=['Violent', 'Rage', 'Fatal']),
+    'slow_nuker':   dict(help='The hardest single hit it can land. Speed is not pushed, so set a speed minimum if it has to move early.', label='Nuker', goal='damage', targets={'CR': 100, 'CD': 200}, sets=['Violent', 'Rage', 'Fatal']),
     'speed_booster': dict(help='As fast as possible with some resistance, for monsters that move the team.', label='Speed booster', goal='speed', targets={'RES': 70}, sets=['Swift', 'Will']),
 }
 STYLE_TARGET_HELP = {
@@ -398,7 +399,7 @@ TEAM_HELP = """Team file keys (JSON):
     style        build style, picked by the player (the tool never recommends one): speed_first | speed_addl | tanky_bruiser | crit_bruiser | acc_controller | res_wall | res_acc_wall | tank_healer | slow_nuker | speed_booster
                  Sets the goal and soft targets (a build short of a target scores lower but is allowed). "style_targets":
                  {"CR": 90, "RES": 0} changes or drops targets (keys CR, CD, RES, ACC, HP+, SPD+); "style_strength":
-                 lean | firm (default) | must (= floors). Hard floors still win. See STYLES.
+                 lean | firm (default; must in PvE content) | must (= floors). Hard floors still win. See STYLES.
     use_runes    [rune ids] and use_arts [artifact ids]: this unit takes exactly these pieces and picks before everyone else
                  (team "alternatives": true also returns up to nine other builds per unit in result['alts'])
     priority     number, default 1. A higher number picks its runes before the other units (and before the other decks of a
@@ -1749,6 +1750,9 @@ def optimise(team, acc, data, log=print):
                 for k_ in ('min_plus', 'max_plus'):
                     if tr_.get(k_) is not None and sp_.get(k_) is None: sp_[k_] = tr_[k_]
                 s['speed'] = sp_
+    if team.get('content') in PVE_CONTENT:   # Zan 2026-12-21: in PvE a style's targets are hard (planned kills need consistent builds)
+        for s_ in team['units']:
+            if s_.get('style') and 'style_strength' not in s_: s_['style_strength'] = 'must'
     units = [Unit(s, acc, data) for s in team['units']]
     ctx = Ctx(team, units, data)
     byname = {u.name.lower(): u for u in units}

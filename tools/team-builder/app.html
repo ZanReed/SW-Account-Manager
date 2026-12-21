@@ -297,10 +297,10 @@ function applyPreset(u, id) {
   Object.assign(u, { preset: id, four: [], two: [], floors: {}, accSkill: '', crit: 'auto', artDmg: false, skill: '', presetNote: '', style: '', styleT: {}, styleS: '' });
   if (id === 'speed') Object.assign(u, { goal: 'speed', four: ['Swift', 'Violent'], mains: { 2: ['SPD'], 4: [], 6: [] }, presetNote: 'As fast as possible on Swift or Violent with a speed slot 2, then as bulky as possible.' });
   if (id === 'nuker') { const ac = alwaysCrits(u.mid), cr = state.content === 'rta' ? 100 : 85;
-    Object.assign(u, { goal: dmg.length ? 'damage' : 'bruiser', mains: { 2: [main], 4: ['CD', 'CR'], 6: [main] }, floors: ac ? {} : { CR: cr }, presetNote: ac ? 'Most damage from its strongest skill. No crit rate floor, because it has a skill that always crits.' : `Most damage from its strongest skill, with at least ${cr}% crit rate (100 in RTA, 85 elsewhere, which is a sure crit with element advantage).` }); }
+    Object.assign(u, { goal: dmg.length ? 'damage' : 'bruiser', style: 'slow_nuker', styleT: { CR: ac ? 0 : cr, CD: 0 }, styleS: isPve() ? 'must' : 'firm', mains: { 2: [main], 4: ['CD', 'CR'], 6: [main] }, presetNote: ac ? 'Most damage from its strongest skill. No crit rate target, because it has a skill that always crits.' : `Most damage from its strongest skill, aiming for ${cr}% crit rate as the ideal (100 in RTA, 85 elsewhere, which is a sure crit with element advantage). ` + (isPve() ? ' In PvE it is a must (strength Must), so planned kills stay consistent.' : ' It is a soft target: type a minimum under stat floors, or set Strength to Must, to make it a must.') }); }
   if (id === 'bruiser') Object.assign(u, { goal: dmg.length ? 'bruiser' : 'tank', crit: 'never', mains: { 2: ['SPD', ...bulk], 4: bulk, 6: bulk }, presetNote: 'Damage times bulk with crit rate and crit damage worth nothing, on HP and DEF main stats.' });
   if (id === 'debuff') { const d = [...sk].reverse().find(s => (s.eff || []).some(e => DEBUFFS.has(e[0])));
-    Object.assign(u, { goal: 'tank', style: 'acc_controller', styleT: { ACC: 85 }, styleS: 'firm', mains: { 2: ['SPD'], 4: bulk, 6: ['ACC', ...bulk] }, accSkill: d ? String(d.slot) : '', presetNote: 'Bulky with a speed slot 2, aiming for 85 accuracy as the ideal (a soft target: a build a little short is still allowed; type a minimum under stat floors to make it a must)' + (d ? `, counting the artifact accuracy line for skill ${d.slot} (${d.name}).` : '. No debuff skill was found in the data, so pick the skill yourself under stat floors.') }); }
+    Object.assign(u, { goal: 'tank', style: 'acc_controller', styleT: { ACC: 85, 'SPD+': 0 }, styleS: isPve() ? 'must' : 'firm', mains: { 2: ['SPD'], 4: bulk, 6: ['ACC', ...bulk] }, accSkill: d ? String(d.slot) : '', presetNote: 'Bulky with a speed slot 2, aiming for 85 accuracy' + (isPve() ? ' (strength Must in PvE, so debuffs land consistently)' : ' as the ideal (a soft target: a build a little short is still allowed; type a minimum under stat floors, or set Strength to Must, to make it a must)') + (d ? `, counting the artifact accuracy line for skill ${d.slot} (${d.name}).` : '. No debuff skill was found in the data, so pick the skill yourself under stat floors.') }); }
   if (id === 'art') Object.assign(u, { goal: 'tank', artDmg: true, mains: { 2: ['SPD', 'HP%'], 4: bulk, 6: bulk }, presetNote: 'Built bulky, with artifacts picked for the most additional damage per hit instead of for bulk.' });
   u.open = id === 'nuker' || id === 'debuff';
 }
@@ -991,12 +991,12 @@ function drawResultsBig(box, rows, cardFor) {
 }
 function styleBlock(u, k) {
   const S = STYLEDEF.styles || {}, st = u.style && S[u.style];
-  const pick = v => { u.style = v; u.styleT = {}; if (v && S[v]) { u.goal = S[v].goal; if (S[v].artifact_damage) u.artDmg = true; } };
+  const pick = v => { u.style = v; u.styleT = {}; u.styleS = isPve() ? 'must' : ''; if (v && S[v]) { u.goal = S[v].goal; if (S[v].artifact_damage) u.artDmg = true; } };
   const out = el('div', { class: 'grp' },
     el('div', { class: 'row' }, field('Build style', sel(k + 'style', [['', 'Let the optimizer decide'], ...Object.entries(S).map(([id, x]) => [id, x.label])], u.style || '', pick)),
       st ? el('div', { class: 'f' }, el('div', { class: 'lab' }, el('span', { text: 'Strength' }), info(STYLE_STRENGTH_HELP)), sel(k + 'stys', [['lean', 'Lean'], ['firm', 'Firm'], ['must', 'Must']], u.styleS || 'firm', v => u.styleS = v)) : null));
   if (!st) { out.append(el('span', { class: 'mut', text: 'Optional. Tell the optimizer the direction you want for this monster, such as tanky, crit or a resistance wall, without typing numbers. It is your call: the page never says which style a monster should use.' })); return out; }
-  out.append(el('span', { class: 'mut', text: st.help + (state.content !== 'rta' ? ' The target numbers were drawn from RTA builds.' : '') }));
+  out.append(el('span', { class: 'mut', text: st.help + (state.content !== 'rta' ? ' The target numbers were drawn from RTA builds.' : '') + (isPve() ? ' In PvE the strength starts at Must: planned kills need builds that hit their numbers every time.' : '') }));
   if (u.style === 'res_acc_wall') out.append(el('span', { class: 'tag', style: 'align-self:flex-start', text: 'Hard to reach' }));
   const T = { ...st.targets, ...(u.styleT || {}) };
   const keys = Object.keys(T);
