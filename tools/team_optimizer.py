@@ -1750,10 +1750,7 @@ def optimise(team, acc, data, log=print):
                 for k_ in ('min_plus', 'max_plus'):
                     if tr_.get(k_) is not None and sp_.get(k_) is None: sp_[k_] = tr_[k_]
                 s['speed'] = sp_
-    if team.get('content') in PVE_CONTENT + ('arena', 'wgb') or (team.get('content') == 'siege' and team.get('pool', 'all') != 'siege-def'):
-        # Zan 2026-12-21/22: in PvE, siege offense, arena and World Guild Battle a style's targets are hard
-        for s_ in team['units']:
-            if s_.get('style') and 'style_strength' not in s_: s_['style_strength'] = 'must'
+    hard_style_default(team, team['units'])
     units = [Unit(s, acc, data) for s in team['units']]
     ctx = Ctx(team, units, data)
     byname = {u.name.lower(): u for u in units}
@@ -2685,6 +2682,18 @@ def deck_teams(team):
     return out
 
 
+def hard_style_default(team, units):
+    """Zan 2026-12-21/22: a picked build style's targets start as hard minimums (Must) in PvE (Temple of Chaos too),
+    siege offense, arena and World Guild Battle offense. RTA, siege defense and World Guild Battle defense stay soft.
+    A unit's own "style_strength" always wins."""
+    c = team.get('content')
+    hard = (c in PVE_CONTENT + ('arena',) or (c == 'siege' and team.get('pool', 'all') != 'siege-def')
+            or (c == 'wgb' and team.get('side', 'offense') != 'defense'))
+    if not hard: return
+    for s_ in units:
+        if s_.get('style') and 'style_strength' not in s_: s_['style_strength'] = 'must'
+
+
 def optimise_decks(team, acc, data, log=print):
     """Builds every deck of team["decks"] from one pool: a rune or artifact picked by an earlier deck is out of the pool
     for the later ones, and one monster can stand in only one deck (Temple of Chaos rule, Zan 2026-12-20). Relics are
@@ -2694,6 +2703,7 @@ def optimise_decks(team, acc, data, log=print):
     if not decks: sys.exit('The team file has no deck with monsters in it')
     seen = {}
     for name, dt in decks:
+        hard_style_default(dt, dt['units'])
         for u in [Unit(s, acc, data) for s in dt['units']]:
             if u.uid in seen:
                 sys.exit(f'{u.name} is in both {seen[u.uid]} and {name}. A monster can be used in only one deck of a run.')

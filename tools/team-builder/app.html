@@ -286,7 +286,7 @@ const CRIT = /*CRITDATA*/{};
 function alwaysCrits(mid) { const m = DATA && DATA[String(mid)]; if (!m) return false; return m.skills.some(s => s.passive ? (CRIT.passive || []).includes(s.name) : !!s.mult && ((CRIT.only || {})[s.name] ? CRIT.only[s.name].includes(m.name) : (CRIT.names || []).includes(s.name))); }
 const DEBUFFS = new Set(['Stun', 'Decrease DEF', 'Remove Buff', 'Decrease ATB', 'Continuous DMG', 'Decrease ATK', 'Unrecoverable', 'Decrease ATK SPD', 'Absorb ATB', 'Brand', 'Provoke', 'Increase Glancing Hit Chance', 'Sleep', 'Silence', 'Beneficial Effects Blocked', 'Increase Cooltime', 'Steal Buff', 'Oblivion', 'Freeze', 'Bomb']);
 const STYLEDEF = /*STYLES*/{};
-const hardIdeal = () => isPve() || ['arena', 'wgb'].includes(state.content) || (state.content === 'siege' && state.pool !== 'siege-def');   // Zan 2026-12-21/22: PvE, siege offense, arena and World Guild Battle want hard targets
+const hardIdeal = () => isPve() || state.mode === 'chaos' || state.content === 'arena' || (state.content === 'wgb' && state.wside !== 'defense') || (state.content === 'siege' && state.pool !== 'siege-def');   // Zan 2026-12-21/22: PvE, Temple of Chaos, siege offense, arena and World Guild Battle offense want hard targets
 const STYLE_STRENGTH_HELP = 'How hard the style pushes. Lean: a nudge, small misses barely cost anything. Firm: misses cost score in proportion to how far short the build is, but a build that falls short is still allowed. Must: the targets become hard floors, like typing them yourself; a build that misses one is rejected.';
 function info(text) { return el('details', { class: 'i' }, el('summary', { 'aria-label': 'What this means', text: 'i' }), el('span', { class: 'mut', text })); }
 function styleKeyLabel(k) { return { CR: 'Crit rate', CD: 'Crit damage', RES: 'Resistance', ACC: 'Accuracy', 'HP+': 'Bonus HP (+)', 'SPD+': 'Speed (+)' }[k] || k; }
@@ -298,7 +298,7 @@ function applyPreset(u, id) {
   Object.assign(u, { preset: id, four: [], two: [], floors: {}, accSkill: '', crit: 'auto', artDmg: false, skill: '', presetNote: '', style: '', styleT: {}, styleS: '' });
   if (id === 'speed') Object.assign(u, { goal: 'speed', four: ['Swift', 'Violent'], mains: { 2: ['SPD'], 4: [], 6: [] }, presetNote: 'As fast as possible on Swift or Violent with a speed slot 2, then as bulky as possible.' });
   if (id === 'nuker') { const ac = alwaysCrits(u.mid), cr = state.content === 'rta' ? 100 : 85;
-    Object.assign(u, { goal: dmg.length ? 'damage' : 'bruiser', style: 'slow_nuker', styleT: { CR: ac ? 0 : cr, CD: 0 }, styleS: hardIdeal() ? 'must' : 'firm', mains: { 2: [main], 4: ['CD', 'CR'], 6: [main] }, presetNote: ac ? 'Most damage from its strongest skill. No crit rate target, because it has a skill that always crits.' : `Most damage from its strongest skill, aiming for ${cr}% crit rate as the ideal (100 in RTA, 85 elsewhere, which is a sure crit with element advantage). ` + (hardIdeal() ? ' In PvE, siege offense, arena and World Guild Battle it is a must (strength Must), so the team works every time.' : ' It is a soft target: type a minimum under stat floors, or set Strength to Must, to make it a must.') }); }
+    Object.assign(u, { goal: dmg.length ? 'damage' : 'bruiser', style: 'slow_nuker', styleT: { CR: ac ? 0 : cr, CD: 0 }, styleS: hardIdeal() ? 'must' : 'firm', mains: { 2: [main], 4: ['CD', 'CR'], 6: [main] }, presetNote: ac ? 'Most damage from its strongest skill. No crit rate target, because it has a skill that always crits.' : `Most damage from its strongest skill, aiming for ${cr}% crit rate as the ideal (100 in RTA, 85 elsewhere, which is a sure crit with element advantage). ` + (hardIdeal() ? ' In PvE, Temple of Chaos, siege offense, arena and World Guild Battle offense it is a must (strength Must), so the team works every time.' : ' It is a soft target: type a minimum under stat floors, or set Strength to Must, to make it a must.') }); }
   if (id === 'bruiser') Object.assign(u, { goal: dmg.length ? 'bruiser' : 'tank', crit: 'never', mains: { 2: ['SPD', ...bulk], 4: bulk, 6: bulk }, presetNote: 'Damage times bulk with crit rate and crit damage worth nothing, on HP and DEF main stats.' });
   if (id === 'debuff') { const d = [...sk].reverse().find(s => (s.eff || []).some(e => DEBUFFS.has(e[0])));
     Object.assign(u, { goal: 'tank', style: 'acc_controller', styleT: { ACC: 85, 'SPD+': 0 }, styleS: hardIdeal() ? 'must' : 'firm', mains: { 2: ['SPD'], 4: bulk, 6: ['ACC', ...bulk] }, accSkill: d ? String(d.slot) : '', presetNote: 'Bulky with a speed slot 2, aiming for 85 accuracy' + (hardIdeal() ? ' (strength Must in PvE, siege offense, arena and World Guild Battle, so debuffs land consistently)' : ' as the ideal (a soft target: a build a little short is still allowed; type a minimum under stat floors, or set Strength to Must, to make it a must)') + (d ? `, counting the artifact accuracy line for skill ${d.slot} (${d.name}).` : '. No debuff skill was found in the data, so pick the skill yourself under stat floors.') }); }
@@ -395,7 +395,7 @@ function unitSpec(u, view) {
   }
 }
 function teamFile() {
-  const t = { content: state.content, pool: state.pool, speed_margin: +state.margin || 0,
+  const t = { content: state.content, pool: state.pool, speed_margin: +state.margin || 0, ...(state.content === 'wgb' ? { side: state.wside || 'offense' } : {}),
     target: { def: +state.tdef || 0, element: state.tel || null, max_hp: +state.thp || 35000 } };
   if (state.tbrk !== 'auto') t.target.def_break = state.tbrk === 'yes';
   Object.assign(t.target, passKeys(state.tp || {}));
@@ -736,6 +736,7 @@ function drawPve() {
   const box = $('pvebox'); box.replaceChildren(); const d = dgs();
   $('leader').closest('label').hidden = isChaos(); $('debsec').hidden = isChaos();
   if (state.mode === 'wgb') box.append(el('div', { class: 'row' },
+    field('Side', sel('wside', [['offense', 'Offense'], ['defense', 'Defense']], state.wside || 'offense', v => state.wside = v)),
     field('Build', sel('wmulti', [['', 'One team'], ['yes', 'Several teams from one rune pool']], state.wmulti || '', v => state.wmulti = v)),
     isWgbMulti() ? field('How many teams', sel('wn', [2, 3, 4, 5, 6, 7, 8].map(n => [String(n), String(n)]), String(ND()), v => state.wn = +v), 's') : null),
     el('span', { class: 'mut', text: isWgbMulti() ? 'World Guild Battle offense is one rune pool and defense is another, so inside one side a rune can serve only one monster. Build one side per run: the teams below never share a rune, and a monster can be in only one of them (that last part is my reading, so tell me if a monster may repeat).' : 'Building one team lets it take any rune. To build a whole side whose teams never share a rune, choose "Several teams from one rune pool".' }));
@@ -997,7 +998,7 @@ function styleBlock(u, k) {
     el('div', { class: 'row' }, field('Build style', sel(k + 'style', [['', 'Let the optimizer decide'], ...Object.entries(S).map(([id, x]) => [id, x.label])], u.style || '', pick)),
       st ? el('div', { class: 'f' }, el('div', { class: 'lab' }, el('span', { text: 'Strength' }), info(STYLE_STRENGTH_HELP)), sel(k + 'stys', [['lean', 'Lean'], ['firm', 'Firm'], ['must', 'Must']], u.styleS || 'firm', v => u.styleS = v)) : null));
   if (!st) { out.append(el('span', { class: 'mut', text: 'Optional. Tell the optimizer the direction you want for this monster, such as tanky, crit or a resistance wall, without typing numbers. It is your call: the page never says which style a monster should use.' })); return out; }
-  out.append(el('span', { class: 'mut', text: st.help + (state.content !== 'rta' ? ' The target numbers were drawn from RTA builds.' : '') + (hardIdeal() ? ' In PvE, siege offense, arena and World Guild Battle the strength starts at Must: these teams need builds that hit their numbers every time.' : '') }));
+  out.append(el('span', { class: 'mut', text: st.help + (state.content !== 'rta' ? ' The target numbers were drawn from RTA builds.' : '') + (hardIdeal() ? ' In PvE, Temple of Chaos, siege offense, arena and World Guild Battle offense the strength starts at Must: these teams need builds that hit their numbers every time.' : '') }));
   if (u.style === 'res_acc_wall') out.append(el('span', { class: 'tag', style: 'align-self:flex-start', text: 'Hard to reach' }));
   const T = { ...st.targets, ...(u.styleT || {}) };
   const keys = Object.keys(T);
