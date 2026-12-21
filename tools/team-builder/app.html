@@ -20,7 +20,7 @@ h2 .n{background:var(--acc);color:var(--acc-ink);width:28px;height:28px;border-r
 p{margin:0;max-width:68ch}.mut{color:var(--mut);font-size:14px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
-label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--mut);flex:1 1 130px}
+label.f,div.f{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--mut);flex:1 1 130px}
 label.f.s{flex:0 1 96px}
 input,select,textarea,button{font:inherit;color:inherit}
 input[type=text],input[type=number],input[type=search],select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:42px;width:100%}
@@ -65,6 +65,8 @@ details>div{display:flex;flex-direction:column;gap:12px;margin-top:12px}
 .grpd>summary{font:800 16px/1.3 var(--f-display)}
 .glist{display:flex;flex-direction:column;gap:6px}
 .urow{border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.unit{position:relative}.i{display:inline-block;position:static;border:0!important;padding:0!important;margin:0!important}.i>summary{list-style:none;display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--mut);font:700 11px/1 var(--f-display,inherit);color:var(--mut);cursor:pointer}.i>summary::-webkit-details-marker{display:none}.i[open]>span{display:block;position:absolute;left:12px;right:12px;margin-top:6px;z-index:5;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-weight:400;box-shadow:0 4px 16px rgba(0,0,0,.12)}
+.stgt{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-end}.stgt .f{flex:0 1 140px}.lab{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .urow>summary{display:flex;gap:6px 10px;align-items:center;flex-wrap:wrap;font-weight:600}
 .urow>summary::before{content:"\25B8";color:var(--mut)}.urow[open]>summary::before{content:"\25BE"}
 .urow>summary::-webkit-details-marker{display:none}.urow>summary{list-style:none}
@@ -283,6 +285,10 @@ function monOf(u) { return DATA[String(u.unit_master_id)]; }
 const CRIT = /*CRITDATA*/{};
 function alwaysCrits(mid) { const m = DATA && DATA[String(mid)]; if (!m) return false; return m.skills.some(s => s.passive ? (CRIT.passive || []).includes(s.name) : !!s.mult && ((CRIT.only || {})[s.name] ? CRIT.only[s.name].includes(m.name) : (CRIT.names || []).includes(s.name))); }
 const DEBUFFS = new Set(['Stun', 'Decrease DEF', 'Remove Buff', 'Decrease ATB', 'Continuous DMG', 'Decrease ATK', 'Unrecoverable', 'Decrease ATK SPD', 'Absorb ATB', 'Brand', 'Provoke', 'Increase Glancing Hit Chance', 'Sleep', 'Silence', 'Beneficial Effects Blocked', 'Increase Cooltime', 'Steal Buff', 'Oblivion', 'Freeze', 'Bomb']);
+const STYLEDEF = /*STYLES*/{};
+const STYLE_STRENGTH_HELP = 'How hard the style pushes. Lean: a nudge, small misses barely cost anything. Firm: misses cost score in proportion to how far short the build is, but a build that falls short is still allowed. Must: the targets become hard floors, like typing them yourself; a build that misses one is rejected.';
+function info(text) { return el('details', { class: 'i' }, el('summary', { 'aria-label': 'What this means', text: 'i' }), el('span', { class: 'mut', text })); }
+function styleKeyLabel(k) { return { CR: 'Crit rate', CD: 'Crit damage', RES: 'Resistance', ACC: 'Accuracy', 'HP+': 'Bonus HP (+)', 'SPD+': 'Speed (+)' }[k] || k; }
 const PRESETS = [['speed', 'Speed support'], ['nuker', 'Crit nuker'], ['bruiser', 'Non-crit bruiser'], ['debuff', 'Debuffer'], ['art', 'Artifact-damage unit']];
 function applyPreset(u, id) {
   const all = u.mid && DATA[String(u.mid)] ? DATA[String(u.mid)].skills : [], sk = all.filter(s => !s.passive), dmg = sk.filter(s => s.mult), txt = dmg.map(s => s.mult).join(' ');
@@ -356,6 +362,12 @@ function unitSpec(u, view) {
   const P = (view || state.view) === 'plus' ? '+' : '';
   {
     const s = { name: u.name, goal: u.goal };
+    if (u.style && (STYLEDEF.styles || {})[u.style] && !u.locked) {
+      s.style = u.style; const d = STYLEDEF.styles[u.style].targets, o = {};
+      for (const [key, v] of Object.entries(u.styleT || {})) if (v !== '' && v != null && !isNaN(+v) && +v !== +(d[key] || 0)) o[key] = +v;
+      if (Object.keys(o).length) s.style_targets = o;
+      if (u.styleS && u.styleS !== 'firm') s.style_strength = u.styleS;
+    }
     if (u.awaken) s.awaken = u.awaken;
     if (u.locked) s.locked = true;
     { const db = boostFor(u); if (db > 0) s.damage_boost = db; }
@@ -427,7 +439,7 @@ function warnings() {
 const TEAMS_KEY = 'sw-team-builder-teams-v1';
 // standing calls: the settings a monster always gets, saved on this device and applied when the monster is added
 const CALLS_KEY = 'sw-standing-calls-v1';
-const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost'];
+const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost', 'style', 'styleT', 'styleS'];
 function calls() { try { return JSON.parse(localStorage.getItem(CALLS_KEY)) || {}; } catch (e) { return {}; } }
 function saveCalls(c) { try { localStorage.setItem(CALLS_KEY, JSON.stringify(c)); } catch (e) {} }
 const callKey = u => u.name + '|' + (u.element || '');
@@ -956,7 +968,7 @@ function drawUnitsBig() {
   us.replaceChildren();
   const shown = drawGroups(us, F, items, ({ u, i }) => oneLine(F, u.name, [
     el('span', { class: 'tag', text: String(i + 1) }), el('b', { text: (isFav(u) ? '★ ' : '') + (u.awaken === 2 ? '2A ' : '') + u.name }),
-    el('span', { class: 'mut', text: [u.element, u.locked ? 'Kept as is' : GOALN[u.goal], u.smin ? `min speed ${u.smin}` : '', LOCKS[u.name] ? 'locked' : ''].filter(Boolean).join(' · ') })], () => unitCard(u, i), render), render);
+    el('span', { class: 'mut', text: [u.element, u.locked ? 'Kept as is' : u.style && (STYLEDEF.styles || {})[u.style] ? STYLEDEF.styles[u.style].label : GOALN[u.goal], u.smin ? `min speed ${u.smin}` : '', LOCKS[u.name] ? 'locked' : ''].filter(Boolean).join(' · ') })], () => unitCard(u, i), render), render);
   $('ubar')._info.textContent = `${state.units.length} monsters` + (filtering(F) ? `, ${shown} match` : '') + '. The number is the pick order: lower numbers pick runes first. Tap a monster to open its card.';
 }
 function drawResultsBig(box, rows, cardFor) {
@@ -977,6 +989,24 @@ function drawResultsBig(box, rows, cardFor) {
     el('b', { text: (isFav(u) ? '★ ' : '') + r.name }), el('span', { class: r.failed ? 'err' : 'mut', text: line(r) })], () => cardFor(r), redraw), redraw);
   $('rbar')._info.textContent = `${rows.length} monsters` + (filtering(F) ? `, ${shown} match` : '') + `, ${rows.filter(changedRow).length} changed by the optimizer. Tap a monster to open its full card.`;
 }
+function styleBlock(u, k) {
+  const S = STYLEDEF.styles || {}, st = u.style && S[u.style];
+  const pick = v => { u.style = v; u.styleT = {}; if (v && S[v]) { u.goal = S[v].goal; if (S[v].artifact_damage) u.artDmg = true; } };
+  const out = el('div', { class: 'grp' },
+    el('div', { class: 'row' }, field('Build style', sel(k + 'style', [['', 'Let the optimizer decide'], ...Object.entries(S).map(([id, x]) => [id, x.label])], u.style || '', pick)),
+      st ? el('div', { class: 'f' }, el('div', { class: 'lab' }, el('span', { text: 'Strength' }), info(STYLE_STRENGTH_HELP)), sel(k + 'stys', [['lean', 'Lean'], ['firm', 'Firm'], ['must', 'Must']], u.styleS || 'firm', v => u.styleS = v)) : null));
+  if (!st) { out.append(el('span', { class: 'mut', text: 'Optional. Tell the optimizer the direction you want for this monster, such as tanky, crit or a resistance wall, without typing numbers. It is your call: the page never says which style a monster should use.' })); return out; }
+  out.append(el('span', { class: 'mut', text: st.help + (state.content !== 'rta' ? ' The target numbers were drawn from RTA builds.' : '') }));
+  if (u.style === 'res_acc_wall') out.append(el('span', { class: 'tag', style: 'align-self:flex-start', text: 'Hard to reach' }));
+  const T = { ...st.targets, ...(u.styleT || {}) };
+  const keys = Object.keys(T);
+  if (keys.length) out.append(el('div', { class: 'stgt' }, ...keys.map(key => el('div', { class: 'f' },
+    el('div', { class: 'lab' }, el('span', { text: styleKeyLabel(key) + ' target' }), info((STYLEDEF.help || {})[key] || '')),
+    num(k + 'sty-' + key, T[key] === '' || T[key] == null ? '' : T[key], v => { (u.styleT ||= {})[key] = v === '' ? 0 : +v; }, '0 = no target')))));
+  else out.append(el('span', { class: 'mut', text: 'No number targets: the optimizer takes the fastest build it can and uses bulk to break ties.' }));
+  out.append(el('span', { class: 'mut', text: 'These are soft targets: a build that falls short scores lower but is still allowed (unless Strength is Must). Change a number or set it to 0 to drop it. Stat floors you type below still win.' }));
+  return out;
+}
 function unitCard(u, i) {
   const sk = u.mid ? skillsOf(u.mid) : (findByName(u.name, u.element) ? skillsOf(findByName(u.name, u.element)) : []);
   const dmg = sk.filter(s => s.mult);
@@ -991,12 +1021,13 @@ function unitCard(u, i) {
       el('button', { class: 'ic', type: 'button', 'aria-label': 'Remove ' + u.name, text: '✕', on: { click: () => { state.units.splice(i, 1); state.order = state.order.filter(n => n !== u.name); if (state.leader === u.name) state.leader = ''; for (const x of state.units) { if (x.faster === u.name) x.faster = ''; if (x.slower === u.name) x.slower = ''; } render(); } } })),
     el('div', { class: 'row' }, field('Role preset (fills in the settings below)', sel(k + 'preset', [['', 'None: set it up by hand'], ...PRESETS], u.preset || '', v => { if (v) applyPreset(u, v); else { u.preset = ''; u.presetNote = ''; } }))),
     u.preset && u.presetNote ? el('span', { class: 'mut', text: u.presetNote + ' You can still change anything below.' }) : null,
+    u.locked ? null : styleBlock(u, k),
     u.callNote ? el('span', { class: 'mut', text: u.callNote }) : null,
     u.logged ? el('span', { class: 'mut', text: `Logged build: +${u.logged.spd} speed, ${u.logged.sets || 'no set'}. Its runes give CR ${u.logged.cr}, CD ${u.logged.cd}, ACC ${u.logged.acc}, RES ${u.logged.res}, ATK ${u.logged.atk}%, HP ${u.logged.hp}%, DEF ${u.logged.df}% (the logging site's numbers). Copy the ones the team needs as limits below.` }) : null,
     u.scale && Object.keys(u.scale).length ? el('div', { class: 'row' }, el('span', { class: 'mut', text: 'Tuned to hits you measured in the game: ' + Object.entries(u.scale).map(([s, v]) => `skill ${s} ×${(+v).toFixed(3)}`).join(', ') + '.' }), el('button', { type: 'button', class: 'ghost', text: 'Clear the tuning', on: { click: () => { u.scale = {}; render(); } } })) : null,
     el('div', { class: 'grp' }, el('span', { text: 'Goal' }),
-      el('div', { class: 'seg', role: 'group' }, ...GOALS.map(([v, t]) => el('button', { type: 'button', 'aria-pressed': String(u.goal === v), text: t, disabled: v === 'damage' && !dmg.length, on: { click: () => { u.goal = v; render(); } } }))),
-      el('span', { class: 'mut', text: GOAL_HELP[u.goal] }),
+      el('div', { class: 'seg', role: 'group' }, ...GOALS.map(([v, t]) => el('button', { type: 'button', 'aria-pressed': String(u.goal === v), text: t, disabled: (v === 'damage' && !dmg.length) || !!u.style, on: { click: () => { u.goal = v; render(); } } }))),
+      el('span', { class: 'mut', text: u.style ? 'The build style sets the goal. Pick "Let the optimizer decide" to choose the goal yourself.' : GOAL_HELP[u.goal] }),
       u.name === 'Baleygr' ? el('span', { class: 'mut', text: 'Baleygr: skill 3 hits once for each Knowledge he holds, up to 5, and each hit is stronger than the last. He gains 3 Knowledge when an ally or enemy dies, which is why raid teams carry weak monsters that are meant to die early: he then opens with a full five-hit skill 3. The page counts skill 3 at five hits, each later hit 10% of the first hit stronger, so the fifth hit is 1.4 times the first. That growth was worked out from the damage table in the community Baleygr and Janssen raid guide, which it matches to within 1 damage. That guide asks for a fifth hit of 32,000 or more.' }) : null),
     el('div', { class: 'row' },
       field('Build', sel(k + 'lock', [['', 'Optimize'], ['1', 'Keep as is']], u.locked ? '1' : '', v => u.locked = v === '1')),
@@ -1244,6 +1275,7 @@ def compare(units, ctx, acc, team):
         row['steps'] = [{'slot': 'Slot %d' % x['slot'], 'desc': T.rdesc(x), 'on': owner(x['owner']), 'self': x['owner'] == u.uid, 'keep': x['id'] in ids, 'also': acc.uses('r', x['id'])} for x in sorted(res['runes'], key=lambda x: x['slot'])]
         row['steps'] += [{'slot': 'Artifact', 'desc': T.adesc(a), 'on': owner(a['owner']), 'self': a['owner'] == u.uid, 'keep': a['id'] in aids, 'also': acc.uses('a', a['id'])} for a in res['arts']]
         if res.get('locked'): row['locked'] = res['locked']
+        if res.get('style'): row['style'] = res['style']
         row['ids'] = [x['id'] for x in res['runes']]; row['aids'] = [a['id'] for a in res['arts']]
         row['alts'] = [dict(_eval(u, ctx, a['runes'], res['arts'], res['relic'], spec_ts, buffs), label=a['label'], ids=[x['id'] for x in a['runes']], differ=sum(1 for x in a['runes'] if x['id'] not in set(row['ids']))) for a in (res.get('alts') or [])]
         if best: row['cur'] = best[0]; row['source'] = best[1]
@@ -1354,6 +1386,8 @@ function drawChanges(rows, err) {
     for (const [k0, label, plab] of STATS) { const k = pv ? k0 + '_p' : k0; line(pv ? plab : label, r.cur ? r.cur[k] : 0, r.new[k]); }
     if (GOAL_SCORE[r.goal]) line(GOAL_SCORE[r.goal], r.cur ? r.cur.score : 0, r.new.score, true);
     art.append(tb);
+    if (r.style) { const f = (k, x) => (k.endsWith('+') ? '+' : '') + fmt(x);
+      art.append(el('span', { class: 'mut', text: `Build style: ${r.style.label} (${r.style.strength}). ` + (r.style.targets.length ? r.style.targets.map(t => `${styleKeyLabel(t.key)} ${f(t.key, t.have)} of ${f(t.key, t.want)}${t.met ? '' : ' (short)'}`).join(', ') + '.' : '') + (r.style.dropped.length ? ` ${r.style.dropped.map(styleKeyLabel).join(' and ')} target dropped: this monster's damage can't crit or doesn't use it.` : '') })); }
     if (r.cur && !r.cur.ok) art.append(el('span', { class: 'mut', text: 'The build it has now does not meet the rules you set.' }));
     const U = state.units.find(x => x.name === r.name);
     if (PICKS[r.name]) art.append(el('div', { class: 'row' }, el('span', { class: 'mut', text: 'This is the option you picked. The rest of the team was built around it.' }), el('button', { type: 'button', class: 'ghost', text: 'Back to the optimizer\'s choice', on: { click: () => { delete PICKS[r.name]; render(); run(); } } })));

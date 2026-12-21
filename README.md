@@ -33,6 +33,8 @@ python tools/team_optimizer.py my-export.json --example > team.json
 python tools/team_optimizer.py my-export.json --team team.json
 ```
 
+**Build styles.** A monster in a team file can carry `"style"` (for example `"tanky_bruiser"`, `"crit_bruiser"`, `"res_acc_wall"`) instead of exact numbers. The style sets the goal and soft targets: a build short of a target scores lower but is still allowed. `"style_targets"` changes or drops targets and `"style_strength"` is `lean`, `firm` (default) or `must` (targets become floors). The player picks the style; the tools never recommend one for a monster. See `STYLES` in `tools/team_optimizer.py`.
+
 `python tools/sw_review.py --help` and `python tools/team_optimizer.py --help` list every option. The review's judgment numbers (percentile cut-offs, speed thresholds, artifact weights) are settings: `--list-settings`, `--preset lenient|standard|strict`, or `--set KEY=VALUE`.
 
 ### The browser app
