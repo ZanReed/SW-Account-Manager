@@ -34,6 +34,20 @@ await page.setInputFiles('#file', join(root, 'tests/fixtures/synthetic-export.js
 await page.waitForFunction(() => ['ok', 'err'].includes(document.getElementById('expinfo').className), null, { timeout: 30000 });
 check('page: the synthetic export loads', await page.$eval('#expinfo', e => e.className) === 'ok', await page.$eval('#expinfo', e => e.textContent));
 
+// big teams: favorites group first, element groups, search, favorites only (no run needed)
+const big = await page.evaluate(() => {
+  const saved = JSON.stringify(state); setMode('rta'); state.units = []; for (const o of OWNED.slice(0, 14)) addUnit(o);
+  const rows = document.querySelectorAll('#units .urow').length, groups = [...document.querySelectorAll('#units .grpd > summary')].map(s => s.textContent);
+  UI.u.q = OWNED[0].name; render(); const hit = document.querySelectorAll('#units .urow').length; UI.u.q = ''; render();
+  const n = state.units.length, nf = state.units.filter(isFav).length; favOnly(true); const after = state.units.length, tf = teamFile().units.length; favOnly(false);
+  const back = state.units.length; state = JSON.parse(saved); attachOwned(); render();
+  return { rows, groups, hit, n, nf, after, tf, back, bar: !document.getElementById('ubar').hidden };
+});
+check('page: a big team folds into groups with favorites first', big.n > 10 && big.groups[0].startsWith('★ Favorites') && big.rows === big.nf, JSON.stringify(big));
+check('page: the monster search narrows the list', big.hit >= 1 && big.hit < big.n, JSON.stringify(big));
+check('page: "Favorites only" runs just the favorites and can be undone', big.nf > 0 && big.after === big.nf && big.tf === big.nf && big.back === big.n, JSON.stringify(big));
+check('page: a small team shows full cards again', !big.bar, JSON.stringify(big));
+
 await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.click('#run');
 await page.waitForTimeout(500);

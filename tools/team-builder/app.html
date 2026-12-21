@@ -60,6 +60,17 @@ details>div{display:flex;flex-direction:column;gap:12px;margin-top:12px}
 [data-view]{display:none}body[data-cur=team] [data-view=team],body[data-cur=review] [data-view=review]{display:flex}
 .chg{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
 .chg:has(> article:only-child){grid-template-columns:1fr}
+.fbar{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--bg)}
+.chg.big{display:flex;flex-direction:column;gap:10px}
+.grpd>summary{font:800 16px/1.3 var(--f-display)}
+.glist{display:flex;flex-direction:column;gap:6px}
+.urow{border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.urow>summary{display:flex;gap:6px 10px;align-items:center;flex-wrap:wrap;font-weight:600}
+.urow>summary::before{content:"\25B8";color:var(--mut)}.urow[open]>summary::before{content:"\25BE"}
+.urow>summary::-webkit-details-marker{display:none}.urow>summary{list-style:none}
+.urow>summary b{font:800 15px/1.2 var(--f-display)}
+.urow>summary .mut{font-size:13px;font-variant-numeric:tabular-nums}
+.urow>.unit,.urow>article{margin-top:8px}
 .chg article{border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
 .chg b{font:800 16px/1.2 var(--f-display)}
 .chg table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
@@ -150,6 +161,7 @@ details>div{display:flex;flex-direction:column;gap:12px;margin-top:12px}
 <h2 id="h-units"><span class="n">3</span>Monsters</h2>
 <p class="mut">Monsters pick runes in the order listed: the first one gets first choice. Use the arrows to change it.</p>
 <div id="leftbox" hidden style="display:flex;flex-direction:column;gap:6px"></div>
+<div id="ubar" class="fbar" hidden></div>
 <div id="units" style="display:flex;flex-direction:column;gap:12px"></div>
 <div class="grp"><span>Add a monster</span>
 <input type="search" id="search" placeholder="Load your export, then type a name" autocomplete="off">
@@ -195,6 +207,7 @@ details>div{display:flex;flex-direction:column;gap:12px;margin-top:12px}
 <div id="debres" style="display:flex;flex-direction:column;gap:6px"></div>
 <h3 style="margin:0;font-size:16px">What changes from the builds you have now</h3>
 <div class="seg" id="viewsw2" role="group" aria-label="Stats shown as" style="grid-template-columns:repeat(2,1fr)"></div>
+<div id="rbar" class="fbar" hidden></div>
 <div class="chg" id="changes"></div>
 <p class="mut" id="chgnote"></p>
 <div id="upg" style="display:flex;flex-direction:column;gap:6px"></div>
@@ -289,7 +302,7 @@ function skillsOf(mid) { const m = DATA[String(mid)]; return m ? m.skills.filter
 function findByName(name, element) { for (const [mid, m] of Object.entries(DATA)) if (m.name === name && m.awaken >= 1 && (!element || m.element === element)) return mid; return null; }
 
 function readExport(text) {
-  const D = JSON.parse(text); PICKS = {}; LOCKS = {};
+  const D = JSON.parse(text); PICKS = {}; LOCKS = {}; state.benched = [];
   if (!D || !Array.isArray(D.unit_list)) throw new Error('This file has no monster list. Choose the .json file SWEX saves (not the -runes or -optimizer file).');
   EXPORT = D; EXPORT_TEXT = text; exportSent = false;
   const seen = {};
@@ -301,6 +314,7 @@ function readExport(text) {
     OWNED.push(seen[mid] = { mid, name: m.name, element: m.element, awaken: m.awaken, level: u.unit_level, label: (m.awaken === 2 ? '2A ' : '') + m.name, copies: 1 });
   }
   OWNED.sort((a, b) => a.label.localeCompare(b.label));
+  { const f = favOf(D); FAVIDS = f.ids; FAVMIDS = f.mids; }
   // attach saved or example monsters to owned ones by name
   attachOwned();
   state.example = false;
@@ -435,6 +449,7 @@ function fillSaved(pick) {
 }
 function attachOwned() {
   if (!EXPORT) return;
+  if ((state.benched || []).length) { state.units = [...state.units, ...state.benched]; state.benched = []; }   // a saved team comes back whole
   state.units = state.units.filter(x => { const o = OWNED.find(o => o.mid === x.mid) || OWNED.find(o => o.name === x.name && (!x.element || o.element === x.element)); if (!o) return false; Object.assign(x, { mid: o.mid, name: o.name, element: o.element, awaken: o.awaken, key: o.name }); return true; });
   state.order = state.order.filter(n => state.units.some(u => u.name === n));
   if (state.leader && !state.units.some(u => u.name === state.leader)) state.leader = '';
@@ -484,8 +499,11 @@ function fillFromExport() {
   const D = EXPORT, byUid = {}; for (const u of D.unit_list) byUid[u.unit_id] = u;
   const mids = uids => { const out = []; for (const id of uids) { const u = byUid[id]; if (!u) continue; const mid = String(u.unit_master_id); if (OWNED.some(o => o.mid === mid) && !out.includes(mid)) out.push(mid); } return out; };
   SOURCES = [];
-  const rta = [...new Set((D.world_arena_rune_equip_list || []).map(x => x.occupied_id))];
-  if (rta.length) SOURCES.push({ label: 'RTA box', mids: mids(rta), content: 'rta', mode: 'rta', pool: 'rta' });
+  // RTA box = units with an RTA build plus favorited World Arena units (they are in use too), favorites listed first
+  const rta = [...new Set([...FAVIDS, ...(D.world_arena_rune_equip_list || []).map(x => x.occupied_id)])];
+  const favFirst = m => [...m.filter(x => FAVMIDS.has(x)), ...m.filter(x => !FAVMIDS.has(x))];
+  if (rta.length) SOURCES.push({ label: 'RTA box', mids: favFirst(mids(rta)), content: 'rta', mode: 'rta', pool: 'rta' });
+  if (FAVIDS.size) { const fm = mids([...FAVIDS]); if (fm.length) SOURCES.push({ label: 'RTA favorites', mids: fm, content: 'rta', mode: 'rta', pool: 'rta' }); }
   const g = D.guildsiege_defense_deck_equip_list || {}; let n = 0;
   for (const v of (Array.isArray(g) ? g : Object.values(g))) { const ids = ((v && v.equip) || []).map(e => e.unit_id); if (ids.length) SOURCES.push({ label: 'Siege defense ' + (++n), mids: mids(ids), content: 'siege', mode: 'siege', pool: 'siege-def' }); }
   const seen = new Set();
@@ -507,9 +525,10 @@ function loadSource(i) {
     $('fromexport').value = ''; return render();
   }
   if (s.mode === 'chaos') { units.forEach(u => u.deck = 0); state.cdecks = null; state.cload = 1; }
-  state.units = units; state.order = []; state.leader = ''; state.example = false; state.pool = s.pool; if (s.dungeon) { state.dungeon = s.dungeon; state.stage = ''; } state.left = (s.left || []).slice(); if (s.mode) setMode(s.alt && s.alt === state.mode ? s.alt : s.mode); if (s.content) { state.content = s.content; if (!s.mode) state.mode = ''; }
+  state.units = units; state.benched = []; UI.u.open = {}; state.order = []; state.leader = ''; state.example = false; state.pool = s.pool; if (s.dungeon) { state.dungeon = s.dungeon; state.stage = ''; } state.left = (s.left || []).slice(); if (s.mode) setMode(s.alt && s.alt === state.mode ? s.alt : s.mode); if (s.content) { state.content = s.content; if (!s.mode) state.mode = ''; }
   { const got = state.units.filter(u => applyCall(u)).map(u => u.name); state._callsApplied = got; }
-  $('savenote').className = 'mut'; $('savenote').textContent = `Loaded ${units.length} monsters from "${s.label}". Goals are first guesses from each monster's type: check them before you run.` + (state.left.length ? ` Left alone: ${state.left.map(x => x.name).join(', ')} (see the note above the monsters).` : '');
+  const nf = units.filter(isFav).length;
+  $('savenote').className = 'mut'; $('savenote').textContent = `Loaded ${units.length} monsters from "${s.label}". Goals are first guesses from each monster's type: check them before you run.` + (nf && nf < units.length ? ` Your ${nf} favorited World Arena monsters are listed first, so they pick runes first. "Favorites only" above the monsters runs just them.` : '') + (state.left.length ? ` Left alone: ${state.left.map(x => x.name).join(', ')} (see the note above the monsters).` : '');
   // a deck that carries its own runes can be tested as it stands: every monster is locked to the deck's saved build
   LOCKS = {};
   if (s.equip && units.every(u => s.equip[u.name])) $('savenote').append(' ', el('button', { type: 'button', class: 'ghost', text: 'Test this deck with its saved runes', on: { click: ev => {
@@ -687,6 +706,8 @@ function drawDebRes() {
   }
   box.append(el('b', { text: `Debuff odds against ${d.enemy.res}% resistance${d.enemy.immunity ? ', enemy on Will' : ''}` }), el('div', { class: 'chg' }, el('article', {}, tb)),
     el('span', { class: 'mut', text: 'Per enemy hit. A debuff lands when the skill\'s rate procs and it is not resisted (resistance minus accuracy, never under 15%). A glancing hit stops debuffs and attack bar reduction but not strips.' + (d.enemy.immunity ? ' Immunity blocks debuffs until a strip lands; it does not block strips or attack bar reduction (that last part is how this page reads the game, not a confirmed rule).' : '') }));
+  // a big team (an RTA box) gets a long table: fold it
+  if (state.units.length > BIG) { const kids = [...box.childNodes], t = kids.shift(); box.replaceChildren(el('details', {}, el('summary', { text: `${t.textContent} (${rows.length} moves)` }), el('div', {}, ...kids))); }
 }
 function drawPve() {
   const grp = groupOf(state.mode), btn = (txt, on, click) => el('button', { type: 'button', 'aria-pressed': String(on), text: txt, on: { click } });
@@ -805,7 +826,7 @@ function drawTurns(box) {
 }
 function drawRate() {
   const box = $('rate'); box.replaceChildren(); const tbx = $('turns'); tbx.replaceChildren(); drawLadder(tbx); drawTurns(tbx);
-  $('turnsbox').hidden = !tbx.children.length; $('turnsbox').open = !isPve(); $('turnssum').textContent = (lastLadder && tbx.querySelector('table') ? 'Speed ladder and turn order' : 'Turn order') + (lastTurns && lastTurns.moves ? ` (${lastWaves && lastWaves.length > 1 ? lastWaves.length + ' waves' : lastTurns.moves.length + ' moves'}${lastTurns.first_enemy ? ', first enemy turn at move ' + lastTurns.first_enemy.n : ''})` : '');
+  $('turnsbox').hidden = !tbx.children.length; $('turnsbox').open = !isPve() && state.units.length <= BIG; $('turnssum').textContent = (lastLadder && tbx.querySelector('table') ? 'Speed ladder and turn order' : 'Turn order') + (lastTurns && lastTurns.moves ? ` (${lastWaves && lastWaves.length > 1 ? lastWaves.length + ' waves' : lastTurns.moves.length + ' moves'}${lastTurns.first_enemy ? ', first enemy turn at move ' + lastTurns.first_enemy.n : ''})` : '');
   if (!isPve()) { box.append(el('span', { class: 'mut', text: 'No success rate is shown for RTA, arena, siege or World Guild Battle: a win there depends on the draft and the opponent, which this page does not know. The turn order check in the full report is the reliability test for these teams.' })); return; }
   const k = lastKills;
   if (!k || !k.checks || !k.checks.length) { box.append(el('span', { class: 'mut', text: 'No success rate: add planned kills above the Optimize button and run again.' })); return; }
@@ -843,6 +864,119 @@ function drawView() {
   $('viewhelp').textContent = VIEW_HELP[state.view] + (viewNote ? ' The limits already typed were not converted: check them.' : '');
 }
 let viewNote = false;
+/* ---------- big teams (Zan 2026-12-21): an RTA box can hold 150+ monsters. Favorited World Arena monsters come first in
+   their own open group, the rest are folded into element groups with counts, each monster is one line that opens to its
+   full card, and a search box and filters narrow the list. "Favorites only" sets the rest aside, so only favorites run. */
+const BIG = 10;
+let FAVIDS = new Set(), FAVMIDS = new Set();
+const isFav = u => !!u && u.mid != null && FAVMIDS.has(String(u.mid));
+const UI = { u: { q: '', role: '', fav: false, changed: false, open: {}, gopen: {} }, r: { q: '', role: '', fav: false, changed: false, open: {}, gopen: {} } };
+const ELS = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
+const GOALN = Object.fromEntries(GOALS);
+// SWEX favorite_unit_list: type 1 = World Arena favorites (unit ids, sometimes in nested lists)
+function favOf(D) {
+  const ids = new Set(), mids = new Set();
+  for (const e of D.favorite_unit_list || []) if (e && e.type === 1) for (const p of e.unit_id_list || []) for (const id of (Array.isArray(p) ? p : [p])) ids.add(id);
+  for (const u of D.unit_list || []) if (ids.has(u.unit_id)) mids.add(String(u.unit_master_id));
+  return { ids, mids };
+}
+const bigTeam = () => !isChaos() && state.units.length + (state.benched || []).length > BIG;
+const filtering = F => !!(F.q.trim() || F.role || F.fav || F.changed);
+const changedRow = r => !!r && (r.failed || r.moved > 0 || r.arts_moved > 0 || (!r.cur && !r.locked));
+function matches(F, u, r) {
+  const q = F.q.trim().toLowerCase();
+  if (q && !String(u.name || '').toLowerCase().includes(q)) return false;
+  if (F.role && u.goal !== F.role) return false;
+  if (F.fav && !isFav(u)) return false;
+  if (F.changed && !changedRow(r)) return false;
+  return true;
+}
+// the search box is built once (so typing keeps focus); the chips are redrawn
+function filterBar(box, F, units, rows, redraw, extra) {
+  if (!box._q) {
+    box._q = el('input', { type: 'search', placeholder: 'Find a monster by name', autocomplete: 'off', 'aria-label': 'Find a monster by name', on: { input: e => { F.q = e.target.value; redraw(); } } });
+    box._chips = el('div', { class: 'chips' }); box._extra = el('div', { class: 'row' }); box._info = el('span', { class: 'mut', role: 'status' });
+    box.replaceChildren(box._q, box._chips, box._extra, box._info);
+  }
+  if (document.activeElement !== box._q) box._q.value = F.q;
+  const chip = (label, on, click) => el('button', { type: 'button', class: 'chip', 'aria-pressed': String(on), text: label, on: { click } });
+  const nf = units.filter(isFav).length, cnt = g => units.filter(u => u.goal === g).length, chips = [];
+  if (nf) chips.push(chip(`★ Favorites (${nf})`, F.fav, () => { F.fav = !F.fav; redraw(); }));
+  if (rows) chips.push(chip(`Changed by the optimizer (${rows.filter(changedRow).length})`, F.changed, () => { F.changed = !F.changed; redraw(); }));
+  for (const [g, t] of GOALS) if (cnt(g)) chips.push(chip(`${t} (${cnt(g)})`, F.role === g, () => { F.role = F.role === g ? '' : g; redraw(); }));
+  if (filtering(F)) chips.push(el('button', { type: 'button', class: 'chip', text: 'Clear filters', on: { click: () => { F.q = ''; F.role = ''; F.fav = false; F.changed = false; box._q.value = ''; redraw(); } } }));
+  box._chips.replaceChildren(...chips);
+  box._extra.replaceChildren(...(extra || []));
+  box._extra.hidden = !(extra || []).length;
+}
+// groups: favorites first (open unless closed by hand), then one folded group per element
+function drawGroups(box, F, items, rowFor, redraw) {
+  const any = filtering(F), G = [{ key: 'fav', label: '★ Favorites', items: [] }, ...ELS.map(e => ({ key: e, label: e, items: [] })), { key: 'other', label: 'Other', items: [] }];
+  for (const it of items) (isFav(it.u) ? G[0] : G.find(g => g.key === it.u.element) || G[G.length - 1]).items.push(it);
+  let shown = 0;
+  for (const g of G) {
+    if (!g.items.length) continue;
+    const hits = g.items.filter(it => it.match); shown += hits.length;
+    if (any && !hits.length) continue;
+    const open = any ? true : (g.key in F.gopen ? F.gopen[g.key] : g.key === 'fav');
+    const d = el('details', { class: 'grpd', ...(open ? { open: true } : {}), on: { toggle: e => { if (e.target.open === d._o) return; F.gopen[g.key] = e.target.open; if (!any) redraw(); } } },
+      el('summary', { text: `${g.label} (${any ? hits.length + ' of ' + g.items.length : g.items.length})` }),
+      el('div', { class: 'glist' }, ...(open ? hits.map(rowFor) : [])));
+    d._o = open; box.append(d);
+  }
+  if (any && !shown) box.append(el('p', { class: 'mut', text: 'No monster matches these filters.' }));
+  return shown;
+}
+function oneLine(F, key, summary, body, redraw) {
+  const open = !!F.open[key];
+  const d = el('details', { class: 'urow', ...(open ? { open: true } : {}), on: { toggle: e => { if (e.target.open === d._o) return; F.open[key] = e.target.open; redraw(); } } }, el('summary', {}, ...summary), open ? body() : null);
+  d._o = open; return d;
+}
+function favOnly(on) {
+  if (on) {
+    const keep = state.units.filter(isFav); if (!keep.length) return;
+    state.benched = [...(state.benched || []), ...state.units.filter(u => !isFav(u))]; state.units = keep;
+    const names = new Set(keep.map(u => u.name));
+    state.order = state.order.filter(n => names.has(n)); if (state.leader && !names.has(state.leader) && !(state.allies || []).includes(state.leader)) state.leader = '';
+    for (const x of keep) { if (x.faster && !names.has(x.faster)) x.faster = ''; if (x.slower && !names.has(x.slower)) x.slower = ''; }
+  } else { state.units = [...state.units, ...(state.benched || [])]; state.benched = []; }
+  render();
+}
+function drawUnitsBig() {
+  const F = UI.u, us = $('units'), bench = state.benched || [], all = [...state.units, ...bench];
+  const nf = all.filter(isFav).length, extra = [];
+  if (nf && nf < all.length) {
+    const on = bench.length > 0;
+    extra.push(el('button', { type: 'button', class: on ? '' : 'ghost', 'aria-pressed': String(on), text: on ? `Favorites only: on (${state.units.length} of ${all.length} run)` : `Favorites only (${nf} of ${all.length})`, on: { click: () => favOnly(!on) } }),
+      el('span', { class: 'mut', text: on ? `The other ${bench.length} monsters are set aside: they are not built, and their saved RTA runes stay where they are. Tap again to bring them back.` : 'Runs just your favorited World Arena monsters, which takes a fraction of the time of the whole box.' }));
+  }
+  extra.push(el('button', { type: 'button', class: 'ghost', text: 'Close every monster', on: { click: () => { F.open = {}; render(); } } }));
+  filterBar($('ubar'), F, state.units, null, render, extra);
+  const items = state.units.map((u, i) => ({ u, i, match: matches(F, u) }));
+  us.replaceChildren();
+  const shown = drawGroups(us, F, items, ({ u, i }) => oneLine(F, u.name, [
+    el('span', { class: 'tag', text: String(i + 1) }), el('b', { text: (isFav(u) ? '★ ' : '') + (u.awaken === 2 ? '2A ' : '') + u.name }),
+    el('span', { class: 'mut', text: [u.element, u.locked ? 'Kept as is' : GOALN[u.goal], u.smin ? `min speed ${u.smin}` : '', LOCKS[u.name] ? 'locked' : ''].filter(Boolean).join(' · ') })], () => unitCard(u, i), render), render);
+  $('ubar')._info.textContent = `${state.units.length} monsters` + (filtering(F) ? `, ${shown} match` : '') + '. The number is the pick order: lower numbers pick runes first. Tap a monster to open its card.';
+}
+function drawResultsBig(box, rows, cardFor) {
+  const F = UI.r, redraw = () => drawChanges(lastRows, lastErr);
+  const uOf = r => state.units.find(x => x.name === r.name) || { name: r.name };
+  filterBar($('rbar'), F, rows.map(uOf), rows, redraw, [el('button', { type: 'button', class: 'ghost', text: 'Close every card', on: { click: () => { F.open = {}; redraw(); } } })]);
+  const pv = state.view === 'plus';
+  const line = r => {
+    if (r.failed) return 'No build met the rules';
+    const sp = r.new && (pv && r.new.spd_p != null ? '+' + fmt(r.new.spd_p) + ' speed' : fmt(r.new.spd) + ' speed');
+    const sc = r.cur && GOAL_SCORE[r.goal] && r.cur.score ? `score ${r.new.score >= r.cur.score ? '+' : '−'}${Math.abs(100 * (r.new.score - r.cur.score) / r.cur.score).toFixed(1)}%` : '';
+    const mv = r.locked ? 'kept as is' : !r.cur ? 'new build' : r.moved ? `${r.moved} rune${r.moved > 1 ? 's' : ''} move` : 'keeps its runes';
+    const ar = r.cur && r.arts_moved ? `${r.arts_moved} artifact${r.arts_moved > 1 ? 's' : ''}` : '';
+    return [sp, sc, mv, ar, LOCKS[r.name] ? 'locked' : ''].filter(Boolean).join(' · ');
+  };
+  const items = rows.map((r, i) => ({ u: uOf(r), r, i, match: matches(F, uOf(r), r) }));
+  const shown = drawGroups(box, F, items, ({ u, r }) => oneLine(F, r.name, [
+    el('b', { text: (isFav(u) ? '★ ' : '') + r.name }), el('span', { class: r.failed ? 'err' : 'mut', text: line(r) })], () => cardFor(r), redraw), redraw);
+  $('rbar')._info.textContent = `${rows.length} monsters` + (filtering(F) ? `, ${shown} match` : '') + `, ${rows.filter(changedRow).length} changed by the optimizer. Tap a monster to open its full card.`;
+}
 function unitCard(u, i) {
   const sk = u.mid ? skillsOf(u.mid) : (findByName(u.name, u.element) ? skillsOf(findByName(u.name, u.element)) : []);
   const dmg = sk.filter(s => s.mult);
@@ -921,7 +1055,9 @@ function render() {
   if (isChaos()) { us.replaceChildren(); for (let d = 0; d < ND(); d++) { const mine = state.units.map((u, i) => [u, i]).filter(([u]) => deckOf(u) === d);
       us.append(el('h3', { style: 'margin:6px 0 0;font-size:16px', text: `${DN()} ${d + 1}` + (!isWgbMulti() && cdecks()[d].tel ? ' against a ' + cdecks()[d].tel + ' boss' : '') + ` (${mine.length} monster${mine.length === 1 ? '' : 's'})` }));
       for (const [u, i] of mine) { const c = unitCard(u, i); c.prepend(field(DN(), sel('dk' + i, [...Array(ND()).keys()].map(n => [String(n), DN() + ' ' + (n + 1)]), String(d), v => u.deck = +v))); us.append(c); } } }
+  else if (bigTeam()) drawUnitsBig();
   else us.replaceChildren(...state.units.map(unitCard));
+  $('ubar').hidden = isChaos() || !bigTeam();
   if (!state.units.length) us.append(el('p', { class: 'mut', text: 'No monsters yet. Add one below.' }));
   if (state.example) us.prepend(el('p', { class: 'mut', text: 'Example team shown. Load your export to build with your own monsters.' }));
   const ld = $('leader'); ld.replaceChildren(el('option', { value: '', text: 'No leader skill' }), ...[...state.units.map(u => u.name), ...(state.allies || [])].map(n => el('option', { value: n, text: n }))); ld.value = state.leader || '';
@@ -1202,10 +1338,11 @@ const fmt = v => Math.round(v).toLocaleString('en-US');
 function drawChanges(rows, err) {
   lastRows = rows; lastErr = err; drawView();
   const box = $('changes'); box.replaceChildren();
+  $('rbar').hidden = true; box.classList.remove('big');
   if (!rows) { $('chgnote').textContent = err ? 'The comparison could not be worked out (' + err + '). The full report below is complete.' : ''; return; }
   $('chgnote').textContent = 'Now = the strongest build each monster already has saved in your export (RTA build for RTA teams; otherwise decks, siege defenses or worn runes), scored for the same goal. That older build was not made for this team, so it may ignore the speed rules set here. Aura sets and buffs are counted the same way on both sides.';
-  for (const r of rows) {
-    if (r.failed) { const la = LASTASK && LASTASK.name === r.name ? LASTASK : null; box.append(el('article', {}, el('b', { text: r.name }), el('span', { class: 'err', text: la ? `No build gives ${r.name} ${la.label} on top of its other rules, with the rest of the team as built.` : 'No build met the rules. See the notes in the full report.' }), la ? el('div', { class: 'row' }, el('button', { type: 'button', text: 'Undo that request', on: { click: () => { la.undo(); LASTASK = null; rerunOne(r.name); } } }), el('button', { type: 'button', class: 'ghost', text: 'Rebuild the whole team with it', on: { click: () => { LASTASK = null; render(); run(); } } })) : null, la ? el('span', { class: 'mut', text: 'The other monsters were held still, so their runes and the speed order were off limits. Rebuilding the whole team lets them give way.' }) : null)); continue; }
+  const cardFor = r => {
+    if (r.failed) { const la = LASTASK && LASTASK.name === r.name ? LASTASK : null; return el('article', {}, el('b', { text: r.name }), el('span', { class: 'err', text: la ? `No build gives ${r.name} ${la.label} on top of its other rules, with the rest of the team as built.` : 'No build met the rules. See the notes in the full report.' }), la ? el('div', { class: 'row' }, el('button', { type: 'button', text: 'Undo that request', on: { click: () => { la.undo(); LASTASK = null; rerunOne(r.name); } } }), el('button', { type: 'button', class: 'ghost', text: 'Rebuild the whole team with it', on: { click: () => { LASTASK = null; render(); run(); } } })) : null, la ? el('span', { class: 'mut', text: 'The other monsters were held still, so their runes and the speed order were off limits. Rebuilding the whole team lets them give way.' }) : null); }
     const from = Object.entries(r.from || {}).sort((a, b) => b[1] - a[1]).map(([n, c]) => c > 1 ? `${n} ×${c}` : n).join(', ');
     const art = el('article', {}, el('b', { text: r.name }),
       el('span', { text: r.locked ? `Kept as is (${r.locked})` : !r.cur ? `Runes come from ${from || 'this monster'}` : r.moved ? `${r.moved} of 6 runes change${from ? ' (from ' + from + ')' : ''}` : 'Keeps all 6 runes' }),
@@ -1248,8 +1385,12 @@ function drawChanges(rows, err) {
           el('span', { class: 'mut', text: 'Builds the search also found, picked for variety: the most of each stat among builds close to the chosen one, then the next best. Green and red compare with the chosen build. "Use this one" gives the monster that build and rebuilds the rest of the team around it.' }))));
       }
     }
-    box.append(art);
-  }
+    return art;
+  };
+  const big = rows.length > BIG;
+  $('rbar').hidden = !big; box.classList.toggle('big', big);
+  if (!big) { for (const r of rows) box.append(cardFor(r)); return; }
+  drawResultsBig(box, rows, cardFor);
 }
 let stepsText = '';
 function drawLoggedCmp(rows) { const box = $('lcmp'); box.replaceChildren(); const us = state.units.filter(u => u.logged); if (!us.length || !rows) return;
