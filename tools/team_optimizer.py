@@ -399,7 +399,7 @@ TEAM_HELP = """Team file keys (JSON):
     style        build style, picked by the player (the tool never recommends one): speed_first | speed_addl | tanky_bruiser | crit_bruiser | acc_controller | res_wall | res_acc_wall | tank_healer | slow_nuker | speed_booster
                  Sets the goal and soft targets (a build short of a target scores lower but is allowed). "style_targets":
                  {"CR": 90, "RES": 0} changes or drops targets (keys CR, CD, RES, ACC, HP+, SPD+); "style_strength":
-                 lean | firm (default; must in PvE content) | must (= floors). Hard floors still win. See STYLES.
+                 lean | firm (default; must in PvE content and siege offense) | must (= floors). Hard floors still win. See STYLES.
     use_runes    [rune ids] and use_arts [artifact ids]: this unit takes exactly these pieces and picks before everyone else
                  (team "alternatives": true also returns up to nine other builds per unit in result['alts'])
     priority     number, default 1. A higher number picks its runes before the other units (and before the other decks of a
@@ -1750,7 +1750,8 @@ def optimise(team, acc, data, log=print):
                 for k_ in ('min_plus', 'max_plus'):
                     if tr_.get(k_) is not None and sp_.get(k_) is None: sp_[k_] = tr_[k_]
                 s['speed'] = sp_
-    if team.get('content') in PVE_CONTENT:   # Zan 2026-12-21: in PvE a style's targets are hard (planned kills need consistent builds)
+    if team.get('content') in PVE_CONTENT or (team.get('content') == 'siege' and team.get('pool', 'all') != 'siege-def'):
+        # Zan 2026-12-21: in PvE and siege offense a style's targets are hard (those teams must work every time)
         for s_ in team['units']:
             if s_.get('style') and 'style_strength' not in s_: s_['style_strength'] = 'must'
     units = [Unit(s, acc, data) for s in team['units']]
