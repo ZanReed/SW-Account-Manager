@@ -294,13 +294,13 @@ function applyPreset(u, id) {
   const all = u.mid && DATA[String(u.mid)] ? DATA[String(u.mid)].skills : [], sk = all.filter(s => !s.passive), dmg = sk.filter(s => s.mult), txt = dmg.map(s => s.mult).join(' ');
   const main = /\{ATK\}/.test(txt) ? 'ATK%' : /MAX HP/.test(txt) ? 'HP%' : /\{DEF\}/.test(txt) ? 'DEF%' : 'ATK%';
   const bulk = ['HP%', 'DEF%'];
-  Object.assign(u, { preset: id, four: [], two: [], floors: {}, accSkill: '', crit: 'auto', artDmg: false, skill: '', presetNote: '' });
+  Object.assign(u, { preset: id, four: [], two: [], floors: {}, accSkill: '', crit: 'auto', artDmg: false, skill: '', presetNote: '', style: '', styleT: {}, styleS: '' });
   if (id === 'speed') Object.assign(u, { goal: 'speed', four: ['Swift', 'Violent'], mains: { 2: ['SPD'], 4: [], 6: [] }, presetNote: 'As fast as possible on Swift or Violent with a speed slot 2, then as bulky as possible.' });
   if (id === 'nuker') { const ac = alwaysCrits(u.mid), cr = state.content === 'rta' ? 100 : 85;
     Object.assign(u, { goal: dmg.length ? 'damage' : 'bruiser', mains: { 2: [main], 4: ['CD', 'CR'], 6: [main] }, floors: ac ? {} : { CR: cr }, presetNote: ac ? 'Most damage from its strongest skill. No crit rate floor, because it has a skill that always crits.' : `Most damage from its strongest skill, with at least ${cr}% crit rate (100 in RTA, 85 elsewhere, which is a sure crit with element advantage).` }); }
   if (id === 'bruiser') Object.assign(u, { goal: dmg.length ? 'bruiser' : 'tank', crit: 'never', mains: { 2: ['SPD', ...bulk], 4: bulk, 6: bulk }, presetNote: 'Damage times bulk with crit rate and crit damage worth nothing, on HP and DEF main stats.' });
   if (id === 'debuff') { const d = [...sk].reverse().find(s => (s.eff || []).some(e => DEBUFFS.has(e[0])));
-    Object.assign(u, { goal: 'tank', mains: { 2: ['SPD'], 4: bulk, 6: ['ACC', ...bulk] }, floors: { ACC: 85 }, accSkill: d ? String(d.slot) : '', presetNote: 'Bulky with a speed slot 2 and at least 85 accuracy' + (d ? `, counting the artifact accuracy line for skill ${d.slot} (${d.name}).` : '. No debuff skill was found in the data, so pick the skill yourself under stat floors.') }); }
+    Object.assign(u, { goal: 'tank', style: 'acc_controller', styleT: { ACC: 85 }, styleS: 'firm', mains: { 2: ['SPD'], 4: bulk, 6: ['ACC', ...bulk] }, accSkill: d ? String(d.slot) : '', presetNote: 'Bulky with a speed slot 2, aiming for 85 accuracy as the ideal (a soft target: a build a little short is still allowed; type a minimum under stat floors to make it a must)' + (d ? `, counting the artifact accuracy line for skill ${d.slot} (${d.name}).` : '. No debuff skill was found in the data, so pick the skill yourself under stat floors.') }); }
   if (id === 'art') Object.assign(u, { goal: 'tank', artDmg: true, mains: { 2: ['SPD', 'HP%'], 4: bulk, 6: bulk }, presetNote: 'Built bulky, with artifacts picked for the most additional damage per hit instead of for bulk.' });
   u.open = id === 'nuker' || id === 'debuff';
 }
