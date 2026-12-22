@@ -140,9 +140,9 @@ main{padding-bottom:110px}
 <label class="f s">Enemy DEF<input type="number" id="t-def" value="1000" min="0" inputmode="numeric"></label>
 <label class="f s">Enemy max HP<input type="number" id="t-hp" value="35000" min="1" inputmode="numeric"></label>
 <label class="f">Enemy element<select id="t-el"><option value="">Neutral</option><option>Fire</option><option>Water</option><option>Wind</option><option>Light</option><option>Dark</option></select></label>
-<label class="f">DEF break on enemy<select id="t-brk"><option value="auto">If a teammate breaks DEF</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+<label class="f">DEF break on enemy<select id="t-brk"><option value="auto">Only when planned</option><option value="yes">Yes</option><option value="no">No</option></select></label>
 </div>
-<span class="mut" id="brkhint">Build scores count DEF break as up when a teammate's skill breaks DEF. Planned kills check it properly: a kill that names no source gets every teammate that can break DEF, counted only as often as it lands and only for the hits after that monster's move. "Yes" is taken as given and is not checked.</span>
+<span class="mut" id="brkhint">Automatic means full DEF unless a break is planned: a planned kill names the source or uses that monster's DEF break skill (monsters whose every skill breaks DEF, like Shaina, always count), or, without planned kills, a DEF breaker comes earlier in the move order. It then counts only as often as it lands and only for the hits after that monster's move, in the build scores and again in the planned kills with the final builds. "Yes" is taken as given and is not checked.</span>
 <div id="passbox" style="display:flex;flex-direction:column;gap:10px"></div>
 <div id="alliesbox" style="display:flex;flex-direction:column;gap:6px"></div>
 <label class="f">Enemy speeds for the turn order<input id="espd" inputmode="numeric" placeholder="e.g. 119, 108 (combat speed)"><span class="mut">Leave blank in a dungeon to use the speeds of the wave of the enemy you chose. Blank elsewhere shows only your own order.</span></label>

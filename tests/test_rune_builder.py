@@ -433,6 +433,13 @@ if len(sys.argv) > 1:
         check('auto DEF break: a break set on the kill is flagged as assumed', dres[1].get('def_break_assumed'), 'set on this kill')
         check('auto DEF break: no break is not flagged', dres[2].get('def_break_assumed'), None)
         check('auto DEF break: the report warns about the assumed break', any('Kill check given: DEF break is ASSUMED' in x_ for x_ in dn_), True)
+        # ---- build scores: full DEF unless a break is planned (Zan 2026-12-22)
+        bp0 = T.optimise(dict(dt, kill_checks=[dt['kill_checks'][3]]), T.Account(D), DATA, log=quiet)[0]
+        bp1 = T.optimise(dict(dt, kill_checks=[dt['kill_checks'][0]]), T.Account(D), DATA, log=quiet)[0]
+        jb0 = [u_ for u_ in bp0 if u_.name == 'Julie'][0]; jb1 = [u_ for u_ in bp1 if u_.name == 'Julie'][0]
+        check('build scores: no planned break means full DEF', getattr(jb0, 'brk_p', None), None)
+        check('build scores: a planned Galleon S3 counts at its landing chance (100% rate, 15% resisted at 35 ACC)', jb1.brk_p, 0.85, 1e-9)
+        check('build scores: the planned break raises the score', jb1.result['score'] > 1.5 * jb0.result['score'], True)
         # units in auto pick skills at random (Zan 2026-12-22): a break skill no planned kill names is not counted
         du2, dc2_, _, dn2_ = T.optimise(dict(dt, kill_checks=[dt['kill_checks'][3]]), T.Account(D), DATA, log=quiet)
         dr2 = dc2_.kill_results[0][0]
