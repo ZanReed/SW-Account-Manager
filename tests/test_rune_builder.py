@@ -433,6 +433,12 @@ if len(sys.argv) > 1:
         check('auto DEF break: a break set on the kill is flagged as assumed', dres[1].get('def_break_assumed'), 'set on this kill')
         check('auto DEF break: no break is not flagged', dres[2].get('def_break_assumed'), None)
         check('auto DEF break: the report warns about the assumed break', any('Kill check given: DEF break is ASSUMED' in x_ for x_ in dn_), True)
+        # units in auto pick skills at random (Zan 2026-12-22): a break skill no planned kill names is not counted
+        du2, dc2_, _, dn2_ = T.optimise(dict(dt, kill_checks=[dt['kill_checks'][3]]), T.Account(D), DATA, log=quiet)
+        dr2 = dc2_.kill_results[0][0]
+        check('auto DEF break: an unplanned break skill is not counted', (dr2['debuffs'], dr2.get('def_break_unplanned')), ([], ['Galleon S3']))
+        check('auto DEF break: the kill then uses full DEF', dr2['expected'], dres[2]['expected'], dres[2]['expected'] * 0.03)
+        check('auto DEF break: the report names the skill left out', any('not counted as DEF break sources: Galleon S3' in x_ for x_ in dn2_), True)
         # ---- debuff odds move by move, with Will on the enemy (Zan 2026-12-20)
         ot = {"content": "siege", "units": [{"name": "Galleon", "goal": "tank", "floors": {"ACC": 45}, "acc_skill": 3}, {"name": "Julie", "goal": "tank"}],
               "debuff_plan": {"enemy": {"res": 40, "immunity": True}, "moves": [{"unit": "Galleon", "skill": 3}, {"unit": "Julie", "skill": 1}, {"unit": "Galleon", "skill": 3}]}}

@@ -1450,9 +1450,9 @@ def fill_def_break(units, ctx, checks):
     def_break unset), every built teammate that can break DEF is filled in as a source, so the break counts only as often
     as it lands and only for the hits after that monster's move, like a source the player named. Which skill:
     the skills the kill already lists for that monster when they break DEF; a monster listed in the kill with other skills
-    is left out (its move there is planned for something else); a monster not in the kill uses a breaking skill that
-    the planned kills name for it elsewhere, else its first breaking skill (an active one before a passive one), and is
-    left out when the planned kills name only other skills for it. A kill whose target says def_break true / false, or a
+    is left out (its move there is planned for something else); a monster not in the kill counts only through a breaking
+    skill that the planned kills name for it elsewhere. Units in auto pick skills at random (Zan 2026-12-22), so a break
+    skill nobody planned is not counted: it is listed in "_brk_unplanned" for the report. A kill whose target says def_break true / false, or a
     team that set it by hand, is taken as given; a break taken as given is marked "_brk_assumed" so the report can warn
     that it is not checked. Returns a new list; the checks passed in are not changed."""
     auto_ = getattr(ctx, 'def_break_auto', False); out = []
@@ -1480,11 +1480,14 @@ def fill_def_break(units, ctx, checks):
             if not act_ and not pas_: continue
             k_ = u.name.lower()
             if k_ in inkill_: picks_ = [x for x in dict.fromkeys(inkill_[k_]) if x in act_ or x in pas_]
-            elif k_ in named_:
-                picks_ = [x for x in act_ + pas_ if x in named_[k_]][:1]
-            else: picks_ = (act_ or pas_)[:1]
+            else:
+                # units in auto pick skills at random, not the best one in context (Zan 2026-12-22), so a skill counts
+                # only when the planned kills name it; other teammates that could break DEF are only reported
+                picks_ = [x for x in act_ + pas_ if x in named_.get(k_, ())][:1]
+                if not picks_: c.setdefault('_brk_unplanned', []).append(f"{u.name} S{(act_ or pas_)[0]}")
             add_ += [{"unit": u.name, "skill": x, "effect": "def_break", "_auto": True} for x in picks_]
         if add_: c['debuffs'] = list(c.get('debuffs') or []) + add_
+        else: c['target'] = dict(tgt_, def_break=False)    # nobody planned a break: full DEF, not the team-wide guess
         out.append(c)
     return out
 
@@ -1637,6 +1640,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
         dmg = hp0 - left; p = float(((left <= floor_) & okm).mean())
         row = dict(name=c.get('name', ''), need=goal_, chance=p, expected=float(dmg.mean()), low=float(np.percentile(dmg, 1)),
                    parts=parts, debuffs=debs, target=tg, hits=nhits)
+        if c.get('_brk_unplanned'): row['def_break_unplanned'] = list(c['_brk_unplanned'])
         if c.get('_brk_assumed') and 'def_break' not in seen and bool(tg.get('def_break')): row['def_break_assumed'] = c['_brk_assumed']
         if lim_: row.update(counter_after_hits=lim_, counter_chance=counter_p or 0.0)
         if has_thr: row.update(chance_damage_only=float((left <= floor_).mean()))
@@ -2501,6 +2505,8 @@ def optimise(team, acc, data, log=print):
                 notes.append(f"Kill check {r['name']}: no DEF break source was named, so it is filled in from the team: " + ', '.join(f"{d_['unit']} S{d_['skill']}" for d_ in au_)
                              + '. It counts only as often as it lands, and only for the hits after that move'
                              + (f". No turn order is simulated, so {' and '.join(dict.fromkeys(oa_))} {'is' if len(set(oa_)) == 1 else 'are'} taken to move before the first hit: add enemy speeds (\"turn_sim\") to check it" if oa_ else '') + '.')
+            if r.get('def_break_unplanned'):
+                notes.append(f"Kill check {r['name']}: not counted as DEF break sources: {', '.join(r['def_break_unplanned'])}. No planned kill names that skill, and units in auto pick skills at random. Name it under \"DEF break must land from\" if your plan uses it.")
             if r.get('def_break_assumed'):
                 notes.append(f"Kill check {r['name']}: DEF break is ASSUMED to be up for every hit ({r['def_break_assumed']}), so its landing chance and move order are not checked. Name the monster that breaks DEF in this kill, or leave \"DEF break on enemy\" automatic, to have it checked.")
             for eff_ in ('def_break', 'brand'):
