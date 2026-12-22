@@ -56,6 +56,12 @@ const status = await page.$eval('#status', e => e.textContent);
 const frame = page.frames().find(f => f !== page.mainFrame());
 const report = frame ? await frame.evaluate(() => document.body.innerText) : '';
 check('page: optimize finishes with a report', report.includes('Bernard') && report.includes('Julie'), status);
+// result cards list every rune and artifact of the final build, changed or not (Deathlace 2026-12-22)
+const fb = await page.evaluate(() => (lastRows || []).filter(r => r.steps).map(r => { const a = [...document.querySelectorAll('#changes article')].find(x => x.querySelector('b').textContent === r.name);
+  const d = a && [...a.querySelectorAll('details')].find(x => /Full build/.test(x.querySelector('summary').textContent)); return { name: r.name, want: r.steps.length, got: d ? d.querySelectorAll(':scope > div > div').length : -1 }; }));
+check('page: result cards show the full build', fb.length > 0 && fb.every(x => x.got === x.want && x.want >= 6), JSON.stringify(fb));
+const sl = await page.evaluate(() => [...document.querySelectorAll('#steps article')].map(a => a.querySelectorAll(':scope > div').length));
+check('page: change list names every piece', sl.length === fb.length && sl.every((n, i) => n === fb[i].want), JSON.stringify(sl));
 check('page: no page errors', errors.length === 0, errors.join(' | ').slice(0, 300));
 
 await browser.close(); server.close();
