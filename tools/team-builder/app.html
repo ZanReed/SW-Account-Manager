@@ -222,7 +222,7 @@ main{padding-bottom:110px}
 <details id="turnsbox" hidden><summary id="turnssum">Turn order</summary><div id="turns" style="display:flex;flex-direction:column;gap:6px"></div></details>
 <h3 style="margin:0;font-size:16px">Change list for the game</h3>
 <p class="mut" id="stepnote"></p>
-<details id="stepsbox"><summary>Show every rune and artifact to move</summary><div>
+<details id="stepsbox"><summary>Show every rune and artifact, and what to move</summary><div>
 <div class="row"><button id="copysteps" type="button">Copy change list</button><span class="mut" id="copied2" role="status"></span></div>
 <div id="steps" style="display:flex;flex-direction:column;gap:10px"></div>
 </div></details>
@@ -315,7 +315,7 @@ function skillsOf(mid) { const m = DATA[String(mid)]; return m ? m.skills.filter
 function findByName(name, element) { for (const [mid, m] of Object.entries(DATA)) if (m.name === name && m.awaken >= 1 && (!element || m.element === element)) return mid; return null; }
 
 function readExport(text) {
-  const D = JSON.parse(text); PICKS = {}; LOCKS = {}; state.benched = [];
+  const D = JSON.parse(text); PICKS = {}; LOCKS = {}; CMP = {}; state.benched = [];
   if (!D || !Array.isArray(D.unit_list)) throw new Error('This file has no monster list. Choose the .json file SWEX saves (not the -runes or -optimizer file).');
   EXPORT = D; EXPORT_TEXT = text; exportSent = false;
   const seen = {};
@@ -895,7 +895,7 @@ let lastRows = null, lastErr = null;
 // PICKS: a build the player chose from "Other options" (rune ids, this export only, not saved). HOLD: every other monster's
 // build from the last run, held still while one monster is rebuilt after a feedback button.
 // LOCKS: a result build the player locked; it keeps exactly those runes and artifacts through every rebuild until unlocked.
-let PICKS = {}, HOLD = null, LASTASK = null, LOCKS = {};
+let PICKS = {}, HOLD = null, LASTASK = null, LOCKS = {}, CMP = {};
 function rerunOne(name) { const H = {}; for (const r of lastRows || []) if (!r.failed && r.name !== name && r.ids) H[r.name] = { runes: r.ids, arts: r.aids }; HOLD = H; delete PICKS[name]; delete LOCKS[name]; render(); run(); HOLD = null; }
 function usePick(name, ids) { delete LOCKS[name]; PICKS[name] = { runes: ids }; render(); run(); }
 function drawView() {
@@ -1268,16 +1268,20 @@ def compare(units, ctx, acc, team):
     for x in D.get('world_arena_rune_equip_list') or []: rta.setdefault(x.get('occupied_id'), []).append(x['rune_id'])
     for x in D.get('world_arena_artifact_equip_list') or []: rta_a.setdefault(x.get('occupied_id'), []).append(x['artifact_id'])
     byid = {r['id']: r for r in acc.runes}; abyid = {a['id']: a for a in acc.arts}; rel = {r['id']: r for r in acc.relics}
-    saved = []
-    for dk in D.get('deck_list') or []:
-        for e in dk.get('equip') or []: saved.append(('a saved deck', e))
-    g = D.get('guildsiege_defense_deck_equip_list') or {}
-    for v in (g.values() if isinstance(g, dict) else g):
-        for e in (v.get('equip') or [] if isinstance(v, dict) else []): saved.append(('its siege defense build', e))
     def owner(uid):
         if not uid: return 'storage'
         m = data.get(str(acc.units.get(uid, {}).get('unit_master_id')))
         return m['name'] if m else 'another monster'
+    # saved builds: (label, equip, where) where = the deck it is saved in, so the page can name it exactly
+    saved = []
+    for dk in D.get('deck_list') or []:
+        mates = [owner(x) for x in (dk.get('unit_id_list') or []) if x]
+        for e in dk.get('equip') or []: saved.append(('a saved deck', e, {'kind': 'deck', 'dt': dk.get('deck_type'), 'seq': dk.get('deck_seq'), 'team': mates}))
+    g = D.get('guildsiege_defense_deck_equip_list') or {}
+    for v in (g.values() if isinstance(g, dict) else g):
+        if not isinstance(v, dict): continue
+        mates = [owner(e.get('unit_id')) for e in v.get('equip') or []]
+        for e in v.get('equip') or []: saved.append(('its siege defense build', e, {'kind': 'siege', 'team': mates}))
     rows = []; ts = Counter()
     for u in units:
         res = u.result
@@ -1289,17 +1293,23 @@ def compare(units, ctx, acc, team):
         crel = next((rel[x['rid']] for x in (u.u.get('relics') or []) if x.get('rid') in rel), None)
         # builds this monster already has: its RTA build, siege defenses, saved decks, and the runes it wears
         cands = []
-        if u.uid in rta: cands.append(('its RTA build', rta[u.uid], rta_a.get(u.uid, [])))
+        if u.uid in rta: cands.append(('its RTA build', rta[u.uid], rta_a.get(u.uid, []), {'kind': 'rta'}))
         if team.get('content') != 'rta' or not cands:
-            for lab, e in saved:
-                if e.get('unit_id') == u.uid: cands.append((lab, e.get('rune_id_list') or [], e.get('artifact_id_list') or []))
-            cands.append(('the runes it wears', [r['rune_id'] for r in (u.u.get('runes') or [])], [a['rid'] for a in (u.u.get('artifacts') or [])]))
-        best = None
-        for lab, ids_, aids_ in cands:
+            for lab, e, wh in saved:
+                if e.get('unit_id') == u.uid: cands.append((lab, e.get('rune_id_list') or [], e.get('artifact_id_list') or [], wh))
+            cands.append(('the runes it wears', [r['rune_id'] for r in (u.u.get('runes') or [])], [a['rid'] for a in (u.u.get('artifacts') or [])], {'kind': 'worn'}))
+        # every complete saved build is sent, so the page can switch what "now" means (Deathlace 2026-12-22:
+        # "it's not clear against what baseline"); the same runes saved twice are shown once
+        best = None; opts = []; seen = {}
+        for lab, ids_, aids_, wh in cands:
             cur = [byid[i] for i in ids_ if i in byid]
             if len(cur) != 6 or len({r['slot'] for r in cur}) != 6: continue
+            key = (frozenset(ids_), frozenset(i for i in aids_ if i in abyid))
+            if key in seen: opts[seen[key]]['same'].append(wh); continue
             ev = _eval(u, ctx, cur, [abyid[i] for i in aids_ if i in abyid], crel, spec_ts, buffs)
-            if best is None or (ev['ok'], ev['score']) > (best[0]['ok'], best[0]['score']): best = (ev, lab, set(ids_), set(aids_))
+            seen[key] = len(opts)
+            opts.append(dict(wh, ev=ev, ids=list(ids_), aids=[i for i in aids_ if i in abyid], same=[]))
+            if best is None or (ev['ok'], ev['score']) > (best[0]['ok'], best[0]['score']): best = (ev, lab, set(ids_), set(aids_), len(opts) - 1)
         ids = best[2] if best else set(); aids = best[3] if best else set()
         row = {'name': u.name, 'goal': u.goal, 'builds': len(cands),
                'new': _eval(u, ctx, res['runes'], res['arts'], res['relic'], spec_ts, buffs),
@@ -1307,8 +1317,17 @@ def compare(units, ctx, acc, team):
                'moved': sum(1 for r in res['runes'] if r['id'] not in ids),
                'arts_moved': sum(1 for a in res['arts'] if a['id'] not in aids),
                'from': dict(Counter(owner(r['owner']) for r in res['runes'] if r['id'] not in ids and r['owner'] != u.uid))}
-        row['steps'] = [{'slot': 'Slot %d' % x['slot'], 'desc': T.rdesc(x), 'on': owner(x['owner']), 'self': x['owner'] == u.uid, 'keep': x['id'] in ids, 'also': acc.uses('r', x['id'])} for x in sorted(res['runes'], key=lambda x: x['slot'])]
-        row['steps'] += [{'slot': 'Artifact', 'desc': T.adesc(a), 'on': owner(a['owner']), 'self': a['owner'] == u.uid, 'keep': a['id'] in aids, 'also': acc.uses('a', a['id'])} for a in res['arts']]
+        row['steps'] = [{'id': x['id'], 'slot': 'Slot %d' % x['slot'], 'n': x['slot'], 'desc': T.rdesc(x), 'on': owner(x['owner']), 'self': x['owner'] == u.uid, 'keep': x['id'] in ids, 'also': acc.uses('r', x['id'])} for x in sorted(res['runes'], key=lambda x: x['slot'])]
+        row['steps'] += [{'id': a['id'], 'slot': 'Artifact', 'n': 10 + a['type'], 'desc': T.adesc(a), 'on': owner(a['owner']), 'self': a['owner'] == u.uid, 'keep': a['id'] in aids, 'also': acc.uses('a', a['id'])} for a in sorted(res['arts'], key=lambda a: a['type'])]
+        # the pieces of every compared build, so a card can show what each slot holds now
+        row['was'] = {}
+        for o in opts:
+            for i in o['ids']:
+                x = byid[i]; row['was'][str(i)] = {'n': x['slot'], 'desc': T.rdesc(x), 'on': owner(x['owner'])}
+            for i in o['aids']:
+                a = abyid[i]; row['was'][str(i)] = {'n': 10 + a['type'], 'desc': T.adesc(a), 'on': owner(a['owner'])}
+        row['cands'] = opts
+        if best: row['best'] = best[4]
         if res.get('locked'): row['locked'] = res['locked']
         if res.get('style'): row['style'] = res['style']
         row['ids'] = [x['id'] for x in res['runes']]; row['aids'] = [a['id'] for a in res['arts']]
@@ -1402,25 +1421,59 @@ function finish(err) { setRunning(false); if (err) { statusEl().className = 'err
 const STATS = [['spd', 'Combat speed', 'Speed +'], ['hp', 'HP', 'HP +'], ['atk', 'ATK', 'ATK +'], ['df', 'DEF', 'DEF +'], ['cr', 'Crit rate', 'Crit rate'], ['cd', 'Crit damage', 'Crit damage'], ['res', 'Resistance', 'Resistance'], ['acc', 'Accuracy', 'Accuracy']];
 const GOAL_SCORE = { speed: null, damage: 'Skill damage', bruiser: 'Bruiser score', tank: 'Effective HP' };
 const fmt = v => Math.round(v).toLocaleString('en-US');
+// What "now" means on a result card: one of the monster's saved builds (Deathlace 2026-12-22: the card must say
+// which one, and show every piece, changed or not). Default = the strongest for the goal; the card's select switches it.
+const deckName = dt => DECK_TYPES[dt] ? DECK_TYPES[dt][0].replace(' (likely)', '') : 'saved';
+const cmpWhere = c => c.kind === 'rta' ? 'its RTA build' : c.kind === 'worn' ? 'the runes it wears now' : c.kind === 'siege' ? 'its siege defense' + (c.team && c.team.length ? ' (with ' + c.team.join(', ') + ')' : '') : `your ${deckName(c.dt)} deck` + (c.team && c.team.length ? ' (' + c.team.join(', ') + ')' : '');
+const cmpLabel = c => cmpWhere(c) + (c.same && c.same.length ? `, same runes as ${c.same.length === 1 ? cmpWhere(c.same[0]) : c.same.length + ' other saved builds'}` : '');
+const pieceName = n => n < 10 ? 'Slot ' + n : n === 11 ? 'Element artifact' : 'Type artifact';
+function applyCmp(r) {
+  if (!r || r.failed || !r.cands || !r.cands.length || !r.steps) return;
+  let i = CMP[r.name]; if (!(i >= 0 && i < r.cands.length)) i = r.best != null ? r.best : 0;
+  const c = r.cands[i], ids = new Set(c.ids), aids = new Set(c.aids); r.ci = i; r.cur = c.ev; r.source = cmpLabel(c);
+  const from = {}; let mv = 0, am = 0;
+  for (const s of r.steps) { s.keep = s.slot === 'Artifact' ? aids.has(s.id) : ids.has(s.id);
+    s.was = s.keep ? null : [...c.ids, ...c.aids].map(x => r.was[String(x)]).find(w => w && w.n === s.n) || null;
+    if (s.keep) continue; if (s.slot === 'Artifact') am++; else { mv++; if (!s.self) from[s.on] = (from[s.on] || 0) + 1; } }
+  r.moved = mv; r.arts_moved = am; r.from = from;
+}
+const whereNow = s => s.self ? 'it wears this now' : s.on === 'storage' ? 'in storage now' : 'on ' + s.on + ' now';
+function fullBuild(r) {
+  const box = el('div', { style: 'display:flex;flex-direction:column;gap:8px' });
+  for (const s of r.steps) {
+    const same = r.locked || (r.cur && s.keep);
+    box.append(el('div', { style: 'border-top:1px solid var(--line);padding-top:6px;display:flex;flex-direction:column;gap:2px' },
+      el('div', {}, el('b', { style: 'font:700 14px/1.3 var(--f-body, inherit)', text: pieceName(s.n) + ' · ' }), el('span', { class: same ? 'mut' : 'up', text: r.locked ? 'kept' : !r.cur ? 'new' : same ? 'no change' : 'changes' }), el('span', { class: same && !s.self && !r.locked ? 'down' : 'mut', text: ' · ' + whereNow(s) + (same && !s.self && !r.locked ? ', so it still has to be put on' : '') })),
+      el('div', { text: s.desc }),
+      !same && s.was ? el('div', { class: 'mut', text: 'Replaces ' + s.was.desc + (s.was.on === r.name.split(' · ').pop() ? '' : ' (on ' + s.was.on + ' now)') }) : null));
+  }
+  return box;
+}
 function drawChanges(rows, err) {
   lastRows = rows; lastErr = err; drawView();
+  for (const r of rows || []) applyCmp(r);
   const box = $('changes'); box.replaceChildren();
   $('rbar').hidden = true; box.classList.remove('big');
   if (!rows) { $('chgnote').textContent = err ? 'The comparison could not be worked out (' + err + '). The full report below is complete.' : ''; return; }
-  $('chgnote').textContent = 'Now = the strongest build each monster already has saved in your export (RTA build for RTA teams; otherwise decks, siege defenses or worn runes), scored for the same goal. That older build was not made for this team, so it may ignore the speed rules set here. Aura sets and buffs are counted the same way on both sides.';
+  $('chgnote').textContent = 'Now = a build each monster already has in your export. Each card names it and starts with the strongest for the goal (RTA build for RTA teams; otherwise saved decks, siege defenses or the runes it wears). Pick another under "Compared with" to see the changes from that one. A saved build was not made for this team, so it may ignore the speed rules set here. Aura sets and buffs are counted the same way on both sides. "Full build" lists all six runes and the artifacts, changed or not, and where each one is now.';
   const cardFor = r => {
     if (r.failed) { const la = LASTASK && LASTASK.name === r.name ? LASTASK : null; return el('article', {}, el('b', { text: r.name }), el('span', { class: 'err', text: la ? `No build gives ${r.name} ${la.label} on top of its other rules, with the rest of the team as built.` : 'No build met the rules. See the notes in the full report.' }), la ? el('div', { class: 'row' }, el('button', { type: 'button', text: 'Undo that request', on: { click: () => { la.undo(); LASTASK = null; rerunOne(r.name); } } }), el('button', { type: 'button', class: 'ghost', text: 'Rebuild the whole team with it', on: { click: () => { LASTASK = null; render(); run(); } } })) : null, la ? el('span', { class: 'mut', text: 'The other monsters were held still, so their runes and the speed order were off limits. Rebuilding the whole team lets them give way.' }) : null); }
     const from = Object.entries(r.from || {}).sort((a, b) => b[1] - a[1]).map(([n, c]) => c > 1 ? `${n} ×${c}` : n).join(', ');
     const art = el('article', {}, el('b', { text: r.name }),
       el('span', { text: r.locked ? `Kept as is (${r.locked})` : !r.cur ? `Runes come from ${from || 'this monster'}` : r.moved ? `${r.moved} of 6 runes change${from ? ' (from ' + from + ')' : ''}` : 'Keeps all 6 runes' }),
       r.cur && r.arts_moved ? el('span', { class: 'mut', text: `${r.arts_moved} artifact${r.arts_moved > 1 ? 's' : ''} change` }) : null);
-    art.append(el('span', { class: 'mut', text: r.cur ? 'Compared with ' + r.source + '.' : (r.why || '') }));
+    if (r.cands && r.cands.length > 1 && !r.locked) {
+      const sid = 'cmp-' + rows.indexOf(r);
+      art.append(el('label', { for: sid, class: 'mut', text: 'Compared with' }), el('select', { id: sid, on: { change: e => { CMP[r.name] = +e.target.value; drawChanges(lastRows, lastErr); drawSteps(lastRows); } } },
+        ...r.cands.map((c, i) => { const o = el('option', { value: String(i), text: cmpLabel(c) + (i === r.best ? ' (strongest)' : '') }); if (i === r.ci) o.selected = true; return o; })));
+    } else art.append(el('span', { class: 'mut', text: r.cur ? 'Compared with ' + r.source + '.' : (r.why || '') }));
     const tb = el('table', {}, el('tr', {}, el('th', { text: 'Stat' }), ...(r.cur ? [el('th', { text: 'Now' })] : []), el('th', { text: 'New' }), ...(r.cur ? [el('th', { text: 'Change' })] : [])));
     const line = (label, a, b, pct) => { const d = b - a, cls = Math.round(d) > 0 ? 'up' : Math.round(d) < 0 ? 'down' : ''; tb.append(el('tr', {}, el('td', { text: label }), ...(r.cur ? [el('td', { text: fmt(a) })] : []), el('td', { text: fmt(b) }), ...(r.cur ? [el('td', { class: cls, text: Math.round(d) === 0 ? '0' : (d > 0 ? '+' : '−') + (pct && a ? Math.abs(Math.round(100 * d / a)) + '%' : fmt(Math.abs(d))) })] : []))); };
     const pv = state.view === 'plus' && r.new.spd_p != null;
     for (const [k0, label, plab] of STATS) { const k = pv ? k0 + '_p' : k0; line(pv ? plab : label, r.cur ? r.cur[k] : 0, r.new[k]); }
     if (GOAL_SCORE[r.goal]) line(GOAL_SCORE[r.goal], r.cur ? r.cur.score : 0, r.new.score, true);
     art.append(tb);
+    if (r.steps) art.append(el('details', rows.length <= BIG ? { open: '' } : {}, el('summary', { text: 'Full build: every rune and artifact' }), fullBuild(r)));
     if (r.style) { const f = (k, x) => (k.endsWith('+') ? '+' : '') + fmt(x);
       art.append(el('span', { class: 'mut', text: `Build style: ${r.style.label} (${r.style.strength}). ` + (r.style.targets.length ? r.style.targets.map(t => `${styleKeyLabel(t.key)} ${f(t.key, t.have)} of ${f(t.key, t.want)}${t.met ? '' : ' (short)'}`).join(', ') + '.' : '') + (r.style.dropped.length ? ` ${r.style.dropped.map(styleKeyLabel).join(' and ')} target dropped: this monster's damage can't crit or doesn't use it.` : '') })); }
     if (r.cur && !r.cur.ok) art.append(el('span', { class: 'mut', text: 'The build it has now does not meet the rules you set.' }));
@@ -1493,7 +1546,7 @@ function drawSteps(rows) {
   if (!have.length) { $('stepnote').textContent = 'No change list for this run.'; return; }
   const bare = n => n.includes(' · ') ? n.split(' · ').pop() : n, team = new Set(have.map(r => bare(r.name)));
   const also = alsoUsed;
-  let nr = 0, na = 0; const losers = {}, txt = [];
+  let nr = 0, na = 0, off = 0; const losers = {}, txt = [];
   // damage total per deck (Temple of Chaos is a damage race, Zan 2026-12-20)
   if (state.mode === 'chaos') {
     const by = {}; for (const r of have) if (r.goal === 'damage') { const d = r.name.split(' · ')[0]; (by[d] = by[d] || [0, 0, true]); by[d][0] += r.new.score; if (r.cur) by[d][1] += r.cur.score; else by[d][2] = false; }
@@ -1502,19 +1555,25 @@ function drawSteps(rows) {
   for (const r of have) {
     const ch = r.locked ? [] : r.steps.filter(s => !s.keep);
     const art = el('article', { style: 'border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px' }, el('b', { text: r.name }));
-    txt.push(r.name);
-    if (!ch.length) { art.append(el('span', { class: 'mut', text: r.locked ? 'Kept as is. Nothing to move.' : 'Nothing to move.' })); txt.push('  Nothing to move.'); }
-    for (const s of ch) {
-      if (s.slot === 'Artifact') na++; else nr++;
+    txt.push(r.name + (r.cur && r.source ? ' (compared with ' + r.source + ')' : ''));
+    if (r.cur && r.source && !r.locked) art.append(el('span', { class: 'mut', text: 'Compared with ' + r.source + '.' }));
+    if (!ch.length) art.append(el('span', { class: 'mut', text: r.locked ? 'Kept as is. Nothing to move.' : 'Nothing changes from that build.' }));
+    // every piece of the final build: the ones that change first in bold, the ones that stay listed too, so each slot is known
+    for (const s of r.steps) {
+      const stay = r.locked || s.keep;
+      if (!stay) { if (s.slot === 'Artifact') na++; else nr++; } else if (!s.self && !r.locked) off++;
       const where = s.self ? 'already on this monster' : s.on === 'storage' ? 'from storage' : 'from ' + s.on, al = also(s.also);
-      if (!s.self && s.on !== 'storage' && !team.has(s.on)) losers[s.on] = (losers[s.on] || 0) + 1;
-      art.append(el('div', {}, el('b', { style: 'font:700 14px/1.3 var(--f-body, inherit)', text: `${s.slot} · ${where}` }), el('div', { text: s.desc }), al.length ? el('div', { class: 'mut', text: 'Shared: also saved in ' + al.join(', ') + '. Moving or changing it affects those builds.' }) : null));
-      txt.push(`  ${s.slot}: ${s.desc} (${where})` + (al.length ? ` [also saved in: ${al.join(', ')}]` : ''));
+      if (!stay && !s.self && s.on !== 'storage' && !team.has(s.on)) losers[s.on] = (losers[s.on] || 0) + 1;
+      const head = pieceName(s.n) + ' · ' + (!stay ? where : s.self ? 'stays' : 'same as the compared build, ' + whereNow(s).replace('in storage now', 'in storage now, so equip it').replace(/^on (.*) now$/, 'on $1 now, so move it'));
+      art.append(el('div', stay ? { class: 'mut' } : {}, el('b', { style: 'font:700 14px/1.3 var(--f-body, inherit)', text: head }), el('div', { text: s.desc }),
+        !stay && s.was ? el('div', { class: 'mut', text: 'Replaces ' + s.was.desc }) : null,
+        !stay && al.length ? el('div', { class: 'mut', text: 'Shared: also saved in ' + al.join(', ') + '. Moving or changing it affects those builds.' }) : null));
+      txt.push(`  ${pieceName(s.n)}: ${s.desc} (${!stay ? where : s.self || r.locked ? 'stays' : 'same as the compared build, ' + whereNow(s) + ', move it'})` + (!stay && al.length ? ` [also saved in: ${al.join(', ')}]` : ''));
     }
     box.append(art);
   }
   const lose = Object.entries(losers).sort((a, b) => b[1] - a[1]).map(([n, c]) => `${n} ×${c}`).join(', ');
-  $('stepnote').textContent = `${nr} rune${nr === 1 ? '' : 's'} and ${na} artifact${na === 1 ? '' : 's'} to move, listed monster by monster. Only the pieces that differ from the build each monster was compared with are listed.` + (lose ? ` Monsters outside this team that give up pieces: ${lose}.` : '');
+  $('stepnote').textContent = `${nr} rune${nr === 1 ? '' : 's'} and ${na} artifact${na === 1 ? '' : 's'} to move, listed monster by monster. Every rune and artifact of each final build is listed: the ones marked "stays" are already in the build the monster was compared with.` + (off ? ` ${off} piece${off === 1 ? ' is' : 's are'} in that build but not on the monster right now (another monster or storage has ${off === 1 ? 'it' : 'them'}), so ${off === 1 ? 'it has' : 'they have'} to be moved onto it too.` : '') + (lose ? ` Monsters outside this team that give up pieces: ${lose}.` : '');
   stepsText = 'Change list\n' + (lose ? 'Monsters outside this team that give up pieces: ' + lose + '\n' : '') + txt.join('\n');
 }
 function onMsg(ev) {
