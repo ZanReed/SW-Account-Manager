@@ -580,6 +580,12 @@ if len(sys.argv) > 1:
             ka, _ = chak([])
             check('auto DEF break: listed hits that break DEF become sources (Sabrina actives, Shaina through the passive)', sorted((d_['unit'], d_['skill']) for d_ in ka['debuffs']), [('Sabrina', 1), ('Sabrina', 2), ('Shaina', 1), ('Shaina', 2)])
             check('auto DEF break: each counts from the hit after it', sorted(d_['from_hit'] for d_ in ka['debuffs']), [2, 3, 5, 6])
+            # a unit whose every skill breaks DEF counts even when no plan names its skill (Zan 2026-12-22)
+            ct_ = {"content": "dungeon", "target": {"def": 1500, "max_hp": 120000, "element": "Wind", "res": 50},
+                   "units": [{"name": "Sabrina", "goal": "damage"}, {"name": "Shaina", "goal": "damage"}, {"name": "Talia", "goal": "damage"}],
+                   "turn_sim": {"enemies": [{"name": "E", "spd": 90}]}, "kill_checks": [{"name": "K", "attackers": [{"unit": "Talia", "skill": 3}]}]}
+            kx = T.optimise(ct_, T.Account(D), DATA, log=quiet)[1].kill_results[0][0]
+            check('auto DEF break: units whose every skill breaks DEF count without a planned skill', sorted((d_['unit'], d_['any_skill']) for d_ in kx['debuffs']), [('Sabrina', True), ('Shaina', True)])
             # ---- team-up partners in a planned kill (2026-12-20)
             def tup(at_):
                 ct = {"content": "dungeon", "target": {"def": 1500, "max_hp": 60000, "element": "Wind", "res": 50, "def_break": False},

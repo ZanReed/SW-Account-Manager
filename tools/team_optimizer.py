@@ -1484,6 +1484,10 @@ def fill_def_break(units, ctx, checks):
                 # units in auto pick skills at random, not the best one in context (Zan 2026-12-22), so a skill counts
                 # only when the planned kills name it; other teammates that could break DEF are only reported
                 picks_ = [x for x in act_ + pas_ if x in named_.get(k_, ())][:1]
+                # ... except a unit whose every skill breaks DEF (Zan 2026-12-22: Shaina, Sabrina, Loren, Jultan): whatever
+                # it picks breaks, so it counts from its first move, whichever skill that is ("_any")
+                if not picks_ and all(s_['slot'] in act_ or s_['slot'] in pas_ for s_ in u.skills):
+                    add_.append({"unit": u.name, "skill": min(act_ + pas_), "effect": "def_break", "_auto": True, "_any": True}); continue
                 if not picks_: c.setdefault('_brk_unplanned', []).append(f"{u.name} S{(act_ or pas_)[0]}")
             add_ += [{"unit": u.name, "skill": x, "effect": "def_break", "_auto": True} for x in picks_]
         if add_: c['debuffs'] = list(c.get('debuffs') or []) + add_
@@ -1561,7 +1565,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             else: dr0_ = rng.random(samples) < p
             draws.append((eff, set(d['_hits']) if d.get('_hits') is not None else frm or 0, dr0_))
             debs.append(dict(unit=u.name, skill=s['slot'], skill_name=s['name'], effect=eff, rate=rate, rate_known=known, acc=acc,
-                             resist=resist, glance_chance=pg, chance=p, late=late, from_hit=(frm or 0) + 1, auto=bool(d.get('_auto')),
+                             resist=resist, glance_chance=pg, chance=p, late=late, from_hit=(frm or 0) + 1, auto=bool(d.get('_auto')), any_skill=bool(d.get('_any')),
                              order_assumed=bool(d.get('_from') is None and not d.get('_late') and d.get('_hits') is None and (u.name.lower(), s['slot']) not in atl_ and (u.name.lower(), s['slot']) not in wl_)))
         for ai_, a in enumerate([] if err else c.get('attackers') or []):
             for eff_ in seen:
@@ -2320,7 +2324,7 @@ def optimise(team, acc, data, log=print):
             for c_ in cks_:
                 for key_ in ('debuffs', 'attackers'):
                     for a_ in c_.get(key_) or []:
-                        if a_.get('skill') and bool(a_.get('_auto')) == auto_:
+                        if a_.get('skill') and bool(a_.get('_auto')) == auto_ and not a_.get('_any'):
                             l_ = d_.setdefault(str(a_.get('unit', '')).lower(), [])
                             if a_['skill'] not in l_: l_.append(a_['skill'])
         return d_
@@ -2409,7 +2413,7 @@ def optimise(team, acc, data, log=print):
                     own2_ = [m_['n'] for m_ in to_of(c_)['moves'] if m_['side'] == 'A' and m_['name'].lower() == an_]
                     hm_.append(own2_[nth2_[an_]] if nth2_[an_] < len(own2_) else None); nth2_[an_] += 1
                 for d_ in c_.get('debuffs') or []:
-                    dn_ = next((m_['n'] for m_ in to_of(c_)['moves'] if m_['side'] == 'A' and m_['name'].lower() == str(d_.get('unit', '')).lower() and m_['skill'] == d_.get('skill')), None)
+                    dn_ = next((m_['n'] for m_ in to_of(c_)['moves'] if m_['side'] == 'A' and m_['name'].lower() == str(d_.get('unit', '')).lower() and (d_.get('_any') or m_['skill'] == d_.get('skill'))), None)
                     if not at_ or all(h_ is None for h_ in hm_): continue
                     # a source that swings as a team-up partner of a listed hit lands its debuff at that hit's move
                     for j_, a_ in enumerate(c_.get('attackers') or []):
@@ -2494,7 +2498,7 @@ def optimise(team, acc, data, log=print):
             who = ' then '.join((f"(team-up) {p_['unit']} S{p_['skill']}" + (f" pulled {p_['pull_chance']:.0%}" if p_.get('pull_chance', 1) < 1 else '')) if p_.get('team_up_of') else f"{p_['unit']} S{p_['skill']}" for p_ in r['parts'])
             for d_ in r.get('debuffs') or []:
                 if d_.get('late'):
-                    notes.append(f"Kill check {r['name']}: {d_['unit']} S{d_['skill']} {d_['late']}, so its {'DEF break' if d_['effect'] == 'def_break' else 'brand'} is NOT counted. Make {d_['unit']} move before the hits that need it, or set its skill order with \"ai\"."); continue
+                    notes.append(f"Kill check {r['name']}: {d_['unit']}{'' if d_.get('any_skill') else ' S' + str(d_['skill'])} {d_['late']}, so its {'DEF break' if d_['effect'] == 'def_break' else 'brand'} is NOT counted. Make {d_['unit']} move before the hits that need it, or set its skill order with \"ai\"."); continue
                 notes.append(f"Kill check {r['name']}: {d_['unit']} S{d_['skill']} lands {'DEF break' if d_['effect'] == 'def_break' else 'brand'} {d_['chance']:.0%} of the time (skill rate {d_['rate']:.0f}%"
                              + ('' if d_['rate_known'] else ', not in the data so taken as 100') + f", ACC {d_['acc']:.0f} against RES {r['target'].get('res', KILL_DEFAULT_RES)}: resisted {d_['resist']:.0%}"
                              + (f", glancing {d_['glance_chance']:.0%}" if d_['glance_chance'] else '') + ')'
@@ -2502,7 +2506,7 @@ def optimise(team, acc, data, log=print):
             au_ = [d_ for d_ in r.get('debuffs') or [] if d_.get('auto')]
             if au_:
                 oa_ = [d_['unit'] for d_ in au_ if d_.get('order_assumed') and not d_.get('late')]
-                notes.append(f"Kill check {r['name']}: no DEF break source was named, so it is filled in from the team: " + ', '.join(f"{d_['unit']} S{d_['skill']}" for d_ in au_)
+                notes.append(f"Kill check {r['name']}: no DEF break source was named, so it is filled in from the team: " + ', '.join(f"{d_['unit']} (every skill breaks DEF, so its first move)" if d_.get('any_skill') else f"{d_['unit']} S{d_['skill']}" for d_ in au_)
                              + '. It counts only as often as it lands, and only for the hits after that move'
                              + (f". No turn order is simulated, so {' and '.join(dict.fromkeys(oa_))} {'is' if len(set(oa_)) == 1 else 'are'} taken to move before the first hit: add enemy speeds (\"turn_sim\") to check it" if oa_ else '') + '.')
             if r.get('def_break_unplanned'):
