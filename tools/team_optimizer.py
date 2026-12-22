@@ -1893,15 +1893,22 @@ def optimise(team, acc, data, log=print):
     # in the list) used to take any speed, leaving the units it must outspeed, or be outsped by, no room: with Shaina at
     # 177 first, Sabrina had to sit at 169-172 behind her and failed. build_unit now also keeps room for the unbuilt units
     # on either side of it, down the whole chain, from their own speed minimums and maximums.
+    # Ties (Zan 2026-12-22): outside RTA the player picks the slot order of teammates with the same speed, and that order
+    # decides who moves first, so a speed gap of 0 is enough. The leader sits in the first slot, so it always wins a tie:
+    # a unit that must move before the leader still needs 1 more speed. In RTA ties can't be ordered: at least 1.
+    lead_u = byname.get(str(team.get('leader') or '').lower())
+    def gap_for(fast, slow, base=None):
+        g = ctx.margin if base is None else base
+        return max(g, 1) if ctx.content == 'rta' or slow is lead_u else g
     def speed_pairs():
         out = []
         for j in range(len(order) - 1):
-            out.append((order[j], order[j + 1], 1 if j == 0 and booster else ctx.margin))
+            out.append((order[j], order[j + 1], 1 if j == 0 and booster else gap_for(order[j], order[j + 1])))
         for o in units:
             osp = o.spec.get('speed') or {}
             f_ = byname.get(str(osp.get('faster_than', '')).lower()); s_ = byname.get(str(osp.get('slower_than', '')).lower())
-            if f_ and f_ is not o: out.append((o, f_, ctx.margin))
-            if s_ and s_ is not o: out.append((s_, o, ctx.margin))
+            if f_ and f_ is not o: out.append((o, f_, gap_for(o, f_)))
+            if s_ and s_ is not o: out.append((s_, o, gap_for(s_, o)))
         if keep:
             for a_ in units:
                 for b_ in units:
@@ -1955,8 +1962,8 @@ def optimise(team, acc, data, log=print):
         for o in units:
             if o is u or not o.result: continue
             osp = o.spec.get('speed') or {}
-            if str(osp.get('faster_than', '')).lower() == u.name.lower(): hi = min(hi, o.result['spd'] - ctx.margin); why.append(f"below {o.name} ({o.result['spd']})")
-            if str(osp.get('slower_than', '')).lower() == u.name.lower(): lo = max(lo, o.result['spd'] + ctx.margin); why.append(f"above {o.name} ({o.result['spd']})")
+            if str(osp.get('faster_than', '')).lower() == u.name.lower(): hi = min(hi, o.result['spd'] - gap_for(o, u)); why.append(f"below {o.name} ({o.result['spd']})")
+            if str(osp.get('slower_than', '')).lower() == u.name.lower(): lo = max(lo, o.result['spd'] + gap_for(u, o)); why.append(f"above {o.name} ({o.result['spd']})")
             if keep and u.uid in cur_spd and o.uid in cur_spd:
                 if cur_spd[o.uid][0] > cur_spd[u.uid][0]: hi = min(hi, o.result['spd'] - 1); hi0 = min(hi0, o.result['spd0'] - 1)
                 elif cur_spd[o.uid][0] < cur_spd[u.uid][0]: lo = max(lo, o.result['spd'] + 1); lo0 = max(lo0, o.result['spd0'] + 1)
@@ -1965,11 +1972,11 @@ def optimise(team, acc, data, log=print):
             i = order.index(u)
             for j, o in enumerate(order):
                 if o.result is None or o is u: continue
-                if j < i: hi = min(hi, o.result['spd'] - (1 if j == 0 and booster else ctx.margin)); why.append(f"behind {o.name} ({o.result['spd']}) in the move order")
-                if j > i: lo = max(lo, o.result['spd'] + ctx.margin); why.append(f"ahead of {o.name} ({o.result['spd']}) in the move order")
+                if j < i: hi = min(hi, o.result['spd'] - (1 if j == 0 and booster else gap_for(o, u))); why.append(f"behind {o.name} ({o.result['spd']}) in the move order")
+                if j > i: lo = max(lo, o.result['spd'] + gap_for(u, o)); why.append(f"ahead of {o.name} ({o.result['spd']}) in the move order")
                 if ctx.two_lead:
-                    if j < i: hi0 = min(hi0, o.result['spd0'] - (1 if j == 0 and booster else ctx.margin))
-                    if j > i: lo0 = max(lo0, o.result['spd0'] + ctx.margin)
+                    if j < i: hi0 = min(hi0, o.result['spd0'] - (1 if j == 0 and booster else gap_for(o, u)))
+                    if j > i: lo0 = max(lo0, o.result['spd0'] + gap_for(u, o))
             if booster and i > 0 and booster[0].result:
                 SB = booster[0].result['spd']
                 ms = min_speed_at(SB, i - 1, ctx.tick, booster[1], booster[2])
@@ -1982,8 +1989,8 @@ def optimise(team, acc, data, log=print):
         for key, sign in (('faster_than', 1), ('slower_than', -1)):
             o = byname.get(str(sp.get(key, '')).lower())
             if o and o.result:
-                if sign > 0: lo = max(lo, o.result['spd'] + ctx.margin); why.append(f"above {o.name} ({o.result['spd']})")
-                else: hi = min(hi, o.result['spd'] - ctx.margin); why.append(f"below {o.name} ({o.result['spd']})")
+                if sign > 0: lo = max(lo, o.result['spd'] + gap_for(u, o)); why.append(f"above {o.name} ({o.result['spd']})")
+                else: hi = min(hi, o.result['spd'] - gap_for(o, u)); why.append(f"below {o.name} ({o.result['spd']})")
         buffs = set(u.spec['buffs']) if 'buffs' in u.spec else set(team_buffs)
         sm = {int(k): {STID[x] for x in v} for k, v in (u.spec.get('slot_main') or {}).items()}
         slot_ok = lambda r, sm=sm: (r['slot'] not in sm) or (r['main'] in sm[r['slot']])
@@ -2212,7 +2219,12 @@ def optimise(team, acc, data, log=print):
             o = byname.get(str(usp.get(key, '')).lower())
             if o and o.result:
                 gap = (u.result['spd'] - o.result['spd']) * (1 if key == 'faster_than' else -1)
-                if gap < ctx.margin: notes.append(f"SPEED RULE BROKEN: {u.name} ({u.result['spd']}) must be {word} {o.name} ({o.result['spd']}) by {ctx.margin}")
+                need_ = gap_for(u, o) if key == 'faster_than' else gap_for(o, u)
+                if gap < need_: notes.append(f"SPEED RULE BROKEN: {u.name} ({u.result['spd']}) must be {word} {o.name} ({o.result['spd']}) by {need_}")
+    if ctx.content != 'rta':   # ties the player settles with the slot order (Zan 2026-12-22)
+        tied = [(a_, b_) for a_, b_, g_ in SPD_PAIRS if a_.result and b_.result and a_.result['spd'] == b_.result['spd'] and b_ is not lead_u]
+        if tied: notes.append('Same speed: put ' + '; '.join(f"{a_.name} in an earlier team slot than {b_.name} (both {a_.result['spd']})" for a_, b_ in dict.fromkeys(tied))
+                              + '. Teammates with the same speed move in the order of their team slots, which you pick when you set up the team; the leader is in the first slot.')
     if keep:
         done = [u for u in units if u.result and u.uid in cur_spd]
         bad = [f"{a.name} {cur_spd[a.uid][0]} -> {a.result['spd']} vs {b.name} {cur_spd[b.uid][0]} -> {b.result['spd']}"
@@ -2244,7 +2256,7 @@ def optimise(team, acc, data, log=print):
                     if a_.get('skill'):
                         l_ = ai_.setdefault(str(a_.get('unit', '')).lower(), [])
                         if a_['skill'] not in l_: l_.append(a_['skill'])
-        ts_['_ai'] = ai_
+        ts_['_ai'] = ai_; ts_['_order'] = [o.name for o in order]; ts_['_leader'] = team.get('leader')
         ctx.turn_results = to = turn_sim(units, ctx, ts_)
         # whole run, wave by wave (Zan 2026-12-11: in Cairos the attack bars reset at each wave start, and cooldowns tick
         # at the end of the turn a skill is used and once more per stage). "waves": [{"name", "enemies": [...]}, ...] and
@@ -2732,6 +2744,9 @@ def turn_sim(units, ctx, plan):
     it has one, otherwise its highest ready skill (unit "ai": [3, 1] overrides). Enemies only race for turns. Not
     modelled: Violent procs, enemy skills, attack bar reduction, later waves."""
     us = [u for u in units if u.result and u.result.get('runes')]
+    # same-speed teammates move in team slot order (Zan 2026-12-22): leader first, then the move order, then the list
+    to_ = [str(n).lower() for n in plan.get('_order') or []]; ld_ = str(plan.get('_leader') or '').lower()
+    us.sort(key=lambda u: (u.name.lower() != ld_, to_.index(u.name.lower()) if u.name.lower() in to_ else len(to_)))
     pl = dict(tick=ctx.tick, turns=int(plan.get('turns') or TURN_SIM_TURNS), enemies=[dict(name=str(e.get('name') or f'Enemy {i + 1}'), spd=float(e['spd'])) for i, e in enumerate(plan.get('enemies') or []) if e.get('spd')],
               units=[dict(name=u.name, spd=u.result['spd'], spd_up_effect=art_flat(u.result['arts'])[1].get(206, 0), ai=u.spec.get('ai') or (plan.get('_ai') or {}).get(u.name.lower()),
                           cd_start=(plan.get('_cd') or {}).get(u.name.lower()), skills=[atb_skill_effects(s) for s in u.skills]) for u in us])

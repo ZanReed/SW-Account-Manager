@@ -150,6 +150,7 @@ main{padding-bottom:110px}
 </div></details>
 <details><summary>Speed rules: gap, order and tiers</summary><div>
 <div class="row"><label class="f s">Speed gap<input type="number" id="margin" value="5" min="0" inputmode="numeric"></label>
+<span class="mut" style="flex:1 1 260px">How much faster a monster must be than the one it has to move before. 0 works outside RTA: teammates with the same speed move in the order of their team slots, which you pick. The leader sits in the first slot, so a monster that must move before the leader is always kept at least 1 faster, and RTA always uses at least 1. A bigger gap is a safety margin.</span>
 </div>
 <label class="f">Speed order<select id="keep"><option value="no">Free: only the rules set on this page apply</option><option value="yes">Keep the current order: nobody may pass a monster that is faster than it today</option></select></label>
 <label class="f">Speed tiers, in "+" speed<input id="tiers" placeholder="e.g. A 200+, B 150-199, C 90-149"><span class="mut">Optional. Name your speed bands, then give a monster a tier on its card. The result's speed ladder shows who landed where.</span></label>
@@ -577,10 +578,10 @@ function loadLogged(i) { const t = loggedList()[i]; if (!t) return; const units 
   // the logged team's move order (by combat speed: base + logged + speed + 15% towers, as "Against the logged team" uses)
   const lref = x => x.b ? x.b + x.spd + Math.ceil(x.b * 0.15 - 1e-9) : x.spd;
   state.order = units.slice().sort((a, b) => lref(b.logged) - lref(a.logged)).map(u => u.name);
-  const oldGap = +state.margin; if (units.length > 1 && oldGap > 1) state.margin = 1;   // logged teams sit a few points apart: a 5-point gap per step would ask far more speed than the logged builds have
+  const oldGap = +state.margin; if (units.length > 1 && oldGap > 0) state.margin = 0;   // Zan 2026-12-22: outside RTA same-speed teammates move in slot order you pick, so 0 is enough (the optimizer still keeps 1 behind the leader)
   state.kills = killsPerWave();
   $('savenote').className = missing.length ? 'err' : 'mut';
-  $('savenote').textContent = `Loaded the logged team (${t.secs ? t.secs.toFixed(1) + ' seconds on average' : 'no time logged'}, ${t.runs} runs). Each monster's speed minimum is the logged + speed, the move order is the logged one (${state.order.join(', ')})${oldGap > 1 && units.length > 1 ? `, the speed gap is now 1 (was ${oldGap}) because logged teams move only a few speed points apart` : ''}, and the stats are shown in the + view. Goals are first guesses: check them. ${state.kills.length ? `A planned kill is filled in for the toughest enemy of each wave: pick who hits it on each one.` : 'Add the planned kills.'}` + (missing.length ? ` You do not own: ${missing.join(', ')}. The team will not work as logged without them.` : '');
+  $('savenote').textContent = `Loaded the logged team (${t.secs ? t.secs.toFixed(1) + ' seconds on average' : 'no time logged'}, ${t.runs} runs). Each monster's speed minimum is the logged + speed, the move order is the logged one (${state.order.join(', ')})${oldGap > 0 && units.length > 1 ? `, the speed gap is now 0 (was ${oldGap}): teammates with the same speed move in the order of their team slots, which you pick` : ''}, and the stats are shown in the + view. Goals are first guesses: check them. ${state.kills.length ? `A planned kill is filled in for the toughest enemy of each wave: pick who hits it on each one.` : 'Add the planned kills.'}` + (missing.length ? ` You do not own: ${missing.join(', ')}. The team will not work as logged without them.` : '');
   render(); }
 /* ---------- rune review settings: three layers (strictness, main settings, every number) ---------- */
 const REVSET = /*REVSETTINGS*/{};

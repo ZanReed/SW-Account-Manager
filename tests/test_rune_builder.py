@@ -494,6 +494,11 @@ if len(sys.argv) > 1:
         cs = {u_.name: (u_.result or {}).get('spd') for u_ in cu}
         check('speed chain: every unit behind a priority unit still gets a build', all(v_ for v_ in cs.values()), True)
         check('speed chain: the move order holds with the gap', bool(all(cs.values()) and cs['Julie'] >= cs['Sabrina'] + 5 and cs['Sabrina'] >= cs['Liam'] + 5), True)
+        # gap 0 (Zan 2026-12-22): ties are fine outside RTA (slot order), but the leader wins a tie, so 1 more speed in front of it
+        cz = json.loads(json.dumps(ct)); cz['speed_margin'] = 0; cz['leader'] = 'Liam'
+        zu, _, _, zn = T.optimise(cz, T.Account(D), DATA, log=quiet); zs = {u_.name: (u_.result or {}).get('spd') for u_ in zu}
+        check('gap 0: everyone built, ties allowed, the unit before the leader is 1 faster', bool(all(zs.values()) and zs['Julie'] >= zs['Sabrina'] and zs['Sabrina'] >= zs['Liam'] + 1), True)
+        check('gap 0: a tie gets a slot-order note', (zs['Julie'] == zs['Sabrina']) == any(n_.startswith('Same speed: put Julie') for n_ in zn), True)
         ct2 = json.loads(json.dumps(ct)); ct2['units'][1]['floors'] = {"ACC": 300}   # no build can reach it
         cu2, _, _, cn2 = T.optimise(ct2, T.Account(D), DATA, log=quiet)
         check('retry: an impossible unit stays without a build, the rest are built', [bool(u_.result) for u_ in cu2], [True, False, True])
