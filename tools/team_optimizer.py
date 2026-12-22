@@ -340,6 +340,9 @@ TEAM_HELP = """Team file keys (JSON):
                units it took from are rebuilt, and the swap is kept when their relative score changes add up to more than
                "trade_min_gain" percent (default 1) and no unit loses more than "trade_max_loss" percent (default 5).
                Takes two to four times as long as the first pass alone. "trade_passes" (default 1) repeats it.
+  retry_failed true (default) = when a unit gets no build, build the team once more with the failed units first, and
+               keep that try if more units (counted by priority) get a build. Speed rules always keep room for units not
+               built yet (a unit that must outspeed another is held above that unit's own minimum, down the chain).
   decks        several teams built from ONE pool in one run (Temple of Chaos: three decks, no rune, artifact or monster
                used twice). A list of {"name": "Deck 1", "units": [...], "leader": ..., "target": {...}}; every other team
                key can be set per deck and otherwise comes from the top level. Decks are built in the order listed, so the
@@ -1885,6 +1888,58 @@ def optimise(team, acc, data, log=print):
         accf = {k.upper(): v for k, v in (u.spec.get('floors') or {}).items()}.get('ACC')
         if accf is not None and accf > 85:
             notes.append(f'{u.name}: ACC floor {accf} is above 85; resist chance bottoms out at 15% (100% RES - 85% ACC), so ACC past 85 adds nothing')
+    # Speed chain (2026-12-22, a player's feedback): every "must move before" pair from the turn order, faster_than /
+    # slower_than and keep_speed_order, as (faster unit, slower unit, gap). A unit built early (high priority, or first
+    # in the list) used to take any speed, leaving the units it must outspeed, or be outsped by, no room: with Shaina at
+    # 177 first, Sabrina had to sit at 169-172 behind her and failed. build_unit now also keeps room for the unbuilt units
+    # on either side of it, down the whole chain, from their own speed minimums and maximums.
+    # Ties (Zan 2026-12-22): outside RTA the player picks the slot order of teammates with the same speed, and that order
+    # decides who moves first, so a speed gap of 0 is enough. The leader sits in the first slot, so it always wins a tie:
+    # a unit that must move before the leader still needs 1 more speed. In RTA ties can't be ordered: at least 1.
+    lead_u = byname.get(str(team.get('leader') or '').lower())
+    def gap_for(fast, slow, base=None):
+        g = ctx.margin if base is None else base
+        return max(g, 1) if ctx.content == 'rta' or slow is lead_u else g
+    def speed_pairs():
+        out = []
+        for j in range(len(order) - 1):
+            out.append((order[j], order[j + 1], 1 if j == 0 and booster else gap_for(order[j], order[j + 1])))
+        for o in units:
+            osp = o.spec.get('speed') or {}
+            f_ = byname.get(str(osp.get('faster_than', '')).lower()); s_ = byname.get(str(osp.get('slower_than', '')).lower())
+            if f_ and f_ is not o: out.append((o, f_, gap_for(o, f_)))
+            if s_ and s_ is not o: out.append((s_, o, gap_for(s_, o)))
+        if keep:
+            for a_ in units:
+                for b_ in units:
+                    if a_ is not b_ and a_.uid in cur_spd and b_.uid in cur_spd and cur_spd[a_.uid][0] > cur_spd[b_.uid][0]: out.append((a_, b_, 1))
+        return out
+    SPD_PAIRS = speed_pairs()
+    def own_speed_range(v):
+        """Combat SPD range a unit's own limits allow (min / max, "+" limits, SPD floors); exact speed once built."""
+        if v.result: return v.result['spd'], v.result['spd']
+        sp_ = v.spec.get('speed') or {}; fl_ = {k.upper(): x for k, x in (v.spec.get('floors') or {}).items()}
+        fix_ = v.m['spd'] + math.ceil(v.m['spd'] * (ctx.lead_pct(v, 'spd') + ctx.tower) - 1e-9)
+        plo = max(sp_.get('min_plus', 0) or 0, fl_.get('SPD+', 0) or 0)
+        lo_ = max(sp_.get('min', 0) or 0, fl_.get('SPD', 0) or 0, plo + fix_ - 1 if plo else 0)
+        hi_ = min(sp_.get('max', 10_000) or 10_000, (sp_['max_plus'] + fix_) if sp_.get('max_plus') else 10_000)
+        return lo_, hi_
+    def chain_lo(v, seen, memo):
+        """Lowest combat SPD v can end up at: its own minimum, or above every unbuilt unit it must outspeed (memoised per
+        call; a unit already on the path is skipped, so contradictory rules cannot loop)."""
+        if v in memo: return memo[v]
+        lo_ = own_speed_range(v)[0]
+        if not v.result:
+            for a_, b_, g_ in SPD_PAIRS:
+                if a_ is v and b_ not in seen: lo_ = max(lo_, chain_lo(b_, seen | {v}, memo) + g_)
+        memo[v] = lo_; return lo_
+    def chain_hi(v, seen, memo):
+        if v in memo: return memo[v]
+        hi_ = own_speed_range(v)[1]
+        if not v.result:
+            for a_, b_, g_ in SPD_PAIRS:
+                if b_ is v and a_ not in seen: hi_ = min(hi_, chain_hi(a_, seen | {v}, memo) - g_)
+        memo[v] = hi_; return hi_
     def build_unit(u, taken_r, taken_a, ts_base, quiet=False):
         """One unit's best build from the runes and artifacts nobody in taken_r / taken_a holds, under the speed rules
         against every unit that has a result right now. Returns the result dict (nothing is reserved) or None."""
@@ -1892,13 +1947,23 @@ def optimise(team, acc, data, log=print):
         sp = u.spec.get('speed') or {}
         lo, hi = sp.get('min', 0), sp.get('max', 10_000)
         lo0, hi0 = 0, 10_000   # bounds on the no-lead combat SPD (RTA, ctx.two_lead)
+        why = []   # which other units set this unit's speed window (for the "no build" note)
+        if not u.spec.get('use_runes'):
+            mlo, mhi = {}, {}
+            for a_, b_, g_ in SPD_PAIRS:
+                if a_ is u and not b_.result:
+                    need = chain_lo(b_, {u}, mlo) + g_
+                    if need > lo: lo = need; why.append(f'at least {need} to stay ahead of {b_.name}, who needs {need - g_}+')
+                if b_ is u and not a_.result:
+                    cap = chain_hi(a_, {u}, mhi) - g_
+                    if cap < hi: hi = cap; why.append(f'at most {cap} to stay behind {a_.name}, who is capped at {cap + g_}')
         # rules other units hold against this one (2026-12-20: a faster_than / slower_than that named a unit built later
         # used to be dropped silently; it now binds that later unit when its turn comes)
         for o in units:
             if o is u or not o.result: continue
             osp = o.spec.get('speed') or {}
-            if str(osp.get('faster_than', '')).lower() == u.name.lower(): hi = min(hi, o.result['spd'] - ctx.margin)
-            if str(osp.get('slower_than', '')).lower() == u.name.lower(): lo = max(lo, o.result['spd'] + ctx.margin)
+            if str(osp.get('faster_than', '')).lower() == u.name.lower(): hi = min(hi, o.result['spd'] - gap_for(o, u)); why.append(f"below {o.name} ({o.result['spd']})")
+            if str(osp.get('slower_than', '')).lower() == u.name.lower(): lo = max(lo, o.result['spd'] + gap_for(u, o)); why.append(f"above {o.name} ({o.result['spd']})")
             if keep and u.uid in cur_spd and o.uid in cur_spd:
                 if cur_spd[o.uid][0] > cur_spd[u.uid][0]: hi = min(hi, o.result['spd'] - 1); hi0 = min(hi0, o.result['spd0'] - 1)
                 elif cur_spd[o.uid][0] < cur_spd[u.uid][0]: lo = max(lo, o.result['spd'] + 1); lo0 = max(lo0, o.result['spd0'] + 1)
@@ -1907,11 +1972,11 @@ def optimise(team, acc, data, log=print):
             i = order.index(u)
             for j, o in enumerate(order):
                 if o.result is None or o is u: continue
-                if j < i: hi = min(hi, o.result['spd'] - (1 if j == 0 and booster else ctx.margin))
-                if j > i: lo = max(lo, o.result['spd'] + ctx.margin)
+                if j < i: hi = min(hi, o.result['spd'] - (1 if j == 0 and booster else gap_for(o, u))); why.append(f"behind {o.name} ({o.result['spd']}) in the move order")
+                if j > i: lo = max(lo, o.result['spd'] + gap_for(u, o)); why.append(f"ahead of {o.name} ({o.result['spd']}) in the move order")
                 if ctx.two_lead:
-                    if j < i: hi0 = min(hi0, o.result['spd0'] - (1 if j == 0 and booster else ctx.margin))
-                    if j > i: lo0 = max(lo0, o.result['spd0'] + ctx.margin)
+                    if j < i: hi0 = min(hi0, o.result['spd0'] - (1 if j == 0 and booster else gap_for(o, u)))
+                    if j > i: lo0 = max(lo0, o.result['spd0'] + gap_for(u, o))
             if booster and i > 0 and booster[0].result:
                 SB = booster[0].result['spd']
                 ms = min_speed_at(SB, i - 1, ctx.tick, booster[1], booster[2])
@@ -1924,8 +1989,8 @@ def optimise(team, acc, data, log=print):
         for key, sign in (('faster_than', 1), ('slower_than', -1)):
             o = byname.get(str(sp.get(key, '')).lower())
             if o and o.result:
-                if sign > 0: lo = max(lo, o.result['spd'] + ctx.margin)
-                else: hi = min(hi, o.result['spd'] - ctx.margin)
+                if sign > 0: lo = max(lo, o.result['spd'] + gap_for(u, o)); why.append(f"above {o.name} ({o.result['spd']})")
+                else: hi = min(hi, o.result['spd'] - gap_for(o, u)); why.append(f"below {o.name} ({o.result['spd']})")
         buffs = set(u.spec['buffs']) if 'buffs' in u.spec else set(team_buffs)
         sm = {int(k): {STID[x] for x in v} for k, v in (u.spec.get('slot_main') or {}).items()}
         slot_ok = lambda r, sm=sm: (r['slot'] not in sm) or (r['main'] in sm[r['slot']])
@@ -1988,7 +2053,9 @@ def optimise(team, acc, data, log=print):
                 if best[1] is None:
                     nt.append(f'{u.name}: no build meets the constraints (combat speed {lo}-{hi if hi < 10_000 else "any"} from the turn order and speed rules'
                                  + (f', "+" speed {usp0.get("min_plus", 0)}-{usp0.get("max_plus", "any")}' if (usp0 := u.spec.get("speed") or {}).get("min_plus") or usp0.get("max_plus") else '')
-                                 + f', floors {u.spec.get("floors") or "none"}). If the two speed ranges cannot both hold, loosen one of them.')
+                                 + f', floors {u.spec.get("floors") or "none"})'
+                                 + (f'; the speed window comes from: {"; ".join(dict.fromkeys(why))}' if why else '')
+                                 + '. If the two speed ranges cannot both hold, loosen one of them.')
                 break
             sc, rs = refine(rs, pool, fn, tracked, slot_ok)
             new_arts = pick_arts(u, rs, fn_factory, apool) or cur_arts
@@ -2028,13 +2095,39 @@ def optimise(team, acc, data, log=print):
     build_order = sorted(units, key=lambda x: (not x.spec.get('use_runes'), -x.priority))
     if any(u.priority != 1 for u in units):
         notes.append('Priority: runes were picked in this order: ' + ', '.join(f"{u.name} (x{u.priority:g})" if u.priority != 1 else u.name for u in build_order if not u.locked) + '.')
-    for u in build_order:
-        if u.locked or (only is not None and u.name not in only): continue
-        u.result = build_unit(u, used_r, used_a, team_sets)
-        if u.result is None: continue
-        used_r.update(r['id'] for r in u.result['runes']); used_a.update(a['id'] for a in u.result['arts'])
-        for tsid, n in zip((19, 20, 21, 22, 23), aura_pairs(u.result)): team_sets[tsid] += n
-        log(f"{u.name}: {u.goal} score {u.result['score']:,.0f}, in-game SPD +{u.result['rune_spd'] + u.result['swift_b']}, combat SPD {u.result['spd']}")
+    todo = [u for u in build_order if not u.locked and (only is None or u.name in only)]
+    snap = (set(used_r), set(used_a), Counter(team_sets), len(notes))
+    def build_pass(seq):
+        for u in seq:
+            u.result = build_unit(u, used_r, used_a, team_sets)
+            if u.result is None: log(f'{u.name}: no build fits'); continue
+            used_r.update(r['id'] for r in u.result['runes']); used_a.update(a['id'] for a in u.result['arts'])
+            for tsid, n in zip((19, 20, 21, 22, 23), aura_pairs(u.result)): team_sets[tsid] += n
+            log(f"{u.name}: {u.goal} score {u.result['score']:,.0f}, in-game SPD +{u.result['rune_spd'] + u.result['swift_b']}, combat SPD {u.result['spd']}")
+    build_pass(todo)
+    # Fallback (2026-12-22): when a monster gets no build, the whole team is built once more with the monsters that failed
+    # going first (highest priority first), then everyone else in the usual order. The second try is kept only when more
+    # monsters get a build (counted by priority); otherwise the first stands. Team "retry_failed": false turns it off.
+    failed = [u for u in todo if u.result is None]
+    if failed and len(todo) > 1 and team.get('retry_failed', True):
+        first = ({u.name: u.result for u in todo}, set(used_r), set(used_a), Counter(team_sets), notes[snap[3]:])
+        used_r.clear(); used_r.update(snap[0]); used_a.clear(); used_a.update(snap[1]); team_sets.clear(); team_sets.update(snap[2]); del notes[snap[3]:]
+        for u in todo: u.result = None
+        log('Some monsters got no build: trying again with ' + ', '.join(u.name for u in failed) + ' first')
+        pinned = [u for u in todo if u.spec.get('use_runes')]
+        seq2 = pinned + [u for u in failed if u not in pinned] + [u for u in todo if u not in pinned and u not in failed]
+        build_pass(seq2)
+        got = lambda res: sum(u.priority for u in todo if res.get(u.name))
+        second = {u.name: u.result for u in todo}
+        if got(second) > got(first[0]):
+            notes.insert(snap[3], f"Build order: {', '.join(u.name for u in failed)} got no build when built in the usual order"
+                         f" ({', '.join(u.name for u in todo)}), so the team was built again with {'it' if len(failed) == 1 else 'them'} first:"
+                         f" {', '.join(u.name for u in seq2)}.")
+        else:
+            for u in todo: u.result = first[0][u.name]
+            used_r.clear(); used_r.update(first[1]); used_a.clear(); used_a.update(first[2]); team_sets.clear(); team_sets.update(first[3])
+            del notes[snap[3]:]; notes.extend(first[4])
+            notes.append(f"Build order: building {', '.join(u.name for u in failed)} first did not get more monsters a build, so the first try stands.")
     # Trade-back pass (team "trade_back": true). The loop above is greedy: a unit built early keeps a rune even when a
     # unit built later needed it more. Here each unit, last built first, is rebuilt as if every other free unit's runes
     # were on the table; the units it would take from are then rebuilt without those runes. The trade is kept only when
@@ -2126,7 +2219,12 @@ def optimise(team, acc, data, log=print):
             o = byname.get(str(usp.get(key, '')).lower())
             if o and o.result:
                 gap = (u.result['spd'] - o.result['spd']) * (1 if key == 'faster_than' else -1)
-                if gap < ctx.margin: notes.append(f"SPEED RULE BROKEN: {u.name} ({u.result['spd']}) must be {word} {o.name} ({o.result['spd']}) by {ctx.margin}")
+                need_ = gap_for(u, o) if key == 'faster_than' else gap_for(o, u)
+                if gap < need_: notes.append(f"SPEED RULE BROKEN: {u.name} ({u.result['spd']}) must be {word} {o.name} ({o.result['spd']}) by {need_}")
+    if ctx.content != 'rta':   # ties the player settles with the slot order (Zan 2026-12-22)
+        tied = [(a_, b_) for a_, b_, g_ in SPD_PAIRS if a_.result and b_.result and a_.result['spd'] == b_.result['spd'] and b_ is not lead_u]
+        if tied: notes.append('Same speed: put ' + '; '.join(f"{a_.name} in an earlier team slot than {b_.name} (both {a_.result['spd']})" for a_, b_ in dict.fromkeys(tied))
+                              + '. Teammates with the same speed move in the order of their team slots, which you pick when you set up the team; the leader is in the first slot.')
     if keep:
         done = [u for u in units if u.result and u.uid in cur_spd]
         bad = [f"{a.name} {cur_spd[a.uid][0]} -> {a.result['spd']} vs {b.name} {cur_spd[b.uid][0]} -> {b.result['spd']}"
@@ -2158,7 +2256,7 @@ def optimise(team, acc, data, log=print):
                     if a_.get('skill'):
                         l_ = ai_.setdefault(str(a_.get('unit', '')).lower(), [])
                         if a_['skill'] not in l_: l_.append(a_['skill'])
-        ts_['_ai'] = ai_
+        ts_['_ai'] = ai_; ts_['_order'] = [o.name for o in order]; ts_['_leader'] = team.get('leader')
         ctx.turn_results = to = turn_sim(units, ctx, ts_)
         # whole run, wave by wave (Zan 2026-12-11: in Cairos the attack bars reset at each wave start, and cooldowns tick
         # at the end of the turn a skill is used and once more per stage). "waves": [{"name", "enemies": [...]}, ...] and
@@ -2646,6 +2744,9 @@ def turn_sim(units, ctx, plan):
     it has one, otherwise its highest ready skill (unit "ai": [3, 1] overrides). Enemies only race for turns. Not
     modelled: Violent procs, enemy skills, attack bar reduction, later waves."""
     us = [u for u in units if u.result and u.result.get('runes')]
+    # same-speed teammates move in team slot order (Zan 2026-12-22): leader first, then the move order, then the list
+    to_ = [str(n).lower() for n in plan.get('_order') or []]; ld_ = str(plan.get('_leader') or '').lower()
+    us.sort(key=lambda u: (u.name.lower() != ld_, to_.index(u.name.lower()) if u.name.lower() in to_ else len(to_)))
     pl = dict(tick=ctx.tick, turns=int(plan.get('turns') or TURN_SIM_TURNS), enemies=[dict(name=str(e.get('name') or f'Enemy {i + 1}'), spd=float(e['spd'])) for i, e in enumerate(plan.get('enemies') or []) if e.get('spd')],
               units=[dict(name=u.name, spd=u.result['spd'], spd_up_effect=art_flat(u.result['arts'])[1].get(206, 0), ai=u.spec.get('ai') or (plan.get('_ai') or {}).get(u.name.lower()),
                           cd_start=(plan.get('_cd') or {}).get(u.name.lower()), skills=[atb_skill_effects(s) for s in u.skills]) for u in us])
