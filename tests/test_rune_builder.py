@@ -269,7 +269,7 @@ check('SPD buff with 2% SPD UP effect does nothing (30.6 -> 30%)', T.buff_mult(3
 check('SPD buff with 10% SPD UP effect: 33%', T.buff_mult(30, 10), 1.33, 1e-12)
 check('ATK buff with 13% ATK UP effect: 56.5 is cut to 56%', T.buff_mult(50, 13), 1.56, 1e-12)
 check('RTA has towers: speed totem 15%', T.CONTENT['rta'][1], 15)
-check('content bonus: guild content +5 ATK, +20 HP/DEF; Cairos +5 each', (T.CONTENT_BONUS['siege'], T.CONTENT_BONUS['dungeon']), (dict(atk=5, hp=20, def_=20), dict(atk=5, hp=5, def_=5)))
+check('content bonus: guild content +5 ATK, +20 HP/DEF, +25 CRIT DMG; Cairos +5 each', (T.CONTENT_BONUS['siege'], T.CONTENT_BONUS['dungeon']), (dict(atk=5, hp=20, def_=20, cd=25), dict(atk=5, hp=5, def_=5)))
 _anc = dict(anc=True); _reg = dict(anc=False)
 check('ancient 10% ACC starting roll counts as 1 roll, not 1.25', R.roll_count(_anc, dict(stat=12, val=10, gem=0)), 1.0, 1e-9)
 check('regular 8% ACC is 1 roll', R.roll_count(_reg, dict(stat=12, val=8, gem=0)), 1.0, 1e-9)

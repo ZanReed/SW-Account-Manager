@@ -35,7 +35,7 @@ What it does, for each unit in the order the team file lists them (first listed 
     NOT rounded for turn order (SWGT's method; the card only shows it rounded up).
   * Towers (Zan 2026-12-10): every building applies in RTA too, the speed totem included. Content adds
     its own bonus on top of max buildings (Mozes): Cairos dungeons +5% ATK/HP/DEF, guild content
-    (siege, WGB) +5% ATK and +20% HP/DEF. Set "content_bonus": false in the team file to leave it out.
+    (siege, WGB) +5% ATK, +20% HP/DEF and +25% CRIT DMG. Set "content_bonus": false in the team file to leave it out.
   * Damage follows the kit's damage calculation doc: stat pipeline, buffs, crit, target DEF
     1000 / (1140 + 3.5 DEF), DEF break -70%, artifact CRIT DMG / additional damage / element lines.
     Ignore-DEF skills use target DEF 0; fixed damage skips DEF, crit and artifact terms. Enemy-HP CRIT DMG lines are
@@ -334,7 +334,10 @@ CONTENT = {  # tick %, default tower/totem SPD %, leader areas that apply
 MAX_BUILDINGS = dict(atk=20, element_atk=21, hp=20, def_=20, spd=15, cd=25)
 # Content bonus on top of the buildings (Mozes, confirmed by Zan 2026-12-10): totals are 41% ATK / 20% HP, DEF
 # elsewhere, 46 / 25 in Cairos dungeons, 46 / 40 in guild content. (Labyrinth 69% ATK / 45% HP is not a content option.)
-CONTENT_BONUS = {'dungeon': dict(atk=5, hp=5, def_=5), 'siege': dict(atk=5, hp=20, def_=20), 'wgb': dict(atk=5, hp=20, def_=20)}
+# Guild content also has the Flag of Rage, CRIT DMG +25% (found missing 2026-12-24: Zan's guild war hits ran 4 to 14% above the
+# tool on five monsters, and land within about 3% for most of them with it). The ATK total stays at Mozes's 46%: a further +15%
+# for a full Flag of Battle puts the same hits about 3% under on average, so it is not added.
+CONTENT_BONUS = {'dungeon': dict(atk=5, hp=5, def_=5), 'siege': dict(atk=5, hp=20, def_=20, cd=25), 'wgb': dict(atk=5, hp=20, def_=20, cd=25)}
 
 def buff_mult(base_pct, effect_pct=0, team_pct=0):
     """1 + buff: the buff % (base x (1 + artifact UP effect %)) is cut to a whole number first (Mozes).

@@ -168,5 +168,12 @@ check('Argen S3: +25% per debuff on the enemy', dbf_[0] < dbf_[1] < dbf_[2] and 
 dbn_ = swapped(next(int(k_) for k_, m_ in DATA.items() if m_['name'] == 'Argen'), 'Argen', 3, [{}], enemy_debuffs=4)[1][0]
 check('Argen S3: a typed debuff count is used', 1.5 < dbn_ / dbf_[0] < 2.01, str(dbn_ / dbf_[0]))
 
+# ---- guild content adds the Flag of Rage (+25% CRIT DMG) on top of the towers
+cds_ = {}
+for c_ in ('arena', 'siege', 'wgb', 'dungeon'):
+    t_ = {"content": c_, "pool": "all", "units": []}
+    cds_[c_] = T.Ctx(t_, [], DATA).b['cd']
+check('guild flag: +25% CRIT DMG in siege and guild war only', cds_ == {'arena': 25, 'siege': 50, 'wgb': 50, 'dungeon': 25}, str(cds_))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)
