@@ -1895,11 +1895,12 @@ def time_debuffs(units, checks, moves_of):
             for_ = [] if dn_ is None else [j_ for j_, h_ in enumerate(hm_) if h_ is None or h_ > dn_]
             frm_ = min(for_) if for_ else None; d_['_hits'] = for_
             su_ = byname.get(str(d_.get('unit', '')).lower()); ss_ = su_.skill(d_.get('skill')) if su_ else None
-            own_hit_ = ss_ and (ss_.get('hits') or 1) > 1 and not any(e_[0] == DEBUFF_EFFECT.get(d_.get('effect')) for e_ in ss_['eff']) \
+            own_hit_ = ss_ and (ss_.get('hits') or 1) > 1 \
                 and any((str(x_.get('unit', '')).lower(), x_.get('skill', 1)) == (su_.name.lower(), ss_['slot']) for a_ in c_.get('attackers') or [] for x_ in [a_] + list(a_.get('with') or []))
             if frm_ is None and own_hit_:
                 # a passive that debuffs on every hit (Shaina's Precision) still helps the later hits of its own skill,
-                # also when that skill is the last one listed (Zan 2026-12-24: Dragons wave 3 never failed in 30 runs)
+                # also when that skill is the last one listed (Zan 2026-12-24: Dragons wave 3 never failed in 30 runs);
+                # so does a multi-hit skill's own debuff, which lands on its first hit (Sabrina S2)
                 d_['_from'] = len(at_)
             elif frm_ is None:
                 last_ = max(h_ for h_ in hm_ if h_ is not None)
@@ -2081,7 +2082,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             if frm is None and not late:      # no simulated order: a debuff from one of the listed hits counts from the next hit on
                 k_ = (u.name.lower(), s['slot'])
                 frm = atl_.index(k_) + 1 if k_ in atl_ else wl_[k_] + 1 if k_ in wl_ else 0
-                if atl_ and frm >= len(atl_) and not (max(1, s.get('hits') or 1) > 1 and not any(e[0] == DEBUFF_EFFECT[eff] for e in s['eff'])): late = 'comes from the last listed hit'
+                if atl_ and frm >= len(atl_) and not max(1, s.get('hits') or 1) > 1: late = 'comes from the last listed hit'
             p = 0.0 if late else rate / 100 * (1 - resist) * (1 - pg)
             # Spiritual Realm 'Ancient Crystal Orb': the boss and crystals resist harmful effects on non-crit hits, so a debuff
             # from a damaging skill lands only on a crit (target "debuff_needs_crit": true; skills that deal no damage are left as they are)
@@ -2090,10 +2091,20 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             if eff not in seen: on[eff] = np.zeros(samples, bool); seen.add(eff)   # a listed debuff replaces the given state
             # a debuff that a passive adds to the unit's attacks rolls on EACH hit (Zan 2026-12-11: Shaina), and can start
             # between the hits of that skill: the hits after the one that landed it already get it
-            nh_ = max(1, s.get('hits') or 1)
-            if nh_ > 1 and not late and not any(e[0] == DEBUFF_EFFECT[eff] for e in s['eff']) and d.get('rate') is None:
-                D_ = rng.random((samples, nh_)) < p; dr0_ = D_.any(1); perhit[(u.name.lower(), s['slot'], eff)] = D_
-                p = 1 - (1 - p) ** nh_
+            # A debuff that is the skill's own effect on a multi-hit skill rolls ONCE, on the first hit, and the skill's later
+            # hits already get it (Zan 2026-12-24: Sabrina S2's DEF break lands after hit 1, so hits 2 and 3 do broken-DEF
+            # damage; applied to every multi-hit skill's own debuff, my generalisation). perhit maps the attacker position
+            # of each swing of the source to its per-hit landing matrix, so every swing (the first, a team-up) gets it mid-swing.
+            nh_ = max(1, s.get('hits') or 1); pk_ = (u.name.lower(), s['slot'], eff)
+            per_hit_ = nh_ > 1 and not late and not any(e[0] == DEBUFF_EFFECT[eff] for e in s['eff']) and d.get('rate') is None
+            once_ = nh_ > 1 and not late and not per_hit_
+            p_hit_ = p
+            def mat_():
+                if per_hit_: return rng.random((samples, nh_)) < p_hit_
+                M_ = np.zeros((samples, nh_), bool); M_[:, 0] = rng.random(samples) < p_hit_; return M_
+            if per_hit_ or once_:
+                D_ = mat_(); dr0_ = D_.any(1)
+                if per_hit_: p = 1 - (1 - p) ** nh_
             else: dr0_ = rng.random(samples) < p
             draws.append((eff, set(d['_hits']) if d.get('_hits') is not None else frm or 0, dr0_))
             # every LATER swing of the same source in this kill rolls again (Zan 2026-12-23: Shaina breaks on her own S1 and
@@ -2105,10 +2116,18 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 if str(a_.get('unit', '')).lower() == dn_l and (d.get('_any') or a_.get('skill') == s['slot']): occ_.append(j_)
                 elif any(str(w_.get('unit', '')).lower() == dn_l and (d.get('_any') or w_.get('skill', 1) == s['slot']) for w_ in a_.get('with') or []): occ_.append(j_)
             f0_ = (min(d['_hits']) if d.get('_hits') else None) if d.get('_hits') is not None else frm
-            extra_ = [] if late or f0_ is None else [j_ for j_ in occ_ if j_ >= f0_ and j_ + 1 < len(atl_)]
+            extra_ = [] if late or f0_ is None else [j_ for j_ in occ_ if j_ >= f0_ and (j_ + 1 < len(atl_) or per_hit_ or once_)]
+            # the listed swing that is the source's first roll: its last swing before the first hit the roll counts for
+            src_pos_ = None if late else max([j_ for j_ in occ_ if f0_ is None or j_ < f0_], default=None)
+            def pk_at_(j_):   # key of the source's swing at position j_ (a source that breaks on any skill: the skill it uses there)
+                a_ = (c.get('attackers') or [])[j_]
+                if str(a_.get('unit', '')).lower() == dn_l: return (dn_l, a_.get('skill'), eff)
+                return next(((dn_l, w_.get('skill', 1), eff) for w_ in a_.get('with') or [] if str(w_.get('unit', '')).lower() == dn_l), pk_)
+            if (per_hit_ or once_) and src_pos_ is not None: perhit.setdefault(pk_at_(src_pos_), {})[src_pos_] = D_
             if eff == 'def_break' and not late and f0_ is not None: brk_rolls_.append((f0_, dr0_, f"{u.name}{'' if d.get('_any') else ' S' + str(s['slot'])}"))
             for j_ in extra_:
-                drx_ = rng.random(samples) < p
+                if per_hit_ or once_: Dx_ = mat_(); perhit.setdefault(pk_at_(j_), {})[j_] = Dx_; drx_ = Dx_.any(1)
+                else: drx_ = rng.random(samples) < p
                 draws.append((eff, {k_ for k_ in (d['_hits'] if d.get('_hits') is not None else range(len(atl_))) if k_ > j_}, drx_))
                 dr0_ = dr0_ | drx_
             p_each = p; p = float(dr0_.mean()) if extra_ else p
@@ -2142,7 +2161,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 for h in range(hits):
                     st_ = {e_: on[e_] for e_ in ('def_break', 'brand')}
                     for e_ in ('def_break', 'brand'):
-                        D_ = perhit.get((u.name.lower(), s['slot'], e_))
+                        D_ = perhit.get((u.name.lower(), s['slot'], e_), {}).get(ai_)
                         if D_ is not None and h and D_.shape[1] == hits: st_[e_] = st_[e_] | D_[:, :h].any(1)
                     dc = np.zeros(samples); dn = np.zeros(samples); pcv = np.zeros(samples); pgv = np.zeros(samples); da = np.zeros(samples)
                     for (brk, brd), (c_, n_, pc_, pg_, a_) in tab.items():
@@ -3079,11 +3098,18 @@ def optimise(team, acc, data, log=print):
                 inkill_ = set(need_)
                 for a_ in c_.get('attackers') or []:
                     for w_ in a_.get('with') or []: inkill_.add(str(w_.get('unit', '')).lower())
-                free_ = []
+                free_ = []; again_ = []; cnt_ = Counter()
+                listed_ = Counter(str(a_.get('unit', '')).lower() for a_ in c_.get('attackers') or [])
                 for m_ in to_of(c_)['moves']:
                     if m_['side'] == 'E': break
-                    if m_['name'].lower() not in inkill_ and m_['name'] not in free_: free_.append(m_['name'])
+                    k_ = m_['name'].lower(); cnt_[k_] += 1
+                    if k_ not in inkill_:
+                        if m_['name'] not in free_: free_.append(m_['name'])
+                    # a monster in the kill that moves more often than the kill lists it (a self attack bar refill: Luna's
+                    # S3 at full HP; Zan 2026-12-24 retest: a Zaiross plan without Luna's second move read 0%)
+                    elif k_ in need_ and cnt_[k_] > listed_[k_]: again_.append(dict(unit=m_['name'], n=m_['n'], skill=m_['skill']))
                 if free_: r['also_move'] = free_
+                if again_ and not c_.get('_auto_atk'): r['moves_again'] = again_   # an auto kill already lists the simulated moves
                 # wave by wave: is the planned skill really the one used at that move? (a skill used in an earlier wave
                 # can still be on cooldown: Zan's Punisher's Crypt plan needs Julie S3 ready on waves 1 and 3)
                 if getattr(ctx, 'wave_results', None):
@@ -3164,6 +3190,9 @@ def optimise(team, acc, data, log=print):
             if r.get('first_break'):
                 fb_ = r['first_break']
                 notes.append(f"Kill check {r['name']}: the first DEF break roll ({fb_['source']}) lands {fb_['lands']:.0%}: the kill happens {fb_['kill_if_lands']:.1%} of the time when it lands and {fb_['kill_if_misses']:.1%} when it misses.")
+            if r.get('moves_again') and r.get('chance', 1) < 0.99:
+                notes.append(f"Kill check {r['name']}: " + '; '.join(f"{g_['unit']} moves again at move {g_['n']}" + (f" (S{g_['skill']})" if g_['skill'] else '') for g_ in r['moves_again'])
+                             + " before the enemy's first turn, which this kill does not list. If that move hits the target in the game, add it to the kill.")
             if r.get('also_move') and r.get('chance', 1) < 0.99:
                 notes.append(f"Kill check {r['name']}: {', '.join(r['also_move'])} also {'moves' if len(r['also_move']) == 1 else 'move'} before the enemy's first turn but {'is' if len(r['also_move']) == 1 else 'are'} not in this kill. If they hit it in the game, add them; a skill used here may still be on cooldown in a later wave.")
             for q_ in r.get('relies_on') or []:
