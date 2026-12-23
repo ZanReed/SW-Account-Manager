@@ -48,6 +48,14 @@ check('page: the monster search narrows the list', big.hit >= 1 && big.hit < big
 check('page: "Favorites only" runs just the favorites and can be undone', big.nf > 0 && big.after === big.nf && big.tf === big.nf && big.back === big.n, JSON.stringify(big));
 check('page: a small team shows full cards again', !big.bar, JSON.stringify(big));
 
+// Sonia-proof switch on the third monster (Galleon): its team file gets "sonia_proof" and the report says so
+await page.evaluate(() => { setMode('rta'); state.pool = 'all'; render(); });   // Sonia-proof shows in RTA only
+await page.$$eval('.unit details', ds => ds.forEach(d => { d.open = true; }));
+await page.$eval('#u2-sonia', e => { e.value = '1'; e.dispatchEvent(new Event('change', { bubbles: true })); });
+await page.fill('#u2-soniaatk', '2200');
+await page.waitForTimeout(300);
+check('page: Sonia-proof goes into the team file', /"sonia_proof": 2200/.test(await page.$eval('#json', e => e.value)));
+
 await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.click('#run');
 await page.waitForTimeout(500);
@@ -62,6 +70,8 @@ const fb = await page.evaluate(() => (lastRows || []).filter(r => r.steps).map(r
 check('page: result cards show the full build', fb.length > 0 && fb.every(x => x.got === x.want && x.want >= 6), JSON.stringify(fb));
 const sl = await page.evaluate(() => [...document.querySelectorAll('#steps article')].map(a => a.querySelectorAll(':scope > div').length));
 check('page: change list names every piece', sl.length === fb.length && sl.every((n, i) => n === fb[i].want), JSON.stringify(sl));
+
+check('page: report has the Sonia-proof note', report.includes('Sonia-proof'), report.slice(0, 200));
 check('page: no page errors', errors.length === 0, errors.join(' | ').slice(0, 300));
 
 await browser.close(); server.close();

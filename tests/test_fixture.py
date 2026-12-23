@@ -81,5 +81,14 @@ check('styles: RES wall raises resistance over no style', float(s_wall['stats'][
 check('styles: the result carries the style report', s_wall.get('style', {}).get('label') == 'RES wall')
 check('styles: Must makes the RES target a floor (met or no build)', all(t_['met'] for t_ in s_must['style']['targets']))
 
+# ---- Sonia-proof: Galleon's combat DEF kept above 60% of a 2,200 ATK enemy Sonia (needs 1,321)
+team_sp = json.loads(json.dumps(T.EXAMPLE)); team_sp['content'] = 'rta'   # Sonia-proof is an RTA option
+for u_ in team_sp['units']:
+    if u_['name'] == 'Galleon': u_['sonia_proof'] = 2200
+units_sp, ctx_sp, _, _ = T.optimise(team_sp, T.Account(D), DATA, log=lambda *a: None)
+gal = next(u for u in units_sp if u.name == 'Galleon')
+check('team: Sonia-proof Galleon keeps combat DEF of at least 1,321', bool(gal.result) and float(gal.result['stats']['df']) >= 1321,
+      str(gal.result and float(gal.result['stats']['df'])))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)
