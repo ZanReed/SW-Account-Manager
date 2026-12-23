@@ -232,6 +232,10 @@ check('min_sets: a Will set can be required', wn_.count(15) >= 2 or (wn_.count(1
 fs_ = lambda **k_: sum(r_['set'] == 19 for r_ in one_([{"name": "Galleon", "goal": "tank"}, {"name": "Julie", "goal": "damage"}], settings={"FIGHT_SUPPORT_VALUE": 1.0}, **k_)[0][0].result['runes'])
 check('Fight value: a support takes Fight sets for its damage dealers', fs_() >= 2 and fs_() > fs_(fight_value=False), str((fs_(), fs_(fight_value=False))))
 
+pa_ = one_([{"name": "Galleon", "goal": "tank"}, {"name": "Julie", "goal": "damage"}], settings={"FIGHT_SUPPORT_VALUE": 1.0})[0]
+pr_ = one_([{"name": u_.name, "goal": u_.goal, "use_runes": [r_['id'] for r_ in u_.result['runes']], "use_arts": [a_['id'] for a_ in u_.result['arts']]} for u_ in pa_], fight_value=False)[0]
+check('Fight value: the score shown is plain damage or bulk, without the bonus', all(abs(x_.result['score'] / y_.result['score'] - 1) < 1e-6 for x_, y_ in zip(pa_, pr_)), str([(x_.result['score'], y_.result['score']) for x_, y_ in zip(pa_, pr_)]))
+
 bk_ = {"name": "boss", "target": {"def": 1000, "max_hp": 400000, "element": None, "boss": True, "barrier_hits": 7}}
 bu_ = [{"name": "Julie", "goal": "damage", "skill": 3}]
 br_ = lambda n_, bar_=7: one_(bu_, kill_checks=[dict(bk_, target=dict(bk_["target"], barrier_hits=bar_), attackers=[{"unit": "Julie", "skill": 3}] * n_)])[1].kill_results[0][0]
