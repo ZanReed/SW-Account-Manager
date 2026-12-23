@@ -997,8 +997,8 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         lean_ = {str(k).upper() for k in spec.get('target_floors') or []}; lean_ |= {k[:-1] for k in lean_ if k[:-1] in ('CR', 'CD', 'RES', 'ACC')}
         for K, v in relaxed_.items():
             if v > 0: soft_[K] = ({**STYLE_KEYS, **SOFT_KEYS}[K], float(v), STYLE_LEAN if K in lean_ else STYLE_FIRM)
-    fight_w_ = 0.0 if mode else getattr(unit, 'fight_w', 0.0)
-    sole_ = None if mode or spec.get('cap') is not None else getattr(unit, 'sole_kill', None)
+    fight_w_ = 0.0 if mode or getattr(unit, 'plain', False) else getattr(unit, 'fight_w', 0.0)
+    sole_ = None if mode or getattr(unit, 'plain', False) or spec.get('cap') is not None else getattr(unit, 'sole_kill', None)
     elem_atk = b['element_atk'] / 100
     ps_ = passive_stats(m) if spec.get('passive_stats', True) and getattr(ctx, 'passive_stats_on', True) else passive_stats({})
     ps_['acc'] += getattr(ctx, 'ally_acc', {}).get(m['name'], 0)
@@ -2871,6 +2871,13 @@ def optimise(team, acc, data, log=print):
         if changed_ and any(tot):
             notes.append('Aura sets are counted from the final builds (' + ', '.join(f"{SETS[tsid]} x{n}" for tsid, n in zip((19, 20, 21, 22, 23), tot) if n)
                          + ' on the team): ' + ', '.join(changed_) + ' rescored with the sets of monsters built after them.')
+    # The Fight bonus and the safe-kill score only choose the runes. From here on a score is the build's own damage or bulk.
+    for u in units if only is None else ():
+        r = u.result
+        if not r or not r.get('runes') or not (getattr(u, 'fight_w', 0) or getattr(u, 'sole_kill', None)): continue
+        u.plain = True
+        r['score'] = build_stats(u, r['runes'], r['arts'], r.get('relic'), set(r['buffs']), ts=r.get('ts'))[4]
+        for a_ in r.get('alts') or []: a_['score'] = build_stats(u, a_['runes'], r['arts'], r.get('relic'), set(r['buffs']), ts=r.get('ts'))[4]
     for u in units:
         if not u.result or not u.result.get('relaxed'): continue
         st_ = u.result['stats']; al_ = art_flat(u.result['arts'])[1].get({1: 407, 2: 408, 3: 409}.get(u.spec.get('acc_skill'), 0), 0)
