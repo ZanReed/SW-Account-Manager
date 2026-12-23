@@ -265,10 +265,10 @@ PASSIVE_UNBUFFED_DMG = {'Female Warrior (Passive)': (20, {'Chakram Dancer', 'Sha
 # Team key "measured_hits": false turns this off.
 # Zan's 1x Dragons clip (2026-12-24): each of the six single-target hits is 1.5 x ATK (it does not follow the target's HP like
 # the skill's all-enemies formula), and DEF is ignored in proportion to lost HP, fully from about 58% lost. All six hits land
-# within 2.5% of that. The 58% comes from the first hit of an earlier clip (boss at 46% HP, DEF broken); how much an
-# unbroken DEF is ignored above 42% HP is not checked.
+# within 2.5% of that. A second clip on a boss without DEF break (39% HP, full 2,776 DEF) fits within 1.3%. The 58% comes
+# from the first hit of an earlier clip (boss at 46% HP, DEF broken); above 42% HP on an unbroken DEF is not checked.
 MEASURED_HITS = {'Unlimited Power': dict(mult='1.5*{ATK}', rule=('lost_hp', 0.0, 1.0, 0.0, 0.58),
-                                         note='Liam S3 is scored from measured Dragons boss hits (1.5 x ATK per hit, DEF ignored in proportion to lost HP and fully from about 58% lost), not the skill formula. Measured on a DEF-broken boss; against unbroken DEF it is an estimate')}
+                                         note='Liam S3 is scored from measured Dragons boss hits (1.5 x ATK per hit, DEF ignored in proportion to lost HP and fully from about 58% lost), not the skill formula. Checked on a boss with and without DEF break; above 42% HP it rests on one hit')}
 SELF_BOSS_PASSIVE = {'Himmel the Hero (Passive)': 100, 'Skyborne Knight (Passive)': 100, 'Spear of Tenacity (Passive)': 50}
 # skill damage +N% when the target is immune to the skill's stun / sleep. Bosses are immune to inability effects (Zan), so
 # it applies on a target with "boss": true or "immune_inability": true. Multiplies the skill's damage (my reading).
