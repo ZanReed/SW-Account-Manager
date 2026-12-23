@@ -133,9 +133,8 @@ SURE_SKILL = {'Julie': 3, 'Clara': 3, 'Zerath': 3}
 # Skills that need their user at full HP (Zan 2026-12-24): Julie S3 hits 6 times, and her AI is only sure to use it, at full HP.
 # A reflect passive (Necropolis Dark Golems) takes HP off her on one wave, so she has to be healed back up for the next.
 FULL_HP_SKILL = {'Julie': 3}
-# The team is healed each time a wave is cleared. The share of MAX HP is NOT in any data: 20% is fitted to 20 logged
-# Necropolis builds (all of them need 39.3% or less over two cleared waves; the ones that added a Shield set would have
-# needed up to 46% without it). Team key "wave_heal" changes it.
+# The team is healed by 20% of max HP each time a wave is cleared (confirmed by Zan 2026-12-24; it also fits 20 logged
+# Necropolis builds). Team key "wave_heal" changes it.
 WAVE_HEAL = 20.0
 SHIELD_SET = 0.15   # a Shield set gives every ally a shield of 15% of the wearer's base HP at the start of battle
 UNIT_FLOORS = {'Icaru': {'DEF+': 2381}}   # Mozes runs Icaru at +2381 DEF on every team
@@ -380,7 +379,7 @@ TEAM_HELP = """Team file keys (JSON):
   pool         all (default) | rta | siege-def | {"deck_types": [24, 25]} for other shared pools saved as decks
   buildings    "max" (default) or {"atk":20,"element_atk":21,"hp":20,"def_":20,"spd":15,"cd":25}
   content_bonus true (default): add the content's own ATK/HP/DEF bonus (dungeon +5/5/5, siege and wgb +5/20/20); false to leave it out
-  wave_heal    share of MAX HP (in %) every ally gets back when a wave is cleared (default 20, fitted to logged teams). Used
+  wave_heal    share of MAX HP (in %) every ally gets back when a wave is cleared (default 20). Used
                 for monsters that need full HP (Julie S3) after hitting enemies with a reflect passive
   tower        SPD % from towers/totem in combat SPD (default by content)
   target       {"def": 1000, "element": "Fire"|null, "def_break": true/false (default: unset = full DEF unless a break is planned: each unit's score counts the chance a planned source lands it before its hits),
@@ -1848,7 +1847,7 @@ def full_hp_text(i):
     """The report line on a monster that must be at full HP for a planned hit."""
     base = (f"{i['unit']} has {i['hp']:,.0f} HP and takes about {i['reflect']:,.0f} reflect damage on the waves before"
             + (f" ({min(i['shield'], i['reflect']):,.0f} of it soaked by Shield sets)" if i['shield'] else '')
-            + f". At {i['heal']:g}% healed per cleared wave (fitted to logged teams, not a published number) ")
+            + f". At {i['heal']:g}% healed per cleared wave ")
     if i['missing'] <= 1e-9: return base + f"it is back at full HP for S{i['skill']}."
     return base + (f"it is still missing {i['missing']:.0%} of its HP, so S{i['skill']} would hit fewer times and its AI may pick another skill: this kill counts as failed. "
                    "Fix it with a Shield set on a teammate with high base HP, or more HP on " + i['unit'] + ".")
@@ -1887,7 +1886,7 @@ def full_hp_plan(units, team):
         u.full_hp = dict(skill=sl, steps=steps[:last + 1], heal=float(team.get('wave_heal', WAVE_HEAL)),
                          shield=sum(SHIELD_SET * v.m['hp'] * int(n) for v in units if v is not u for k, n in (v.spec.get('min_sets') or {}).items() if k.lower() == 'shield')
                                 + sum(SHIELD_SET * v.m['hp'] for v in units if v is not u and [x.lower() for x in v.spec.get('two_sets') or []] == ['shield']))
-        notes.append(f"{u.name} needs full HP for S{sl} (its hit count and its AI depend on it), so its build has to win back the reflect damage: {u.full_hp['heal']:g}% of its max HP per cleared wave is assumed (fitted to logged teams, not a published number)"
+        notes.append(f"{u.name} needs full HP for S{sl} (its hit count and its AI depend on it), so its build has to win back the reflect damage: {u.full_hp['heal']:g}% of its max HP is healed per cleared wave"
                      + (f", with {u.full_hp['shield']:,.0f} soaked by teammates' Shield sets" if u.full_hp['shield'] else ''))
     return notes
 
