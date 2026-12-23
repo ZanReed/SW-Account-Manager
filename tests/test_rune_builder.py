@@ -17,7 +17,7 @@ HERE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 sys.path.insert(0, HERE)
 import team_optimizer as T
 import sw_review as R
-PIN_JULIE, PIN_GALLEON = 35732.0, 1963.0   # Galleon re-pinned 2026-12-23: a Restore HP relic now scores as 10/13 of the same damage taken -, so he takes one (was 1916). Re-pinned 2026-12-10: guild content bonus (+5% ATK, +20% HP/DEF) and whole-% buffs (was 35304, 1682)
+PIN_JULIE, PIN_GALLEON = 35732.0, 1916.0   # re-pinned 2026-12-10: guild content bonus (+5% ATK, +20% HP/DEF) and whole-% buffs (was 35304, 1682)
 
 DATA = json.load(gzip.open(os.path.join(HERE, 'team-data.json.gz'), 'rt', encoding='utf-8'))
 FAILS = []

@@ -284,6 +284,8 @@ TEAM_PASSIVES = {'Miriam': {'buff_effect': {'atk': 35, 'def': 35, 'spd': 35}},
 #   code: (what it raises, stat the threshold counts, confidence)
 #   dmg = damage dealt % (additive with element damage), red = damage taken -% , atk/def/hp = that stat % at start of battle,
 #   shield = HP recovery and shield amount % (not modelled)
+# skill effects that heal or shield (a Restore relic boosts these, nothing else)
+HEAL_EFFECTS = {'Heal', 'Self-Heal', 'Shield', 'Recovery', 'Revive', 'Increase Heal Amount'}
 RELIC_CODES = {1: ('dmg', 'atk', 'sure'), 2: ('dmg', 'def', 'sure'), 3: ('dmg', 'hp', 'sure'),           # Conquest
                4: ('red', 'atk', 'sure'), 5: ('red', 'def', 'sure'), 6: ('red', 'hp', 'sure'),           # Resolute
                7: ('atk', 'spd', 'sure'), 8: ('atk', 'def', 'sure'), 9: ('atk', 'hp', 'sure'),           # Valiant
@@ -962,7 +964,9 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             elif what == 'red': rred = bonus
             # Restore (HP recovery and shields +X%) isn't modelled as such; RTA rule (Zan 2026-12-16): Restore HP +13% counts at
             # least as good as Resolute HP +10%, so it is scored as damage taken -(bonus x 10/13)
-            elif what == 'shield': rred = bonus * 10 / 13
+            # Zan 2026-12-23: Restore boosts healing and shields only, so it is worth nothing on a monster whose skills neither
+            # heal nor shield (e.g. Galleon)
+            elif what == 'shield' and any(e_[0] in HEAL_EFFECTS for s_ in m.get('skills') or [] for e_ in s_.get('eff') or []): rred = bonus * 10 / 13
         # monster-screen bonus (green "+"): runes, rune sets and artifacts only (relic main stat left out: not confirmed it shows there)
         card = dict(hp=m['hp'] * (V[:, HPP] / 100 + 0.15 * two(1)) + V[:, HP] + arts_flat['HP'],
                     df=m['def_'] * (V[:, DEFP] / 100 + 0.15 * two(2)) + V[:, DEF] + arts_flat['DEF'],
@@ -3340,7 +3344,7 @@ def write_report(units, ctx, check, notes, acc, data, out, team):
             ud[u.name]['runes'].append((x['raw'], owner(x['owner']), ', '.join(where)))
         if r.get('relic'):
             x = r['relic']; k = x['kind']
-            what = {'dmg': 'damage dealt', 'red': 'damage taken -', 'atk': 'ATK', 'def': 'DEF', 'hp': 'HP', 'shield': 'shield/recovery (scored as 10/13 of the same damage taken -)'}
+            what = {'dmg': 'damage dealt', 'red': 'damage taken -', 'atk': 'ATK', 'def': 'DEF', 'hp': 'HP', 'shield': 'shield/recovery (scored as 10/13 of the same damage taken -, only on monsters that heal or shield)'}
             desc = (f"+{x['pct']}% {what[k[0]]} per {x['thr']:,} {k[1].upper()}" + (' (code guessed)' if k[2] == 'guess' else '')) if k else f"unknown code {x['code']} (ignored)"
             L.append(f"- Relic (+{x['level']}): main {x['main'].upper() if x['main'] else '?'} +{x['mainval']}% | {desc}; shared relic, id {x['id']}")
             rows.append([u.name, 'relic', x['id'], desc, '', ''])
