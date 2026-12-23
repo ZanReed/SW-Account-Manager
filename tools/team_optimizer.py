@@ -321,7 +321,7 @@ TEAM_HELP = """Team file keys (JSON):
   buildings    "max" (default) or {"atk":20,"element_atk":21,"hp":20,"def_":20,"spd":15,"cd":25}
   content_bonus true (default): add the content's own ATK/HP/DEF bonus (dungeon +5/5/5, siege and wgb +5/20/20); false to leave it out
   tower        SPD % from towers/totem in combat SPD (default by content)
-  target       {"def": 1000, "element": "Fire"|null, "def_break": true/false (default: true if a teammate's skill breaks DEF),
+  target       {"def": 1000, "element": "Fire"|null, "def_break": true/false (default: unset = full DEF unless a break is planned: each unit's score counts the chance a planned source lands it before its hits),
                 "low_hp_reduction": [0.5, 40] (target passive: damage taken -40% while its HP is under 50%,
                 read before each hit, so it kicks in between the hits of a multi-hit skill (Zan): Water Golem "Barrier",
                 Giant's Keep golems), "reflect": 15 (reflect passive: the target takes 15% less and the attacker takes
@@ -402,6 +402,9 @@ TEAM_HELP = """Team file keys (JSON):
                  "debuffs": [{"unit": "Galleon", "skill": 3, "effect": "def_break"}]}]  (debuffs: def_break | brand, counted only
                as often as they land: skill rate x (1 - max(15%, RES - ACC)), glancing stops it; "rate" overrides the data) = planned kills, attackers in hit order; the report gives each
                kill's chance (crit, glancing and the +-3% damage roll simulated per hit) and their product as the success rate
+               A kill that names no DEF break source, with target "def_break" left unset, gets every teammate that can break DEF
+               (active skill, or a passive on its attacks) as a source, timed like a named one; a break set by hand is
+               taken as given and the report warns that it is not checked
   units        list, in the order they pick runes. Per unit:
     name, awaken (1|2, optional), unit_id (optional, picks a copy)
     goal         speed | damage | bruiser | tank
@@ -830,6 +833,8 @@ def two_set_counts(counts, int_free, prio):
     return out
 
 def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode=None, relic=None, spd0_lo=0, spd0_hi=10_000):
+    # the build score's DEF break for this unit: the chance a planned break is up before its hits (see plan_def_break)
+    utg_ = dict(ctx.target, def_break=unit.brk_p) if getattr(unit, 'brk_p', None) is not None else ctx.target
     """Vectorised objective for one unit. Returns fn(V, counts, nint, S) -> (score, feasible)."""
     m = unit.m; spec = unit.spec; b = ctx.b; L = arts_L
     four_allowed = [SETID[s.lower()] for s in spec.get('four_sets', [])]
@@ -940,7 +945,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         """Skill damage averaged over `skills`. hit: 'expected' (glancing and crit chance), 'crit' or 'noncrit'.
         tg: target override (dict like ctx.target). coop: the hit is a co-op attack (pulled by an ally's Team Up), so the
         artifact line 225 'Co-op/counter DMG +X%' applies, added to damage dealt like the element damage line (Zan 2026-12-11)."""
-        tgt = ctx.target if tg is None else tg
+        tgt = utg_ if tg is None else tg
         # damage boosters (Zan 2026-12-20): unit "damage_boost": 30 = a teammate raises this monster's damage by 30% (Support
         # Drone, Mirinae's Cursed Music, Dr. Matteo); Euldong's ally CRIT DMG applies to everyone but its owner
         dboost_ = 1 + float(spec.get('damage_boost') or 0) / 100
@@ -958,8 +963,12 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         spdv = st['spd'] * (buff_mult(30, L.get(206, 0), getattr(ctx, 'buff_effect', {}).get('spd', 0)) if 'spd_up' in buffs else 1)
         # DEF buff +70% and DEF break -70% add together (both = normal DEF)
         de_ = getattr(ctx, 'debuff_effect', {}); brk_ = 0.7 * (1 + (de_.get('def_boss', de_.get('def', 0)) if tgt.get('boss') else de_.get('def', 0)) / 100)
-        tdef = tgt['defense'] * max(0.0, 1.0 + (0.7 if tgt.get('def_buff') else 0) - (brk_ if tgt['def_break'] else 0))
-        fdef_normal = 1000 / (1140 + 3.5 * tdef)
+        # def_break may be a chance (build scores, Zan 2026-12-22): damage is linear in the DEF factor, so the expected damage
+        # is that share of broken-DEF damage plus the rest at full DEF
+        pb_ = float(tgt['def_break'] or 0); dv_ = 1.0 + (0.7 if tgt.get('def_buff') else 0)
+        tdef_n_ = tgt['defense'] * dv_; tdef_b_ = tgt['defense'] * max(0.0, dv_ - brk_)
+        tdef = pb_ * tdef_b_ + (1 - pb_) * tdef_n_
+        fdef_normal = pb_ * 1000 / (1140 + 3.5 * tdef_b_) + (1 - pb_) * 1000 / (1140 + 3.5 * tdef_n_)
         pg = 0.0; crb = 0
         if tgt['element']:
             if ADV.get(m['element']) == tgt['element']: crb = 15
@@ -1078,13 +1087,13 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     for e in spec.get('extra_skills') or []:
         sk_ = unit.skill(e['skill'])
         if not sk_: continue
-        tg_ = dict(ctx.target, **{('defense' if k == 'def' else k): v for k, v in (e.get('target') or {}).items()})
-        if tg_.get('def_break') is None: tg_['def_break'] = ctx.target.get('def_break')
+        tg_ = dict(utg_, **{('defense' if k == 'def' else k): v for k, v in (e.get('target') or {}).items()})
+        if tg_.get('def_break') is None: tg_['def_break'] = utg_.get('def_break')
         extras.append((sk_, float(e.get('weight', 1)), tg_, bool(e.get('coop'))))
 
     def hit_probs(st, s, tg=None):
         """(crit chance, glancing chance) of skill s against a target, as damage() counts them."""
-        tgt = ctx.target if tg is None else tg
+        tgt = utg_ if tg is None else tg
         cr = (st['cr'] / 2 if tgt.get('cr_halved') else st['cr']) + (tgt.get('cr_bonus') or 0) + 30 * ('cr_up' in buffs)
         pg = 0.0; crb = 0
         if tgt.get('element'):
@@ -1472,6 +1481,124 @@ def pick_arts(unit, rs, fn_factory, arts_pool):
 # ---------------------------------------------------------------- kill checks and success rate
 DEBUFF_EFFECT = {'def_break': 'Decrease DEF', 'brand': 'Brand'}
 
+def def_break_sources(u):
+    """(active skill slots that break DEF, highest rate first; damaging skill slots that break DEF through a passive such as
+    Shaina's Precision; active skill slots that list DEF break with no rate in the data, usually a condition such as
+    Galleon S1, which are never filled in automatically)."""
+    rt = {s['slot']: max([e[1] for e in s['eff'] if e[0] == 'Decrease DEF'] or [-1]) for s in u.skills}
+    act = sorted([x for x, r in rt.items() if r > 0], key=lambda x: (-rt[x], x))
+    pas = [s['slot'] for s in u.skills if s['mult'] and any(e[0] == 'Decrease DEF' and e[1] > 0 for p in u.passives for e in p['eff'])]
+    return act, [x for x in pas if x not in act], [x for x, r in rt.items() if r == 0 and x not in pas]
+
+def plan_def_break(units, ctx, team):
+    """DEF break for the build scores, before anything is built (Zan 2026-12-22: full DEF unless the break is planned).
+    Planned sources are the ones the planned kills would count (named "debuffs", DEF break skills the kills use, units whose
+    every skill breaks DEF), or, with no planned kills, units in "turn_order" with a DEF break skill (a team played by hand).
+    A source counts for a unit's hit when it comes first: an earlier hit of the same kill, a source that is not one of the
+    kill's hits (taken to move first, or by "turn_order" when given). Its chance is the skill's rate (with skill-ups) x
+    (1 - max(15%, target RES - the source's ACC floor)); RES is the kill's, else KILL_DEFAULT_RES; glancing is left out.
+    The kill checks later redo this with the final builds and the simulated turn order. Returns {unit name: {"p", "from"}}
+    for units that have a planned break."""
+    byn = {u.name.lower(): u for u in units}; od_ = [str(x).lower() for x in team.get('turn_order') or []]
+    def chance(u, slot, res):
+        s = u.skill(slot)
+        if not s: return 0.0
+        r_ = max([e[1] for e in s['eff'] if e[0] == 'Decrease DEF'] + ([e[1] for p_ in u.passives for e in p_['eff'] if e[0] == 'Decrease DEF'] if s['mult'] else []) or [0])
+        if r_ <= 0: return 0.0
+        r_ = min(100.0, r_ + skill_ups(s)[1]); acc_ = float((u.spec.get('floors') or {}).get('ACC') or 0)
+        return r_ / 100 * (1 - max(0.15, (float(res) - acc_) / 100))
+    first = lambda a, b: (od_.index(a) < od_.index(b)) if a in od_ and b in od_ else True
+    per = {}
+    checks = team.get('kill_checks') or []
+    if checks:
+        class _R: pass
+        # which sources the planned kills count: fill_def_break's rules, run on units marked as built
+        fake = []
+        for u in units:
+            f_ = _R(); f_.name = u.name; f_.skills = u.skills; f_.passives = u.passives; f_.result = {'runes': [1]}; fake.append(f_)
+        for c in fill_def_break(fake, ctx, checks):
+            tg_ = dict(ctx.target, **{('defense' if k == 'def' else k): v for k, v in (c.get('target') or {}).items()})
+            res_ = tg_.get('res', KILL_DEFAULT_RES)
+            hits = [(str(a_.get('unit', '')).lower(), a_.get('skill')) for a_ in c.get('attackers') or []]
+            srcs = [d_ for d_ in c.get('debuffs') or [] if d_.get('effect') == 'def_break' and str(d_.get('unit', '')).lower() in byn]
+            for j, (an, _) in enumerate(hits):
+                miss, frm = 1.0, []
+                for d_ in srcs:
+                    dn = str(d_['unit']).lower(); k_ = (dn, d_.get('skill'))
+                    at_ = [i for i, h in enumerate(hits) if h == k_ or (d_.get('_any') and h[0] == dn)]
+                    if at_: ok = min(at_) < j
+                    else: ok = dn != an and first(dn, an)
+                    if ok:
+                        p_ = chance(byn[dn], d_.get('skill'), res_); miss *= 1 - p_; frm.append(f"{byn[dn].name} S{d_.get('skill')}")
+                if c.get('target', {}).get('def_break') is True: miss, frm = 0.0, ['set on the kill']
+                per.setdefault(an, []).append((1 - miss, frm))
+    elif od_:
+        for i, an in enumerate(od_):
+            if an not in byn: continue
+            miss, frm = 1.0, []
+            for dn in od_[:i]:
+                u = byn.get(dn)
+                if not u: continue
+                act_, pas_, _ = def_break_sources(u)
+                if act_ or pas_:
+                    sl_ = (act_ or pas_)[0]; miss *= 1 - chance(u, sl_, KILL_DEFAULT_RES); frm.append(f"{u.name} S{sl_}")
+            per.setdefault(an, []).append((1 - miss, frm))
+    out = {}
+    for an, l_ in per.items():
+        p_ = sum(x[0] for x in l_) / len(l_)
+        if p_ > 0: out[byn[an].name] = dict(p=p_, frm=sorted({f for x in l_ for f in x[1]}))
+    return out
+
+def fill_def_break(units, ctx, checks):
+    """Planned kills that name no DEF break source (Zan 2026-12-22). With "DEF break on enemy" left automatic (target
+    def_break unset), every built teammate that can break DEF is filled in as a source, so the break counts only as often
+    as it lands and only for the hits after that monster's move, like a source the player named. Which skill:
+    the skills the kill already lists for that monster when they break DEF; a monster listed in the kill with other skills
+    is left out (its move there is planned for something else); a monster not in the kill counts only through a breaking
+    skill that the planned kills name for it elsewhere. Units in auto pick skills at random (Zan 2026-12-22), so a break
+    skill nobody planned is not counted: it is listed in "_brk_unplanned" for the report. A kill whose target says def_break true / false, or a
+    team that set it by hand, is taken as given; a break taken as given is marked "_brk_assumed" so the report can warn
+    that it is not checked. Returns a new list; the checks passed in are not changed."""
+    auto_ = getattr(ctx, 'def_break_auto', False); out = []
+    named_ = {}
+    for c in checks or []:
+        for key_ in ('debuffs', 'attackers'):
+            for a_ in c.get(key_) or []:
+                named_.setdefault(str(a_.get('unit', '')).lower(), set()).add(a_.get('skill'))
+                for w_ in a_.get('with') or []: named_.setdefault(str(w_.get('unit', '')).lower(), set()).add(w_.get('skill', 1))
+    for c in checks or []:
+        c = dict(c); tgt_ = c.get('target') or {}
+        if any(d_.get('effect') == 'def_break' for d_ in c.get('debuffs') or []): out.append(c); continue
+        if tgt_.get('def_break') is not None or not auto_:
+            if tgt_.get('def_break') if tgt_.get('def_break') is not None else ctx.target.get('def_break'):
+                c['_brk_assumed'] = 'set on this kill' if tgt_.get('def_break') is not None else 'set for the whole team'
+            out.append(c); continue
+        inkill_ = {}
+        for a_ in c.get('attackers') or []:
+            inkill_.setdefault(str(a_.get('unit', '')).lower(), []).append(a_.get('skill'))
+            for w_ in a_.get('with') or []: inkill_.setdefault(str(w_.get('unit', '')).lower(), []).append(w_.get('skill', 1))
+        add_ = []
+        for u in units:
+            if not u.result or not u.result.get('runes'): continue
+            act_, pas_, _ = def_break_sources(u)
+            if not act_ and not pas_: continue
+            k_ = u.name.lower()
+            if k_ in inkill_: picks_ = [x for x in dict.fromkeys(inkill_[k_]) if x in act_ or x in pas_]
+            else:
+                # units in auto pick skills at random, not the best one in context (Zan 2026-12-22), so a skill counts
+                # only when the planned kills name it; other teammates that could break DEF are only reported
+                picks_ = [x for x in act_ + pas_ if x in named_.get(k_, ())][:1]
+                # ... except a unit whose every skill breaks DEF (Zan 2026-12-22: Shaina, Sabrina, Loren, Jultan): whatever
+                # it picks breaks, so it counts from its first move, whichever skill that is ("_any")
+                if not picks_ and all(s_['slot'] in act_ or s_['slot'] in pas_ for s_ in u.skills):
+                    add_.append({"unit": u.name, "skill": min(act_ + pas_), "effect": "def_break", "_auto": True, "_any": True}); continue
+                if not picks_: c.setdefault('_brk_unplanned', []).append(f"{u.name} S{(act_ or pas_)[0]}")
+            add_ += [{"unit": u.name, "skill": x, "effect": "def_break", "_auto": True} for x in picks_]
+        if add_: c['debuffs'] = list(c.get('debuffs') or []) + add_
+        else: c['target'] = dict(tgt_, def_break=False)    # nobody planned a break: full DEF, not the team-wide guess
+        out.append(c)
+    return out
+
 def kill_checks(units, ctx, checks, samples=None, seed=7):
     """Chance that each planned kill happens with the final builds (PvE speed teams: every planned kill must happen).
     checks: [{"name": "Wave 1 golems", "target": {target keys, e.g. "def", "max_hp", "element", "res": 50, "low_hp_reduction"},
@@ -1542,7 +1669,8 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             else: dr0_ = rng.random(samples) < p
             draws.append((eff, set(d['_hits']) if d.get('_hits') is not None else frm or 0, dr0_))
             debs.append(dict(unit=u.name, skill=s['slot'], skill_name=s['name'], effect=eff, rate=rate, rate_known=known, acc=acc,
-                             resist=resist, glance_chance=pg, chance=p, late=late, from_hit=(frm or 0) + 1))
+                             resist=resist, glance_chance=pg, chance=p, late=late, from_hit=(frm or 0) + 1, auto=bool(d.get('_auto')), any_skill=bool(d.get('_any')),
+                             order_assumed=bool(d.get('_from') is None and not d.get('_late') and d.get('_hits') is None and (u.name.lower(), s['slot']) not in atl_ and (u.name.lower(), s['slot']) not in wl_)))
         for ai_, a in enumerate([] if err else c.get('attackers') or []):
             for eff_ in seen:
                 on[eff_] = np.zeros(samples, bool)
@@ -1620,6 +1748,8 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
         dmg = hp0 - left; p = float(((left <= floor_) & okm).mean())
         row = dict(name=c.get('name', ''), need=goal_, chance=p, expected=float(dmg.mean()), low=float(np.percentile(dmg, 1)),
                    parts=parts, debuffs=debs, target=tg, hits=nhits)
+        if c.get('_brk_unplanned'): row['def_break_unplanned'] = list(c['_brk_unplanned'])
+        if c.get('_brk_assumed') and 'def_break' not in seen and bool(tg.get('def_break')): row['def_break_assumed'] = c['_brk_assumed']
         if lim_: row.update(counter_after_hits=lim_, counter_chance=counter_p or 0.0)
         if has_thr: row.update(chance_damage_only=float((left <= floor_).mean()))
         if npct_ is not None: row.update(need_pct=npct_, share=float(dmg.mean() / mhp_), share_low=float(np.percentile(dmg, 1) / mhp_))
@@ -1796,8 +1926,15 @@ def optimise(team, acc, data, log=print):
     units = [Unit(s, acc, data) for s in team['units']]
     ctx = Ctx(team, units, data)
     byname = {u.name.lower(): u for u in units}
+    ctx.def_break_auto = ctx.target['def_break'] is None
+    ctx.def_break_plan = {}
     if ctx.target['def_break'] is None:
-        ctx.target['def_break'] = any(e[0] == 'Decrease DEF' for u in units for s in u.skills for e in s['eff'])
+        # full DEF unless a break is planned (Zan 2026-12-22): each unit's build score counts DEF break only as the chance
+        # that a planned source has landed it before that unit's hits
+        ctx.target['def_break'] = False
+        ctx.def_break_plan = plan_def_break(units, ctx, team)
+        for u in units:
+            if u.name in ctx.def_break_plan: u.brk_p = ctx.def_break_plan[u.name]['p']
     # team buffs from teammates' skills
     team_buffs = set()
     for u in units:
@@ -1837,6 +1974,10 @@ def optimise(team, acc, data, log=print):
     used_r, used_a = set(), set()
     team_sets = Counter()
     notes = []
+    if getattr(ctx, 'def_break_auto', False):
+        dbp_ = getattr(ctx, 'def_break_plan', {})
+        notes.append("DEF break in the build scores: full DEF unless a break is planned" + (": " + "; ".join(f"{n_} counts it {v_['p']:.0%} of the time (from {', '.join(v_['frm'])}, skill rate x the resist chance at its ACC floor)" for n_, v_ in dbp_.items()) + '.' if dbp_ else ", and none is (name a source in a planned kill, or list the move order).")
+                     + " The planned kills check it again with the final builds and turn order.")
     st_ = [n_ for n_ in team.get('_standing') or [] if any(n_ == s_.get('name') for s_ in team['units'])]
     if st_: notes.append('Standing calls applied to: ' + ', '.join(st_) + '. What the team file says for a monster wins over its standing call.')
     if CHANGED: notes.append('Settings changed from the defaults: ' + ', '.join(f"{SETTING_KEYS[k_][4]} = {v_:g} (default {SETTING_KEYS[k_][1]:g})" for k_, v_ in CHANGED.items()) + '.')
@@ -2286,15 +2427,23 @@ def optimise(team, acc, data, log=print):
         for r_ in lad_['rows']:
             if r_.get('want') and str(r_['want']).lower() != str(r_['tier'] or '').lower(): notes.append(f"Speed ladder: {r_['name']} was asked for tier {r_['want']} but ended at +{r_['plus']}" + (f" (tier {r_['tier']})" if r_['tier'] else '') + '.')
     to = None
+    if team.get('kill_checks'):
+        # a planned kill that names no DEF break source gets the teammates that can break DEF (Zan 2026-12-22)
+        team = dict(team, kill_checks=fill_def_break(units, ctx, team['kill_checks']))
+    def ai_of(cks_):
+        # skills the planned kills name are used first: a unit's debuff skill, then its attack skill. DEF break sources
+        # filled in automatically come last, so they never change the order of skills the player named.
+        d_ = {}
+        for auto_ in (False, True):
+            for c_ in cks_:
+                for key_ in ('debuffs', 'attackers'):
+                    for a_ in c_.get(key_) or []:
+                        if a_.get('skill') and bool(a_.get('_auto')) == auto_ and not a_.get('_any'):
+                            l_ = d_.setdefault(str(a_.get('unit', '')).lower(), [])
+                            if a_['skill'] not in l_: l_.append(a_['skill'])
+        return d_
     if team.get('turn_sim') is not None:
-        ts_ = dict(team['turn_sim'] or {}); ai_ = {}
-        # skills the planned kills name are used first: a unit's debuff skill, then its attack skill
-        for c_ in team.get('kill_checks') or []:
-            for key_ in ('debuffs', 'attackers'):
-                for a_ in c_.get(key_) or []:
-                    if a_.get('skill'):
-                        l_ = ai_.setdefault(str(a_.get('unit', '')).lower(), [])
-                        if a_['skill'] not in l_: l_.append(a_['skill'])
+        ts_ = dict(team['turn_sim'] or {}); ai_ = ai_of(team.get('kill_checks') or [])
         ts_['_ai'] = ai_; ts_['_order'] = [o.name for o in order]; ts_['_leader'] = team.get('leader')
         ctx.turn_results = to = turn_sim(units, ctx, ts_)
         # whole run, wave by wave (Zan 2026-12-11: in Cairos the attack bars reset at each wave start, and cooldowns tick
@@ -2305,13 +2454,7 @@ def optimise(team, acc, data, log=print):
             wave_to = {}; cds_ = {}
             for wi_, wv_ in enumerate(ts_['waves'], 1):
                 cks_ = [c_ for c_ in team.get('kill_checks') or [] if int(c_.get('wave') or 1) == wi_]
-                aiw_ = {}
-                for c_ in cks_:
-                    for key_ in ('debuffs', 'attackers'):
-                        for a_ in c_.get(key_) or []:
-                            if a_.get('skill'):
-                                l_ = aiw_.setdefault(str(a_.get('unit', '')).lower(), [])
-                                if a_['skill'] not in l_: l_.append(a_['skill'])
+                aiw_ = ai_of(cks_)
                 tw_ = turn_sim(units, ctx, dict(ts_, enemies=wv_.get('enemies') or [], _ai=aiw_, _cd=cds_))
                 if not tw_: break
                 end_ = None
@@ -2384,7 +2527,7 @@ def optimise(team, acc, data, log=print):
                     own2_ = [m_['n'] for m_ in to_of(c_)['moves'] if m_['side'] == 'A' and m_['name'].lower() == an_]
                     hm_.append(own2_[nth2_[an_]] if nth2_[an_] < len(own2_) else None); nth2_[an_] += 1
                 for d_ in c_.get('debuffs') or []:
-                    dn_ = next((m_['n'] for m_ in to_of(c_)['moves'] if m_['side'] == 'A' and m_['name'].lower() == str(d_.get('unit', '')).lower() and m_['skill'] == d_.get('skill')), None)
+                    dn_ = next((m_['n'] for m_ in to_of(c_)['moves'] if m_['side'] == 'A' and m_['name'].lower() == str(d_.get('unit', '')).lower() and (d_.get('_any') or m_['skill'] == d_.get('skill'))), None)
                     if not at_ or all(h_ is None for h_ in hm_): continue
                     # a source that swings as a team-up partner of a listed hit lands its debuff at that hit's move
                     for j_, a_ in enumerate(c_.get('attackers') or []):
@@ -2469,11 +2612,21 @@ def optimise(team, acc, data, log=print):
             who = ' then '.join((f"(team-up) {p_['unit']} S{p_['skill']}" + (f" pulled {p_['pull_chance']:.0%}" if p_.get('pull_chance', 1) < 1 else '')) if p_.get('team_up_of') else f"{p_['unit']} S{p_['skill']}" for p_ in r['parts'])
             for d_ in r.get('debuffs') or []:
                 if d_.get('late'):
-                    notes.append(f"Kill check {r['name']}: {d_['unit']} S{d_['skill']} {d_['late']}, so its {'DEF break' if d_['effect'] == 'def_break' else 'brand'} is NOT counted. Make {d_['unit']} move before the hits that need it, or set its skill order with \"ai\"."); continue
+                    notes.append(f"Kill check {r['name']}: {d_['unit']}{'' if d_.get('any_skill') else ' S' + str(d_['skill'])} {d_['late']}, so its {'DEF break' if d_['effect'] == 'def_break' else 'brand'} is NOT counted. Make {d_['unit']} move before the hits that need it, or set its skill order with \"ai\"."); continue
                 notes.append(f"Kill check {r['name']}: {d_['unit']} S{d_['skill']} lands {'DEF break' if d_['effect'] == 'def_break' else 'brand'} {d_['chance']:.0%} of the time (skill rate {d_['rate']:.0f}%"
                              + ('' if d_['rate_known'] else ', not in the data so taken as 100') + f", ACC {d_['acc']:.0f} against RES {r['target'].get('res', KILL_DEFAULT_RES)}: resisted {d_['resist']:.0%}"
                              + (f", glancing {d_['glance_chance']:.0%}" if d_['glance_chance'] else '') + ')'
                              + (f". It counts from hit {d_['from_hit']} on" if d_.get('from_hit', 1) > 1 else ''))
+            au_ = [d_ for d_ in r.get('debuffs') or [] if d_.get('auto')]
+            if au_:
+                oa_ = [d_['unit'] for d_ in au_ if d_.get('order_assumed') and not d_.get('late')]
+                notes.append(f"Kill check {r['name']}: no DEF break source was named, so it is filled in from the team: " + ', '.join(f"{d_['unit']} (every skill breaks DEF, so its first move)" if d_.get('any_skill') else f"{d_['unit']} S{d_['skill']}" for d_ in au_)
+                             + '. It counts only as often as it lands, and only for the hits after that move'
+                             + (f". No turn order is simulated, so {' and '.join(dict.fromkeys(oa_))} {'is' if len(set(oa_)) == 1 else 'are'} taken to move before the first hit: add enemy speeds (\"turn_sim\") to check it" if oa_ else '') + '.')
+            if r.get('def_break_unplanned'):
+                notes.append(f"Kill check {r['name']}: not counted as DEF break sources: {', '.join(r['def_break_unplanned'])}. No planned kill names that skill, and units in auto pick skills at random. Name it under \"DEF break must land from\" if your plan uses it.")
+            if r.get('def_break_assumed'):
+                notes.append(f"Kill check {r['name']}: DEF break is ASSUMED to be up for every hit ({r['def_break_assumed']}), so its landing chance and move order are not checked. Name the monster that breaks DEF in this kill, or leave \"DEF break on enemy\" automatic, to have it checked.")
             for eff_ in ('def_break', 'brand'):
                 src_ = [d_ for d_ in r.get('debuffs') or [] if d_['effect'] == eff_ and not d_.get('late')]
                 if len(src_) > 1:

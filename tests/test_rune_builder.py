@@ -435,8 +435,9 @@ if len(sys.argv) > 1:
               "units": [{"name": "Galleon", "goal": "tank", "floors": {"ACC": 35}, "acc_skill": 3}, {"name": "Julie", "goal": "damage", "skill": 2}],
               "kill_checks": [{"name": "break", "target": dtg, "attackers": [{"unit": "Julie", "skill": 2}], "debuffs": [{"unit": "Galleon", "skill": 3, "effect": "def_break"}]},
                               {"name": "given", "target": dict(dtg, def_break=True), "attackers": [{"unit": "Julie", "skill": 2}]},
-                              {"name": "none", "target": dict(dtg, def_break=False), "attackers": [{"unit": "Julie", "skill": 2}]}]}
-        du, dc_, _, _ = T.optimise(dt, T.Account(D), DATA, log=quiet)
+                              {"name": "none", "target": dict(dtg, def_break=False), "attackers": [{"unit": "Julie", "skill": 2}]},
+                              {"name": "auto", "target": dtg, "attackers": [{"unit": "Julie", "skill": 2}]}]}
+        du, dc_, _, dn_ = T.optimise(dt, T.Account(D), DATA, log=quiet)
         dres = dc_.kill_results[0]; db = dres[0]['debuffs'][0]
         check('Galleon S3 DEF break: 100% rate with skill-ups', db['rate'], 100.0)
         check('at 35+ ACC against 50 RES the resist chance is the 15% floor', db['resist'], 0.15, 1e-9)
@@ -444,6 +445,28 @@ if len(sys.argv) > 1:
         check('damage with a rolled break sits between no break and a sure break', dres[2]['expected'] < dres[0]['expected'] < dres[1]['expected'], True)
         mix = 0.85 * dres[1]['expected'] + 0.15 * dres[2]['expected']
         check('and matches 85% break + 15% no break', dres[0]['expected'], mix, mix * 0.01)
+        # ---- a kill that names no DEF break source gets it from the team (Zan 2026-12-22)
+        da = dres[3]['debuffs']
+        check('auto DEF break: Galleon S3 is filled in (S1 has no rate in the data)', [(d_['unit'], d_['skill'], d_['auto']) for d_ in da], [('Galleon', 3, True)])
+        check('auto DEF break: it lands as often as a named source', da[0]['chance'], db['chance'], 1e-9)
+        check('auto DEF break: damage matches the named source', dres[3]['expected'], dres[0]['expected'], dres[0]['expected'] * 0.01)
+        check('auto DEF break: the report says it was filled in', any('Kill check auto: no DEF break source was named' in x_ for x_ in dn_), True)
+        check('auto DEF break: a break set on the kill is flagged as assumed', dres[1].get('def_break_assumed'), 'set on this kill')
+        check('auto DEF break: no break is not flagged', dres[2].get('def_break_assumed'), None)
+        check('auto DEF break: the report warns about the assumed break', any('Kill check given: DEF break is ASSUMED' in x_ for x_ in dn_), True)
+        # ---- build scores: full DEF unless a break is planned (Zan 2026-12-22)
+        bp0 = T.optimise(dict(dt, kill_checks=[dt['kill_checks'][3]]), T.Account(D), DATA, log=quiet)[0]
+        bp1 = T.optimise(dict(dt, kill_checks=[dt['kill_checks'][0]]), T.Account(D), DATA, log=quiet)[0]
+        jb0 = [u_ for u_ in bp0 if u_.name == 'Julie'][0]; jb1 = [u_ for u_ in bp1 if u_.name == 'Julie'][0]
+        check('build scores: no planned break means full DEF', getattr(jb0, 'brk_p', None), None)
+        check('build scores: a planned Galleon S3 counts at its landing chance (100% rate, 15% resisted at 35 ACC)', jb1.brk_p, 0.85, 1e-9)
+        check('build scores: the planned break raises the score', jb1.result['score'] > 1.5 * jb0.result['score'], True)
+        # units in auto pick skills at random (Zan 2026-12-22): a break skill no planned kill names is not counted
+        du2, dc2_, _, dn2_ = T.optimise(dict(dt, kill_checks=[dt['kill_checks'][3]]), T.Account(D), DATA, log=quiet)
+        dr2 = dc2_.kill_results[0][0]
+        check('auto DEF break: an unplanned break skill is not counted', (dr2['debuffs'], dr2.get('def_break_unplanned')), ([], ['Galleon S3']))
+        check('auto DEF break: the kill then uses full DEF', dr2['expected'], dres[2]['expected'], dres[2]['expected'] * 0.03)
+        check('auto DEF break: the report names the skill left out', any('not counted as DEF break sources: Galleon S3' in x_ for x_ in dn2_), True)
         # ---- debuff odds move by move, with Will on the enemy (Zan 2026-12-20)
         ot = {"content": "siege", "units": [{"name": "Galleon", "goal": "tank", "floors": {"ACC": 45}, "acc_skill": 3}, {"name": "Julie", "goal": "tank"}],
               "debuff_plan": {"enemy": {"res": 40, "immunity": True}, "moves": [{"unit": "Galleon", "skill": 3}, {"unit": "Julie", "skill": 1}, {"unit": "Galleon", "skill": 3}]}}
@@ -582,6 +605,15 @@ if len(sys.argv) > 1:
             check('debuff sources: the report gives the combined chance', any('3 sources of DEF break' in x_ for x_ in n3), True)
             k4, _ = chak([{"unit": "Shaina", "skill": 1, "effect": "def_break"}])
             check('debuff sources: a per-hit passive source on the last hit still helps its own later hits', bool(k4['debuffs'][0]['late']), False)
+            ka, _ = chak([])
+            check('auto DEF break: listed hits that break DEF become sources (Sabrina actives, Shaina through the passive)', sorted((d_['unit'], d_['skill']) for d_ in ka['debuffs']), [('Sabrina', 1), ('Sabrina', 2), ('Shaina', 1), ('Shaina', 2)])
+            check('auto DEF break: each counts from the hit after it', sorted(d_['from_hit'] for d_ in ka['debuffs']), [2, 3, 5, 6])
+            # a unit whose every skill breaks DEF counts even when no plan names its skill (Zan 2026-12-22)
+            ct_ = {"content": "dungeon", "target": {"def": 1500, "max_hp": 120000, "element": "Wind", "res": 50},
+                   "units": [{"name": "Sabrina", "goal": "damage"}, {"name": "Shaina", "goal": "damage"}, {"name": "Talia", "goal": "damage"}],
+                   "turn_sim": {"enemies": [{"name": "E", "spd": 90}]}, "kill_checks": [{"name": "K", "attackers": [{"unit": "Talia", "skill": 3}]}]}
+            kx = T.optimise(ct_, T.Account(D), DATA, log=quiet)[1].kill_results[0][0]
+            check('auto DEF break: units whose every skill breaks DEF count without a planned skill', sorted((d_['unit'], d_['any_skill']) for d_ in kx['debuffs']), [('Sabrina', True), ('Shaina', True)])
             # ---- team-up partners in a planned kill (2026-12-20)
             def tup(at_):
                 ct = {"content": "dungeon", "target": {"def": 1500, "max_hp": 60000, "element": "Wind", "res": 50, "def_break": False},
