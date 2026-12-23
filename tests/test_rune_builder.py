@@ -162,6 +162,15 @@ fr = T.make_fn(unit(lush, goal='damage', skill=3), ctx(defense=1000, reflect=15)
 check('Dark Golem reflect 15%: target takes 85%', float(fr.damage(stl, fr.skills, 'noncrit')[0]), 3 * h1 * 0.85, 0.01)
 fd = T.make_fn(unit(lush, goal='damage', skill=3), ctx(defense=1000, dmg_reduction=50, max_hp=5000, low_hp_reduction=[0.5, 40]), {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
 check('damage reductions add and cap at 70%: 0.5h + 0.5h (still above 50%) ... third hit 0.3h', float(fd.damage(stl, fd.skills, 'noncrit')[0]), 0.5 * h1 * 2 + 0.3 * h1 if (1 - 0.5 * h1 / 5000 * 2) < 0.5 else 0.5 * h1 * 3, 0.01)
+# Brand adds to the target's reductions (Zan 2026-12-23, Mozes): 1 + 0.25 - 0.40 = 0.85 under a 40% reduction, not 1.25 x 0.6
+fbr = T.make_fn(unit(lush, goal='damage', skill=3), ctx(defense=1000, dmg_reduction=40, brand=True), {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
+check('Brand + 40% reduction add together: 3 x h x 0.85', float(fbr.damage(stl, fbr.skills, 'noncrit')[0]), 3 * h1 * 0.85, 0.01)
+famp = T.make_fn(unit(lush, goal='damage', skill=3, damage_amp=30), ctx(defense=1000, brand=True), {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
+check('Mirinae (damage_amp 30) adds to Brand: x1.55', float(famp.damage(stl, famp.skills, 'noncrit')[0]), 3 * h1 * 1.55, 0.01)
+# Dr. Matteo (damage_mult 20): x1.2 on skill damage, not on artifact additional damage; hit='ad' returns that part alone
+fmt_ = T.make_fn(unit(lush, goal='damage', skill=3, damage_mult=20), ctx(defense=1000), {219: 10}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
+check('Dr. Matteo x1.2 leaves additional damage alone', float(fmt_.damage(stl, fmt_.skills, 'noncrit')[0]), 3 * (h1 * 1.2 + 0.1 * atk), 0.01)
+check("hit='ad' = the additional damage part only", float(fmt_.damage(stl, fmt_.skills, 'ad')[0]), 3 * 0.1 * atk, 0.01)
 # boss passives (Zan 2026-12-11): Necropolis Soul Barrier, Steel Fortress Steel Will, Spiritual Realm Spiritual Pact
 fb = T.make_fn(unit(lush, goal='damage', skill=3), ctx(defense=1000, barrier_hits=2), {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
 check('Soul Barrier with 2 hits left: only Lushen S3 hit 3 counts', float(fb.damage(stl, fb.skills, 'noncrit')[0]), h1, 0.01)
@@ -298,6 +307,12 @@ _sq = A.simulate_plan({"units": [{"name": "Filler", "spd": 100, "bar": 200, "ski
 check('atb_sim: overfilled ally (104%) moves before a unit filled to 100%', [t['name'] for t in _sq], ['Filler', 'Other', 'Low'])
 _sq = A.simulate_plan({"units": [{"name": "U", "spd": 100, "skills": [dict(slot=2, cd=3), _N]}], "turns": 5})
 check('atb_sim: cooldown 3 = used on turn 1, ready again on turn 4', [t['skill'] for t in _sq], [2, 1, 1, 2, 1])
+# Necropolis boss, The Time of the Dead (2026-12-23): speed capped, attack bar skill effects off
+_sq = A.simulate_plan({"units": [{"name": "Filler", "spd": 300, "skills": [_F, _N]}, {"name": "Nuker", "spd": 250, "skills": [_N]},
+                                 {"name": "Slow", "spd": 100, "skills": [_N]}], "turns": 3, "atb_effects": False})
+check('atb_sim: with attack bar effects off, a fill does nothing', [t['name'] for t in _sq[:2]], ['Filler', 'Nuker'])
+_sq = A.simulate_plan({"units": [{"name": "Fast", "spd": 300, "skills": [_N]}, {"name": "Mid", "spd": 200, "skills": [_N]}], "turns": 4, "spd_cap": 150})
+check('atb_sim: a speed cap makes faster units move in turn with each other', [t['name'] for t in _sq], ['Fast', 'Mid', 'Fast', 'Mid'])
 
 # ---- the optimizer carries a copy of atb_sim's model: the two must stay the same
 import inspect, re as _re
@@ -649,6 +664,25 @@ if len(sys.argv) > 1:
         check('fend off: a target still alive at the 7th hit is flagged', fk['counter_chance'] > 0.99 and any('Fend Off' in x_ for x_ in fr[3]), True)
         ff['kill_checks'][0]['target']['max_hp'] = 1000
         check('fend off: no flag when the target dies first', T.optimise(json.loads(json.dumps(ff)), T.Account(D), DATA, log=quiet)[1].kill_results[0][0]['counter_chance'], 0.0)
+        # ---- Necropolis Fallen Immortal and Steel Will's shield (2026-12-23)
+        ff['kill_checks'][0]['target'] = {"max_hp": 1000, "revive_pct": 50, "max_hp_cut": 30}
+        fk = T.optimise(json.loads(json.dumps(ff)), T.Account(D), DATA, log=quiet)[1].kill_results[0][0]
+        check('revive: a small boss still dies through its second bar', (fk['chance'], fk['revived'] > 0.99), (1.0, True))
+        rk = {}
+        for k_, ex_ in (('plain', {}), ('revive', {"revive_pct": 50, "max_hp_cut": 30}), ('shield', {"shield_pct": 10})):
+            ff['kill_checks'][0]['target'] = dict({"max_hp": 400000, "def": 1500}, **ex_)
+            rk[k_] = T.optimise(json.loads(json.dumps(ff)), T.Account(D), DATA, log=quiet)[1].kill_results[0][0]['chance']
+        check('revive and shield never make a kill easier', rk['revive'] <= rk['plain'] and rk['shield'] <= rk['plain'], True)
+        # ---- damage taken by element (rift beast Twisted Body) and Sacreon's element switch (2026-12-23)
+        je_ = [u_ for u_ in T.optimise(json.loads(json.dumps(ff)), T.Account(D), DATA, log=quiet)[0] if u_.name == 'Julie'][0].m['element']
+        ex_ = {}
+        for k_, tx_ in (('plain', {}), ('twisted', {"element_taken": {je_: 50}})):
+            ff['kill_checks'][0]['target'] = dict({"max_hp": 400000, "def": 1500, "element": None}, **tx_)
+            ex_[k_] = T.optimise(json.loads(json.dumps(ff)), T.Account(D), DATA, log=quiet)[1].kill_results[0][0]['expected']
+        check('twisted body: +50% damage taken from that element', round(ex_['twisted'] / ex_['plain'], 2), 1.5)
+        ff['kill_checks'][0]['target'] = {"max_hp": 400000, "def": 1500, "counter_top": True, "weak_taken_less": 20}
+        sk_ = T.optimise(json.loads(json.dumps(ff)), T.Account(D), DATA, log=quiet)[1].kill_results[0][0]
+        check('sacreon: the Guardian turns to the element that beats the main attacker', T.ADV.get(sk_.get('counter_element')), je_)
         # ---- upgrade hunt: held grinds ranked by what they gain (2026-12-20)
         hg = T.held_grinds(D)
         check('upgrade hunt: the export\'s grindstones are read', len(hg) > 0 and all(g_ in ('hero', 'legend') for g_ in hg.values()), True)
