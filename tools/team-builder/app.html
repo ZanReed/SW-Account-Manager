@@ -290,6 +290,12 @@ const dataReady = (async () => {
   const [d, o, h, rv, mon] = await Promise.all([loadText('team-data', 'team-data.json'), loadText('src-optimizer', 'team_optimizer.py', true), loadText('src-html', 'sw_html.py', true), loadText('src-review', 'sw_review.py', true), loadText('mon-data', 'monster-data.json')]);
   SRC.data = d; SRC.optimizer = o; SRC.html = h; SRC.review = rv; SRC.mon = mon; DATA = JSON.parse(d);
 })();
+// a Homunculus shows the skills this account's copy has learned ("alt" = every skill it can learn), like learned_skills() in the optimizer
+function learnedSkills(D) {
+  for (const m of Object.values(DATA)) if (m.base) { m.skills = m.base; delete m.base; }
+  for (const u of D.unit_list) { const m = monOf(u); if (!m || !m.alt || m.base) continue; const got = new Set((u.skills || []).map(x => x[0]));
+    m.base = m.skills; m.skills = m.skills.map(s => m.alt.find(x => x.slot === s.slot && got.has(x.c2u)) || s); }
+}
 function monOf(u) { return DATA[String(u.unit_master_id)]; }
 const CRIT = /*CRITDATA*/{};
 function alwaysCrits(mid) { const m = DATA && DATA[String(mid)]; if (!m) return false; return m.skills.some(s => s.passive ? (CRIT.passive || []).includes(s.name) : !!s.mult && ((CRIT.only || {})[s.name] ? CRIT.only[s.name].includes(m.name) : (CRIT.names || []).includes(s.name))); }
@@ -320,7 +326,7 @@ function findByName(name, element) { for (const [mid, m] of Object.entries(DATA)
 function readExport(text) {
   const D = JSON.parse(text); PICKS = {}; LOCKS = {}; CMP = {}; state.benched = [];
   if (!D || !Array.isArray(D.unit_list)) throw new Error('This file has no monster list. Choose the .json file SWEX saves (not the -runes or -optimizer file).');
-  EXPORT = D; EXPORT_TEXT = text; exportSent = false;
+  EXPORT = D; EXPORT_TEXT = text; exportSent = false; learnedSkills(D);
   const seen = {};
   OWNED = [];
   for (const u of D.unit_list) {
@@ -349,6 +355,11 @@ function readExport(text) {
    optimizer counts by itself; the others depend on what happens in the fight, so the user switches them on. */
 const DRONE_ATK = ['Europa', 'Io', 'Charon'], AUTO_BOOST = { Miriam: 'buffs on the team are 35% stronger', Deborah: 'a DEF break on the enemy is 30% stronger (15% on a boss)', Euldong: 'allies deal 100% more crit damage' };
 const onTeam = n => state.units.some(u => u.name === n) || (state.allies || []).includes(n);
+// does this monster's damage grow per buff on itself or per debuff on the enemy? (skill ids from the optimizer)
+function growsWith(u) {
+  const m = DATA && DATA[String(u.mid)], ids = ((m && m.skills) || []).map(s => s.c2u);
+  return { buff: ids.some(i => (STYLEDEF.per_buff || []).includes(i)), debuff: ids.some(i => (STYLEDEF.per_debuff || []).includes(i)) };
+}
 function boostFor(u) {
   const B = state.boost || {}; let pct = Math.max(0, +u.boost || 0);
   for (const d of DRONE_ATK) if (onTeam(d) && (B.drone || {})[d] === u.name) { pct += 30; break; }   // one Drone on a monster at a time
@@ -386,6 +397,7 @@ function unitSpec(u, view) {
     if (u.awaken) s.awaken = u.awaken;
     if (u.notBox) s.unit_master_id = +u.mid;   // in monster storage or a base 2-3 star unit: built as a fresh copy
     if (u.locked) s.locked = true;
+    { const g = growsWith(u); if (g.buff && +u.ownBuffs > 0) s.own_buffs = +u.ownBuffs; if (g.debuff && +u.enemyDebuffs > 0) s.enemy_debuffs = +u.enemyDebuffs; }
     { const db = boostFor(u); if (db > 0) s.damage_boost = db; const da = ampFor(u); if (da > 0) s.damage_amp = da; const dm = multFor(u); if (dm > 0) s.damage_mult = dm; }
     { const pin = LOCKS[u.name] || (HOLD && HOLD[u.name]) || PICKS[u.name]; if (pin) { s.use_runes = pin.runes; if (pin.arts) s.use_arts = pin.arts; } }
     if (+u.prio > 1 && !u.locked) s.priority = +u.prio;
@@ -414,6 +426,7 @@ function unitSpec(u, view) {
 function teamFile() {
   const t = { content: state.content, pool: state.pool, speed_margin: +state.margin || 0, ...(state.content === 'wgb' ? { side: state.wside || 'offense' } : {}),
     target: { def: +state.tdef || 0, element: state.tel || null, max_hp: +state.thp || 35000 } };
+  { const e = state.enemy !== '' && state.enemy != null ? enemies()[+state.enemy] : null; if (e && e.spd) t.target.spd = e.spd; }   // Agrius's DEF ignore reads the boss's speed
   if (state.tbrk !== 'auto') t.target.def_break = state.tbrk === 'yes';
   Object.assign(t.target, passKeys(state.tp || {}), state.mode === 'beast' ? twisted(state.tel) : {});
   if ((state.allies || []).length) t.allies = state.allies.slice();
@@ -458,7 +471,7 @@ function warnings() {
 const TEAMS_KEY = 'sw-team-builder-teams-v1';
 // standing calls: the settings a monster always gets, saved on this device and applied when the monster is added
 const CALLS_KEY = 'sw-standing-calls-v1';
-const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost', 'style', 'styleT', 'styleS', 'sonia', 'soniaAtk', 'gcDef'];
+const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost', 'style', 'styleT', 'styleS', 'sonia', 'soniaAtk', 'gcDef', 'ownBuffs', 'enemyDebuffs'];
 function calls() { try { return JSON.parse(localStorage.getItem(CALLS_KEY)) || {}; } catch (e) { return {}; } }
 function saveCalls(c) { try { localStorage.setItem(CALLS_KEY, JSON.stringify(c)); } catch (e) {} }
 const callKey = u => u.name + '|' + (u.element || '');
@@ -745,11 +758,22 @@ function simEnemies() {
   const all = enemies(), e = state.enemy !== '' ? all[+state.enemy] : null;
   return e ? all.filter(x => x.w === e.w && x.spd).map(x => ({ name: x.n, spd: x.spd })) : [];
 }
+// Boomerang Warriors and Chakram Dancers attack together (Zan 2026-12-23): a hit by one gets a teammate of the other family as
+// its partner by itself, like fill_team_ups() in the optimizer. After a skill that hits all enemies only against a boss.
+const TEAM_UP_FAMILY = { 220: 219, 219: 220 }, famOf = mid => Math.floor((+mid || 0) / 100);
+function autoTeamUp(k, a) {
+  const [n, sl] = String(a || '').split('|'), u = state.units.find(x => x.name === n), other = u && TEAM_UP_FAMILY[famOf(u.mid)]; if (!other) return null;
+  const s = ((DATA[String(u.mid)] || {}).skills || []).find(x => !x.passive && x.slot === +sl); if (!s || !s.mult) return null;
+  const e = k.ei !== 'custom' ? enemies()[+k.ei] : null, boss = e ? e.boss : (state.tp || {}).boss === 'yes';
+  return s.aoe && !boss ? [] : state.units.filter(x => x.name && famOf(x.mid) === other).map(x => x.name);
+}
+// the player's own choice for this hit; without one the partner is automatic (plans saved before had an empty list there)
+const ownTeamUp = (k, a, j) => { const tu = (k.tu || {})[j]; return !!tu && (tu.own ? tu.own === a : (tu.with || []).length > 0); };
 function killChecks() {
   if (!isPve()) return [];
   return (state.kills || []).map((k, i) => { const e = k.ei !== 'custom' ? enemies()[+k.ei] : null;
-    const target = e ? Object.assign({ def: e.def, max_hp: e.hp, element: e.el || null, res: e.res }, NO_PASSIVES, passKeys(Object.assign(fromPreset(e), state.tp && state.tp.crhalf === 'yes' ? { crbuffs: state.tp.crbuffs } : {}))) : Object.assign({ def: +k.def || 0, max_hp: +k.hp || 0, element: k.el || null, res: k.res === '' || k.res == null ? 50 : +k.res }, state.mode === 'beast' ? twisted(k.el || state.tel) : {});
-    const attackers = (k.atk || []).map((a, j) => { if (!a) return null; const [n, s] = a.split('|'); const o = { unit: n, skill: +s }; if (k.thrHit !== '' && k.thrHit != null && +k.thrHit === j && num0(k.thrPct) != null) o.leave_under = num0(k.thrPct); const tu = (k.tu || {})[j]; const w = tu ? (tu.with || []).filter(x => x !== n && state.units.some(u => u.name === x)) : []; if (w.length) { o.with = w.map(x => ({ unit: x, skill: 1 })); if (tu.pulls && +tu.pulls < w.length) o.pulls = +tu.pulls; } return o; }).filter(a => a && state.units.some(u => u.name === a.unit));
+    const target = e ? Object.assign({ def: e.def, max_hp: e.hp, element: e.el || null, res: e.res }, e.spd ? { spd: e.spd } : {}, NO_PASSIVES, passKeys(Object.assign(fromPreset(e), state.tp && state.tp.crhalf === 'yes' ? { crbuffs: state.tp.crbuffs } : {}))) : Object.assign({ def: +k.def || 0, max_hp: +k.hp || 0, element: k.el || null, res: k.res === '' || k.res == null ? 50 : +k.res }, state.mode === 'beast' ? twisted(k.el || state.tel) : {});
+    const attackers = (k.atk || []).map((a, j) => { if (!a) return null; const [n, s] = a.split('|'); const o = { unit: n, skill: +s }; if (k.thrHit !== '' && k.thrHit != null && +k.thrHit === j && num0(k.thrPct) != null) o.leave_under = num0(k.thrPct); const tu = (k.tu || {})[j], own = ownTeamUp(k, a, j); if (own && autoTeamUp(k, a)) o.with = []; const w = own ? (tu.with || []).filter(x => x !== n && state.units.some(u => u.name === x)) : []; if (w.length) { o.with = w.map(x => ({ unit: x, skill: 1 })); if (tu.pulls && +tu.pulls < w.length) o.pulls = +tu.pulls; } return o; }).filter(a => a && state.units.some(u => u.name === a.unit));
     if ([].concat(k.brk || [])[0] === 'none') target.def_break = false;
     const debuffs = [['brk', 'def_break'], ['brd', 'brand'], ['bbk', 'buff_block']].flatMap(([f, effect]) => [].concat(k[f] || []).filter(x => x && x !== 'none').map(x => { const [n, s] = x.split('|'); return { unit: n, skill: +s, effect }; })).filter(d => state.units.some(u => u.name === d.unit));
     const out = { name: e ? `${wName(e)} ${e.n}` : (k.name || `Kill ${i + 1}`), target, attackers }; if (e && e.w) out.wave = e.w; { const np = num0(k.need); const nt = Math.max(1, Math.min(3, parseInt(k.teams, 10) || 1)); if (np != null && np > 0 && (np < 100 || nt > 1)) out.need_pct = Math.round(1000 * np / nt) / 1000; const fx = parseInt(k.fx, 10); if (fx > 0) out.effects_on_target = Math.min(20, fx); } if (debuffs.length) out.debuffs = debuffs; return out; }).filter(k => k.attackers.length && k.target.max_hp > 0);
@@ -874,8 +898,11 @@ function drawPve() {
       !k.brk.length && state.tbrk === 'yes' ? el('span', { class: 'down', text: 'DEF break is set to Yes under Enemy, so this kill counts it on every hit without checking whether it lands or comes in time. Pick the monster that breaks DEF to have it checked.' }) : null,
       (k.brk.length && k.brk[0] !== 'none') || k.brd.length ? el('span', { class: 'mut', text: 'A debuff counts only as often as it lands: the skill\'s rate, the enemy\'s resistance against that monster\'s accuracy (never under 15% resisted), and glancing hits. With several sources it counts if any of them lands, and each source counts only for the hits after its own move.' }) : null,
       el('div', { class: 'row' }, ...Array.from({ length: Math.min(10, Math.max(3, k.atk.filter(x => opts.some(o => o[0] === x && x)).length + 1)) }, (_, j) => field(j ? 'Then by' : 'Hit by', sel('k' + i + 'a' + j, opts, opts.some(o => o[0] === k.atk[j]) ? k.atk[j] : '', v => { k.atk[j] = v; })))),
-      ...k.atk.map((a, j) => { if (!a || !opts.some(o => o[0] === a)) return null; const [n, sl] = a.split('|'); const u = state.units.find(x => x.name === n); const m = u && u.mid ? DATA[String(u.mid)] : null; if (!m || !m.skills.some(s => (s.passive || s.slot === +sl) && (s.eff || []).some(e => e[0] === 'Ally Attack'))) return null; k.tu ||= {}; const tu = k.tu[j] ||= { with: [], pulls: '' }; const others = state.units.map(x => x.name).filter(x => x && x !== n); tu.with = tu.with.filter(x => others.includes(x));
-        return el('div', { style: 'display:flex;flex-direction:column;gap:6px' }, el('span', { class: 'mut', text: `Hit ${j + 1} is a team-up. Allies that attack with ${n} (their skill 1):` }), chipSet(others, tu.with, render), tu.with.length > 1 ? el('div', { class: 'row' }, field('How many of them are pulled', sel('k' + i + 'tp' + j, [['', 'All of them'], ...tu.with.slice(1).map((_, q) => [String(q + 1), String(q + 1) + ' at random']) ], tu.pulls && +tu.pulls < tu.with.length ? tu.pulls : '', v => tu.pulls = v))) : null, tu.pulls && +tu.pulls < tu.with.length ? el('span', { class: 'mut', text: 'Random pulls are judged in the worst case: the weakest allies are the ones pulled.' }) : null); }),
+      ...k.atk.map((a, j) => { if (!a || !opts.some(o => o[0] === a)) return null; const [n, sl] = a.split('|'); const u = state.units.find(x => x.name === n); const m = u && u.mid ? DATA[String(u.mid)] : null; const au = autoTeamUp(k, a); if (!m || !(au || m.skills.some(s => (s.passive || s.slot === +sl) && (s.eff || []).some(e => e[0] === 'Ally Attack')))) return null; k.tu ||= {}; const tu = k.tu[j] ||= { with: [], pulls: '' }; if (!ownTeamUp(k, a, j)) { delete tu.own; tu.with = []; tu.pulls = ''; }
+        const own = ownTeamUp(k, a, j), shown = own || !au ? tu.with : au.slice(), pick = () => { tu.own = a; tu.with = shown; render(); }; const others = state.units.map(x => x.name).filter(x => x && x !== n); tu.with = tu.with.filter(x => others.includes(x));
+        if (au && !own) return el('div', { style: 'display:flex;flex-direction:column;gap:6px' }, el('span', { class: 'mut', text: `Hit ${j + 1} is a team-up. Allies that attack with ${n} (their skill 1):` }), chipSet(others, shown, pick),
+          el('span', { class: 'mut', text: au.length > 1 ? 'Filled in automatically: one of these joins in at random, judged on the weakest. Tap a name to change it.' : au.length ? 'Filled in automatically: Boomerang Warriors and Chakram Dancers attack together. Tap a name to change it.' : state.units.some(x => famOf(x.mid) === TEAM_UP_FAMILY[famOf(u.mid)]) ? 'This skill hits all enemies, but the partner hits only one, so it is not counted on this enemy. Tap the partner if it hits this one.' : 'No partner of the other family is on the team.' }));
+        return el('div', { style: 'display:flex;flex-direction:column;gap:6px' }, el('span', { class: 'mut', text: `Hit ${j + 1} is a team-up. Allies that attack with ${n} (their skill 1):` }), chipSet(others, tu.with, pick), tu.with.length > 1 ? el('div', { class: 'row' }, field('How many of them are pulled', sel('k' + i + 'tp' + j, [['', 'All of them'], ...tu.with.slice(1).map((_, q) => [String(q + 1), String(q + 1) + ' at random']) ], tu.pulls && +tu.pulls < tu.with.length ? tu.pulls : '', v => tu.pulls = v))) : null, tu.pulls && +tu.pulls < tu.with.length ? el('span', { class: 'mut', text: 'Random pulls are judged in the worst case: the weakest allies are the ones pulled.' }) : null); }),
       el('span', { class: 'mut', text: 'List every hit on this enemy in order, up to 10. Another box appears as you fill them, and a monster can be listed more than once.' }),
       (() => { const grows = k.atk.some(a => { if (!a) return false; const [n, sl] = a.split('|'); const u = state.units.find(x => x.name === n); const m = u && u.mid ? DATA[String(u.mid)] : null; return !!m && m.skills.some(s => (s.passive || s.slot === +sl) && (s.eff || []).some(e => e[0] === 'Debuff Bonus Damage')); });
         return el('div', { style: 'display:flex;flex-direction:column;gap:6px' }, el('div', { class: 'row' },
@@ -916,7 +943,7 @@ function drawTurns(box) {
     for (const w of lastWaves) { const mv = w.moves.filter(m => !w.ends_at || m.n <= w.ends_at), cd = Object.entries(w.cd_start || {}).map(([n, o]) => Object.entries(o).filter(([, v]) => v).map(([s, v]) => `${(state.units.find(u => u.name.toLowerCase() === n) || { name: n }).name} S${s}: ${v} turn${v === 1 ? '' : 's'} left`).join(', ')).filter(Boolean).join('; ');
       box.append(el('span', { text: `${w.name}${cd ? '. Still on cooldown at its start: ' + cd : ''}${w.assumed ? '. No planned kill here, so it is taken as one move each' : !w.ends_at ? '. Its planned kills do not finish within the simulated moves' : ''}:` }),
         el('ol', { style: 'margin:0;padding-left:22px;display:flex;flex-direction:column;gap:2px' }, ...mv.map(m => el('li', { class: m.side === 'E' ? 'down' : '', text: m.side === 'E' ? `${m.name} (enemy turn)` : `${m.name}${m.skill ? ' S' + m.skill : ''}${m.skill_name ? ' · ' + m.skill_name : ''}` })))); }
-    box.append(el('span', { class: 'mut', text: 'Attack bars reset at each wave. A skill used in one wave is still on cooldown in the next, with one turn taken off between waves. A wave ends when its last planned kill is finished. Not counted: Violent procs, enemy skills and attack bar reduction.' }));
+    box.append(el('span', { class: 'mut', text: 'Attack bars reset at each wave. A skill used in one wave is still on cooldown in the next, with one turn taken off between waves, and one more each time a Boomerang Warrior or Chakram Dancer joins the other\'s attack. A wave ends when its last planned kill is finished. Not counted: Violent procs, enemy skills and attack bar reduction.' }));
     return; }
   const fe = tr.first_enemy;
   box.append(el('b', { text: 'Turn order from the final speeds' }),
@@ -936,7 +963,7 @@ function drawRate() {
   const tb = el('table', {}, el('tr', {}, el('th', { text: 'Planned kill' }), el('th', { text: 'Needs' }), el('th', { text: 'Typical' }), el('th', { text: 'Unlucky' }), el('th', { text: 'Happens' }), el('th', { text: 'Enemy turn' })));
   for (const c of k.checks) tb.append(c.error ? el('tr', {}, el('td', { text: c.name }), el('td', { colspan: 5, class: 'down', text: c.error })) : el('tr', {}, el('td', { text: c.name + ': ' + c.parts.map(p => p.team_up_of ? `with ${p.unit} S${p.skill}${p.pull_chance < 1 ? ' (pulled ' + Math.round(100 * p.pull_chance) + '%)' : ''}` : `${p.unit} S${p.skill}`).join(' then ') }), el('td', { text: fmt(c.need) }), el('td', { text: fmt(c.expected) }), el('td', { text: fmt(c.low) }), el('td', { class: c.chance >= REL ? 'up' : 'down', text: pct(c.chance) }), el('td', { class: (c.enemy_turn || 0) > 1 - REL ? 'down' : 'mut', text: c.enemy_turn == null ? '' : c.enemy_turn < 0.0005 ? '0%' : pct(c.enemy_turn) })));
   const dl = []; for (const c of k.checks) if (c.need_pct != null) dl.push(`${c.name}: the goal is ${c.need_pct}% of its HP (${fmt(c.need)}), not a kill. These hits take about ${Math.round(100 * c.share)}% of its HP, and ${Math.round(100 * c.share_low)}% on an unlucky run (1 in 100).`); for (const c of k.checks) { const eb = (c.parts || []).filter(p => p.effects_bonus && p.effects_bonus !== 1); if (eb.length) dl.push(`${c.name}: counted with ${c.effects} harmful effects on it: ` + eb.map(p => `${p.unit} S${p.skill} deals ${p.effects_bonus.toFixed(2)} times its damage`).join(', ') + '.'); } for (const c of k.checks) for (const p of c.parts || []) if (p.leave_under != null) dl.push(`${c.name}: after ${p.unit} S${p.skill} it must be at or under ${p.leave_under}% HP, so the hits up to there must deal ${fmt(p.leave_needs)}. That happens in ${pct(p.leave_chance)} of runs. Typically ${Math.round(100 * p.left_share)}% HP is left, and ${Math.round(100 * p.left_share_unlucky)}% on an unlucky run (1 in 100). A run that misses the threshold counts as failed` + (c.chance_damage_only != null && c.chance_damage_only - c.chance > 0.0005 ? ` (the damage alone would kill it ${pct(c.chance_damage_only)} of the time).` : '.')); for (const c of k.checks) if (c.skill_note) dl.push(`${c.name}: ${c.skill_note}. The planned hit does not happen, so this kill counts as failed.`); for (const c of k.checks) if (c.revive_pct) dl.push(`${c.name}: it revives once at ${c.revive_pct}% HP (Fallen Immortal), and the damage it took also shrinks its max HP, so the plan has to get through both bars. It revived in ${pct(c.revived || 0)} of runs.`);
-  if (state.mode === 'dimhole' && k.checks.some(c => /Guardian/.test(c.name))) dl.push('Dimension Hole: each Guardian phase is its own wave here. Not counted: the Guardian gaining speed each time it or a minion is hit (Principle of Causality, amount unknown), Ellunia giving the Guardian a turn when a minion dies, and heals or shields from Guardian turns. A good plan ends each phase before the Guardian moves.');
+  if (state.mode === 'dimhole' && k.checks.some(c => /Guardian/.test(c.name))) dl.push('Dimension Hole: each Guardian phase is its own wave here. Not counted: Sacreon\'s Guardian gaining speed each time it or a minion is hit (Principle of Causality; from a base of 100, about 113 after 2 hits, 123 after 3, 147 after 4, 176 after 5, 217 after 6 and 279 after 7, until its next turn), Ellunia giving the Guardian a turn when a minion dies, and heals or shields from Guardian turns. A good plan ends each phase before the Guardian moves.');
   for (const c of k.checks) if (c.shield_pct) dl.push(`${c.name}: after every attack it takes, its shield (${c.shield_pct}% of its HP) and its buffs come back (Steel Will), unless buff block is on it. ${c.buff_block ? 'Your planned buff block stops that once it lands, counted as often as it lands.' : 'No buff block is planned, so almost no damage gets through: add a monster that blocks beneficial effects and pick it under this kill.'}`);
   for (const c of k.checks) if (c.counter_element) dl.push(`${c.name}: the Guardian switches to ${c.counter_element} this phase, the element that beats your main attacker in this plan (Unity of Sacreon), and takes 20% less from units weak to it. In the game it picks against whoever has dealt the most damage so far, so check that this is the same unit.`);
   for (const c of k.checks) if (c.needs_crit) dl.push(`${c.name}: debuffs from damaging skills land only on crits here (Ancient Crystal Orb), so the DEF break odds include each source's crit chance.`);
@@ -1145,6 +1172,10 @@ function unitCard(u, i) {
       el('summary', { text: 'Sets and main stats: ' + ([u.four.length ? u.four.join(' or ') : '', ...[2, 4, 6].map(s => (u.mains[s] || []).length ? `slot ${s} ${u.mains[s].join('/')}` : '')].filter(Boolean).join(', ') || 'any') }), el('div', {},
       el('div', { class: 'grp' }, el('span', { text: 'Allowed 4-sets (none picked = any)' }), chipSet(FOUR, u.four, render)),
       el('div', { class: 'row' }, ...[2, 4, 6].map(s => el('div', { class: 'grp', style: 'flex:1 1 200px' }, el('span', { text: `Slot ${s} main stat` }), chipSet(MAINS[s], u.mains[s], render)))))),
+    (() => { const g = growsWith(u); return !g.buff && !g.debuff ? null : el('div', { class: 'row' },
+      g.buff ? field('Buffs on it when it hits', num(k + 'ownbuffs', u.ownBuffs, v => u.ownBuffs = v, 'from its plan'), 's') : null,
+      g.debuff ? field('Debuffs on the enemy when it hits', num(k + 'enemydebuffs', u.enemyDebuffs, v => u.enemyDebuffs = v, 'from the plan'), 's') : null,
+      el('span', { class: 'mut', text: `This monster's damage grows with every ${g.buff && g.debuff ? 'buff on it and debuff on the enemy' : g.buff ? 'buff on it' : 'debuff on the enemy'}. Left empty, only the ${g.buff && g.debuff ? 'buffs and debuffs' : g.buff ? 'buffs' : 'debuffs'} this page already plans for are counted.` })); })(),
     u.locked ? null : el('details', { ...(u.open ? { open: true } : {}), on: { toggle: e => { u.open = e.target.open; } } }, el('summary', { text: 'Stat floors, ' + (state.content === 'rta' ? 'Sonia-proof, ' : '') + 'speed rules and 2-sets' + (u.sonia && state.content === 'rta' ? ' (Sonia-proof on)' : '') }), el('div', {},
       el('div', { class: 'row' }, ...FLOORS.map(([f, t]) => field('Min ' + t + (['HP', 'DEF', 'ATK'].includes(f) ? PL() : ''), num(k + 'f-' + f, u.floors[f], v => u.floors[f] = v, f === 'CR' && u.goal === 'bruiser' ? '70' : ''), 's'))),
       state.content !== 'rta' ? null : el('div', { class: 'row' }, field('Sonia-proof', sel(k + 'sonia', [['', 'No'], ['1', 'Yes']], u.sonia ? '1' : '', v => u.sonia = v === '1')),

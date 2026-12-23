@@ -82,7 +82,7 @@ def simulate_plan(plan, data=None, log=None):
         sk = [s for s in sk if not s['passive']]
         U.append(dict(name=u.get('label', u['name']), side='A', spd=u['spd'], eff=u.get('spd_up_effect', 0), bar=float(u.get('bar', 0)), buff=0,
                       buff_self_new=False, skills=sk, cdleft={s['slot']: int((u.get('cd_start') or {}).get(s['slot'], 0)) for s in sk}, ai=u.get('ai'), order=i,
-                      every_spd=max([s['self_spd'] for s in every] + [u.get('self_spd_every_turn', 0)])))
+                      every_spd=max([s['self_spd'] for s in every] + [u.get('self_spd_every_turn', 0)]), joined_by=u.get('joined_by')))
     for j, e in enumerate(plan.get('enemies', [])):
         U.append(dict(name=e.get('name', f'Enemy{j + 1}'), side='E', spd=e['spd'], eff=0, bar=0.0, buff=0, buff_self_new=False,
                       skills=[], cdleft={}, ai=None, order=100 + j, every_spd=0))
@@ -142,6 +142,9 @@ def simulate_plan(plan, data=None, log=None):
                     mover['buff'] = max(mover['buff'], mover['every_spd']); mover['buff_self_new'] = True; note.append('self SPD buff (passive)')
                 seq.append(dict(n=len(seq) + 1, name=mover['name'], side=mover['side'], skill=s['slot'] if s else None,
                                 skill_name=s['name'] if s else '', notes='; '.join(note), bars=bars_before))
+                # a teammate that joins this attack (Boomerang Warrior + Chakram Dancer) has its cooldowns drop by 1 (Zan 2026-12-24)
+                for a in allies:
+                    if a is not mover and a['name'] == mover.get('joined_by'): a['cdleft'] = {k: max(0, v - 1) for k, v in a['cdleft'].items()}
                 # end of turn: cooldowns and own buff count down
                 if mover['buff'] > 0 and not mover['buff_self_new']: mover['buff'] -= 1
                 mover['buff_self_new'] = False

@@ -125,7 +125,7 @@ compared against the slot 2 SPD runes in use at their max grind potential.
 - If an opening AoE leaves clean-up to another AoE, it must take over 70% of each enemy's HP.
 - Random and multi-move kills are checked in the worst case (every pull and attack order), never on averages.
 - Enemies should never move in a good speed team. A crystal turn in Giants is a failed run.
-- Content bonuses on top of max buildings: 41% ATK and 20% HP/DEF base, 46/25 in Cairos, 46/40 in guild content.
+- Content bonuses on top of max buildings: 41% ATK and 20% HP/DEF base, 46/25 in Cairos, 46/40 in guild content. Guild content also adds +25% crit damage (Flag of Rage), for 50% with the crit damage tower.
 - Boss passives the optimizer models: Giants golems' damage reduction under 50% HP (checked between hits of a
   multi-hit skill) and Fend Off counters; Necropolis reflect, Soul Barrier, the boss's revive (Fallen Immortal) and
   attack bar effects off on its wave (The Time of the Dead); Spiritual Realm halved CR and debuffs that land only on

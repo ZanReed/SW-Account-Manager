@@ -81,7 +81,7 @@ check('SPD buff with Miriam passive: 30 + floor(30 x 35%) = 40%', T.buff_mult(30
 check('ATK buff, 8% artifact line + Miriam: floor(54) + floor(17.5) = 71%', T.buff_mult(50, 8, 35), 1.71, 1e-9)
 check('Miriam listed as a team passive', T.TEAM_PASSIVES['Miriam']['buff_effect'], {'atk': 35, 'def': 35, 'spd': 35})
 check('Liam S3 DEF ignore scales with lost HP', T.IGNORE_DEF_RULES['Unlimited Power'][0], 'lost_hp')
-check('Agrius passive DEF ignore needs a boss battle and 375 buffed SPD', T.IGNORE_DEF_RULES['Spear of Penetration (Passive)'], ('boss_spd', 375))
+check('Agrius passive DEF ignore grows with the speed lead over a boss, full at 200', T.IGNORE_DEF_RULES['Spear of Penetration (Passive)'], ('boss_spd', 200))
 # Sonia-proof builds (2026-12-21): Guard Crush ignores DEF when target DEF <= 60% of Sonia's ATK
 check('Sonia S2 Guard Crush is a 60% DEF-ratio ignore (was scored as always)', T.IGNORE_DEF_RULES['Guard Crush'], ('def_ratio', 0.6))
 check('Sonia-proof default: enemy Sonia 3,000 combat ATK -> 1,801 combat DEF', T.sonia_proof_def(ctx(), True), 1801)
@@ -269,7 +269,7 @@ check('SPD buff with 2% SPD UP effect does nothing (30.6 -> 30%)', T.buff_mult(3
 check('SPD buff with 10% SPD UP effect: 33%', T.buff_mult(30, 10), 1.33, 1e-12)
 check('ATK buff with 13% ATK UP effect: 56.5 is cut to 56%', T.buff_mult(50, 13), 1.56, 1e-12)
 check('RTA has towers: speed totem 15%', T.CONTENT['rta'][1], 15)
-check('content bonus: guild content +5 ATK, +20 HP/DEF; Cairos +5 each', (T.CONTENT_BONUS['siege'], T.CONTENT_BONUS['dungeon']), (dict(atk=5, hp=20, def_=20), dict(atk=5, hp=5, def_=5)))
+check('content bonus: guild content +5 ATK, +20 HP/DEF, +25 CRIT DMG; Cairos +5 each', (T.CONTENT_BONUS['siege'], T.CONTENT_BONUS['dungeon']), (dict(atk=5, hp=20, def_=20, cd=25), dict(atk=5, hp=5, def_=5)))
 _anc = dict(anc=True); _reg = dict(anc=False)
 check('ancient 10% ACC starting roll counts as 1 roll, not 1.25', R.roll_count(_anc, dict(stat=12, val=10, gem=0)), 1.0, 1e-9)
 check('regular 8% ACC is 1 roll', R.roll_count(_reg, dict(stat=12, val=8, gem=0)), 1.0, 1e-9)
@@ -607,7 +607,7 @@ if len(sys.argv) > 1:
             def chak(debs, sim=False):
                 ct = {"content": "dungeon", "target": {"def": 1500, "max_hp": 120000, "element": "Wind", "res": 50},
                       "units": [{"name": "Sabrina", "goal": "damage"}, {"name": "Shaina", "goal": "damage"}, {"name": "Talia", "goal": "damage"}],
-                      "kill_checks": [{"name": "K", "attackers": [{"unit": "Sabrina", "skill": 2}, {"unit": "Shaina", "skill": 2}, {"unit": "Talia", "skill": 3}, {"unit": "Sabrina", "skill": 1}, {"unit": "Shaina", "skill": 1}], "debuffs": debs}]}
+                      "kill_checks": [{"name": "K", "attackers": [{"unit": "Sabrina", "skill": 2, "with": []}, {"unit": "Shaina", "skill": 2, "with": []}, {"unit": "Talia", "skill": 3, "with": []}, {"unit": "Sabrina", "skill": 1, "with": []}, {"unit": "Shaina", "skill": 1, "with": []}], "debuffs": debs}]}
                 if sim: ct["turn_sim"] = {"enemies": [{"name": "E", "spd": 90}]}
                 rr = T.optimise(ct, T.Account(D), DATA, log=quiet); return rr[1].kill_results[0][0], rr[3]
             d1 = [{"unit": "Sabrina", "skill": 2, "effect": "def_break"}]
@@ -635,7 +635,7 @@ if len(sys.argv) > 1:
                       "units": [{"name": "Sabrina", "goal": "damage"}, {"name": "Shaina", "goal": "damage"}, {"name": "Talia", "goal": "damage"}],
                       "kill_checks": [{"name": "K", "attackers": at_}]}
                 rr = T.optimise(ct, T.Account(D), DATA, log=quiet); return rr[1].kill_results[0][0], rr[3]
-            t0, _ = tup([{"unit": "Sabrina", "skill": 1}]); t1, _ = tup([{"unit": "Sabrina", "skill": 1, "with": [{"unit": "Shaina", "skill": 1}]}])
+            t0, _ = tup([{"unit": "Sabrina", "skill": 1, "with": []}]); t1, _ = tup([{"unit": "Sabrina", "skill": 1, "with": [{"unit": "Shaina", "skill": 1}]}])
             t2, n2 = tup([{"unit": "Sabrina", "skill": 1, "with": [{"unit": "Shaina", "skill": 1}, {"unit": "Talia", "skill": 1}], "pulls": 1}])
             check('team-up: the partner adds its hit', t1['expected'] > t0['expected'] and len(t1['parts']) == 2 and t1['parts'][1]['team_up_of'] == 'Sabrina', True)
             check('team-up: one of two partners is pulled half the time each', all(abs(p_['pull_chance'] - 0.5) < 0.03 for p_ in t2['parts'][1:]), True)
@@ -882,17 +882,17 @@ if len(sys.argv) > 1:
                 fw1 = T.optimise({"content": "dungeon", "units": json.loads(json.dumps(fwl))}, T.Account(D), DATA, log=quiet)
                 fw0 = T.optimise({"content": "dungeon", "team_passives": False, "units": json.loads(json.dumps(fwl))}, T.Account(D), DATA, log=quiet)
                 fwb = T.optimise({"content": "dungeon", "target": {"buffed": True}, "units": json.loads(json.dumps(fwl))}, T.Account(D), DATA, log=quiet)
-                check('Female Warrior: Sabrina and Shaina score x1.2 on an unbuffed enemy', [round(a_.result['score'] / b_.result['score'], 2) for a_, b_ in zip(fw1[0], fw0[0])], [1.2, 1.2])
+                check('Female Warrior: Sabrina and Shaina score up to x1.2 on an unbuffed enemy (it adds to artifact damage lines)', [1.08 < a_.result['score'] / b_.result['score'] < 1.205 for a_, b_ in zip(fw1[0], fw0[0])], [True, True])
                 check('Female Warrior: not on a buffed enemy', [round(a_.result['score'] / b_.result['score'], 2) for a_, b_ in zip(fwb[0], fw0[0])], [1.0, 1.0])
                 check('Female Warrior: the notes say so', any(n_.startswith('Female Warrior counted') for n_ in fw1[1].passive_notes), True)
         if 'Liam' in _ownn:
-            # ---- measured Liam S3 (2026-12-23): no DEF ignore, hit-by-hit factors from real boss hits
-            lb = {"content": "dungeon", "target": {"def": 2776, "max_hp": 318810, "boss": True, "hp": 0.46}, "units": [{"name": "Liam", "goal": "damage", "skill": 3}]}
+            # ---- measured Liam S3 (2026-12-24): 1.5 x ATK per hit, DEF ignored fully from about 58% lost HP
+            lb = {"content": "dungeon", "target": {"def": 2776, "max_hp": 318810, "boss": True, "hp": 0.46, "def_break": True}, "units": [{"name": "Liam", "goal": "damage", "skill": 3}]}
             lr = T.optimise(json.loads(json.dumps(lb)), T.Account(D), DATA, log=quiet)
             lb2 = json.loads(json.dumps(lb)); lb2['measured_hits'] = False; lb2['units'][0]['use_runes'] = [r_['id'] for r_ in lr[0][0].result['runes']]; lb2['units'][0]['use_arts'] = [a_['id'] for a_ in lr[0][0].result['arts']]
             lb3 = json.loads(json.dumps(lb2)); lb3.pop('measured_hits')
             r_on, r_off = T.optimise(lb3, T.Account(D), DATA, log=quiet), T.optimise(lb2, T.Account(D), DATA, log=quiet)
-            check('measured Liam S3: scored well under the raw formula on a boss at 46% HP', 0.35 < r_on[0][0].result['score'] / r_off[0][0].result['score'] < 0.75, True)
+            check('measured Liam S3: scored well under the raw formula on a DEF-broken boss at 46% HP', 0.25 < r_on[0][0].result['score'] / r_off[0][0].result['score'] < 0.75, True)
             check('measured Liam S3: the notes say so', (any('measured Dragons boss hits' in n_ for n_ in r_on[1].passive_notes), any('measured Dragons boss hits' in n_ for n_ in r_off[1].passive_notes)), (True, False))
         T.beam.__defaults__ = _beam_full
 else:

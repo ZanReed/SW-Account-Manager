@@ -35,7 +35,7 @@ What it does, for each unit in the order the team file lists them (first listed 
     NOT rounded for turn order (SWGT's method; the card only shows it rounded up).
   * Towers (Zan 2026-12-10): every building applies in RTA too, the speed totem included. Content adds
     its own bonus on top of max buildings (Mozes): Cairos dungeons +5% ATK/HP/DEF, guild content
-    (siege, WGB) +5% ATK and +20% HP/DEF. Set "content_bonus": false in the team file to leave it out.
+    (siege, WGB) +5% ATK, +20% HP/DEF and +25% CRIT DMG. Set "content_bonus": false in the team file to leave it out.
   * Damage follows the kit's damage calculation doc: stat pipeline, buffs, crit, target DEF
     1000 / (1140 + 3.5 DEF), DEF break -70%, artifact CRIT DMG / additional damage / element lines.
     Ignore-DEF skills use target DEF 0; fixed damage skips DEF, crit and artifact terms. Enemy-HP CRIT DMG lines are
@@ -82,9 +82,13 @@ ELEM_DMG_LINE = {'Fire': 300, 'Water': 301, 'Wind': 302, 'Light': 303, 'Dark': 3
 # How much DEF a skill ignores, read from the SWARFARM skill descriptions (2026-12-10). A skill with an 'Ignore DEF' effect
 # that is not listed here ignores DEF fully. Rules (passive ones apply to all the monster's attacks):
 #   ('lost_hp', lo, hi, no_buff_bonus): share of DEF ignored = target's lost HP fraction, clipped to lo..hi, read before each hit;
+#       an optional 5th value = the lost HP share at which DEF is ignored fully
 #       + no_buff_bonus when the target has no buffs (target "buffed": false)
 #   ('chance', p): ignores DEF on a p chance per hit (expected value)
-#   ('boss_spd', s): boss battles only (target "boss": true): full ignore once buffed combat SPD >= s (Mozes: Agrius > 375), else none
+#   ('boss_spd', g): boss battles only (target "boss": true): share of DEF ignored = (buffed combat SPD - boss SPD) / g, clipped to
+#       0..1. "In proportion to the Attack Speed difference" (skill text). Full at a lead of about 200, fitted to Zan's Punisher's
+#       Crypt clip (2026-12-24, one kill); agrees with Mozes's "over 375" there (boss 175 SPD). Boss SPD = target "spd"
+#       (175 when not given), x0.7 with target "slow": true
 #   ('def_ratio', r): full ignore when the target's DEF (after DEF break / DEF buff) is r x the attacker's combat ATK or less
 #       (Sonia S2 Guard Crush: "if the target's Defense is 60% or less than your Attack Power"), else none
 #   ('cond',): needs a target state the tool doesn't model (debuffed, frozen, attack bar, DEF comparison); off unless the
@@ -95,7 +99,7 @@ IGNORE_DEF_RULES = {
     'Master of Assassination (Passive)': ('lost_hp', 0.3, 1.0, 0.3),     # at least 30%, up to 100%; +30% vs no buffs
     "Hawk's Eye (Passive)": ('chance', 0.20),                            # 20% (+15% per harmful effect, not modelled)
     'Dark Dragon Attack': ('chance', 0.25),
-    'Spear of Penetration (Passive)': ('boss_spd', 375),                 # Agrius
+    'Spear of Penetration (Passive)': ('boss_spd', 200),                 # Agrius
     'Guard Crush': ('def_ratio', 0.6),                                   # Sonia S2: target DEF <= 60% of her ATK (was scored as always)
     'Hyakuretsukyaku': ('cond',), 'Blade Dance of Night': ('cond',), 'Hoyokusen': ('cond',), 'Meteor Strike': ('cond',),
     'Thunder Strike': ('cond',), 'Aggressive Assault': ('cond',), 'Jet Engine (Passive)': ('cond',),
@@ -193,7 +197,8 @@ def apply_settings(values=None):
 
 def styles_schema():
     """Build styles for the page: {styles: {id: {label, goal, targets, help, artifact_damage}}, help: {target key: note}}."""
-    return {'styles': {k: dict(label=v['label'], goal=v['goal'], targets=v['targets'], help=v['help'], artifact_damage=bool(v.get('artifact_damage')))
+    return {'per_debuff': sorted({**DMG_PER_DEBUFF, **DMG_PER_DEBUFF_PASSIVE}), 'per_buff': sorted({**DMG_PER_BUFF, **ATK_PER_BUFF}),
+            'styles': {k: dict(label=v['label'], goal=v['goal'], targets=v['targets'], help=v['help'], artifact_damage=bool(v.get('artifact_damage')))
                        for k, v in STYLES.items()}, 'help': STYLE_TARGET_HELP}
 
 def settings_schema():
@@ -262,12 +267,38 @@ PASSIVE_UNBUFFED_DMG = {'Female Warrior (Passive)': (20, {'Chakram Dancer', 'Sha
 # a MozesSW video, boss at 46-49% HP) showed the formula with its lost-HP DEF ignore overrates him about 2x. Measured: score it with
 # NO DEF ignore and scale hit n by these factors (the saved-deck clip's fit, which matched that player's reported 1-in-30 fail rate).
 # Team key "measured_hits": false turns this off.
-MEASURED_HITS = {'Unlimited Power': dict(ignore_def=False, factors=[0.966, 1.189, 1.234, 1.295, 1.356, 1.474],
-                                         note='Liam S3 is scored from measured Dragons boss hits (no DEF ignore, hit-by-hit factors), not the skill formula, which came out about 2x too high')}
+# Zan's 1x Dragons clip (2026-12-24): each of the six single-target hits is 1.5 x ATK (it does not follow the target's HP like
+# the skill's all-enemies formula), and DEF is ignored in proportion to lost HP, fully from about 58% lost. All six hits land
+# within 2.5% of that. A second clip on a boss without DEF break (39% HP, full 2,776 DEF) fits within 1.3%. The 58% comes
+# from the first hit of an earlier clip (boss at 46% HP, DEF broken); above 42% HP on an unbroken DEF is not checked.
+MEASURED_HITS = {'Unlimited Power': dict(mult='1.5*{ATK}', rule=('lost_hp', 0.0, 1.0, 0.0, 0.58),
+                                         note='Liam S3 is scored from measured Dragons boss hits (1.5 x ATK per hit, DEF ignored in proportion to lost HP and fully from about 58% lost), not the skill formula. Checked on a boss with and without DEF break; above 42% HP it rests on one hit')}
 SELF_BOSS_PASSIVE = {'Himmel the Hero (Passive)': 100, 'Skyborne Knight (Passive)': 100, 'Spear of Tenacity (Passive)': 50}
 # skill damage +N% when the target is immune to the skill's stun / sleep. Bosses are immune to inability effects (Zan), so
 # it applies on a target with "boss": true or "immune_inability": true. Multiplies the skill's damage (my reading).
 IMMUNE_BONUS = {'Touch of Mercy': 50, 'Phantom Crush': 30, 'Air Magic Bullet - Advance': 100}
+# Measured (Zan's Giants clip 2026-12-24): this bonus adds to the element / damage-dealt lines instead of multiplying with them
+IMMUNE_BONUS_ADDS = {'Air Magic Bullet - Advance'}
+# Skill text the skill-effect data leaves out (2026-12-24, found with Zan's arena and guild war logs). Keyed by the game's skill
+# id, because skills that share a name can differ.
+# Extra CRIT DMG / CRIT Rate for that skill only: Grogen S3 +150% (logged hits of 56,016 and 44,674 against 54,700 and 44,900 predicted with it)
+SKILL_CRIT = {2915: dict(cd=150), 10115: dict(cd=50), 10135: dict(cd=50),       # Grogen S3 Decimate, Cassie S3 Devil's Bullet
+              19212: dict(cd=100), 19612: dict(cd=100), 2756: dict(cd=50, cr=50)}  # Triss S3, Enshia S3, Purian S2
+# Damage +N% per harmful effect on the enemy. Added to the element / damage-dealt lines like Air Magic Bullet's bonus (the one
+# such bonus measured so far). Count: DEF break + brand + slow on the target, or unit "enemy_debuffs": N when that is more.
+DMG_PER_DEBUFF = {9306: 15, 9308: 15, 9310: 15, 1556: 30, 1571: 30, 23311: 15, 6907: 15, 6909: 15, 13608: 15, 13609: 15,
+                  13628: 15, 13629: 15, 20021301: 20, 6513: 25, 22812: 15, 10123030: 30, 2902: 10, 15315: 10, 10013: 30,
+                  6413: 20, 6801: 15, 6802: 15, 6803: 15, 6804: 15, 6805: 15, 10113000: 20, 10123000: 20, 10133000: 20,
+                  12012: 20, 20020221: 30, 8706: 30, 8708: 30, 8710: 30, 2561: 15, 2576: 15, 2015: 50, 2065: 50, 2080: 50,
+                  14512: 15, 14012: 15, 10223: 35, 1113: 30, 2060: 20, 2075: 20, 22312: 15, 9712: 40, 8211: 15, 12613: 10,
+                  22713: 15, 23213: 15}
+# the same from a passive, on every attack of the monster (Backup Code, Spirit's Wrath, Tiger's Appearance, Grudge Eruption)
+DMG_PER_DEBUFF_PASSIVE = {19713: 20, 1163: 30, 6113: 20, 6163: 20, 6178: 20, 106030: 10}
+# Damage +N% per beneficial effect on the monster itself. Count: the buffs in its plan, or unit "own_buffs": N when that is more.
+DMG_PER_BUFF = {22713: 15, 23213: 15, 17407: 5, 17408: 5, 17410: 5, 17907: 5, 17908: 5, 17910: 5}
+# ATK +N% per beneficial effect on the monster itself. Added to the ATK buff's +50%, not multiplied: with 5 buffs, then 4 after
+# the enemy broke her shield, two logged Elsharion hits land within 2%. Her Attack Speed bonus is not scored (no sign of it there).
+ATK_PER_BUFF = {10014: 30}   # Elsharion's Master of Magic Power
 IMMUNE_BONUS_ONLY = {('Iron', 'Pulverize'): 50}   # a skill name shared in the family; only this monster's text has the bonus
 # MAX HP fixed-damage skills whose text gives a smaller share against a boss
 BOSS_MULT = {'Reckless Assault': '0.15*{Target MAX HP} (Fixed)', 'Straw Doll Technique: Resonance': '0.1*{Target MAX HP} (Fixed)',
@@ -303,7 +334,10 @@ CONTENT = {  # tick %, default tower/totem SPD %, leader areas that apply
 MAX_BUILDINGS = dict(atk=20, element_atk=21, hp=20, def_=20, spd=15, cd=25)
 # Content bonus on top of the buildings (Mozes, confirmed by Zan 2026-12-10): totals are 41% ATK / 20% HP, DEF
 # elsewhere, 46 / 25 in Cairos dungeons, 46 / 40 in guild content. (Labyrinth 69% ATK / 45% HP is not a content option.)
-CONTENT_BONUS = {'dungeon': dict(atk=5, hp=5, def_=5), 'siege': dict(atk=5, hp=20, def_=20), 'wgb': dict(atk=5, hp=20, def_=20)}
+# Guild content also has the Flag of Rage, CRIT DMG +25% (found missing 2026-12-24: Zan's guild war hits ran 4 to 14% above the
+# tool on five monsters, and land within about 3% for most of them with it). The ATK total stays at Mozes's 46%: a further +15%
+# for a full Flag of Battle puts the same hits about 3% under on average, so it is not added.
+CONTENT_BONUS = {'dungeon': dict(atk=5, hp=5, def_=5), 'siege': dict(atk=5, hp=20, def_=20, cd=25), 'wgb': dict(atk=5, hp=20, def_=20, cd=25)}
 
 def buff_mult(base_pct, effect_pct=0, team_pct=0):
     """1 + buff: the buff % (base x (1 + artifact UP effect %)) is cut to a whole number first (Mozes).
@@ -344,7 +378,7 @@ TEAM_HELP = """Team file keys (JSON):
                 "def_buff": true (DEF +70%; cancels a DEF break), "max_hit_pct": 10 (no hit can exceed 10% of max HP), "hp": 1.0 (target's HP share before the skill), "max_hp": 35000 (target max HP; the
                 'CRIT DMG+ as enemy HP is good/bad' lines and skill formulas with "Target Current HP %" are read before each hit,
                 so they change as the target's HP drops; "Target MAX HP" in skill formulas reads max_hp),
-                "brand": false, "buffed": false, "boss": true/false (boss battle: e.g. Agrius's passive DEF ignore),
+                "brand": false, "buffed": false, "boss": true/false (boss battle: e.g. Agrius's passive DEF ignore), "spd": 175 (the boss's combat SPD) and "slow": true (its SPD x0.7), both read by that passive,
                 boss passives (knowledge/12, Zan 2026-12-11): "cr_halved": true + "cr_bonus": 5 x beneficial effects
                 granted in battle (Spiritual Realm Spiritual Pact; the +15% element bonus is added after halving),
                 "barrier_hits": 7 (Necropolis Soul Barrier: the first N hits deal nothing), "revive_pct": 50 and "max_hp_cut": 30
@@ -370,6 +404,10 @@ TEAM_HELP = """Team file keys (JSON):
   (unit) damage_boost 30: a teammate raises this monster's damage by 30% (Support Drone 30), on every part of the hit
   (unit) damage_amp 30: damage taken +30% on the target, added to Brand and the target's reductions (Mirinae's Cursed Music 30)
   (unit) damage_mult 20: a separate x1.2 on skill damage, not on artifact additional damage (Dr. Matteo stunned or asleep)
+  (unit) own_buffs 5: beneficial effects on this monster when it hits, for damage that grows per buff (Elsharion). Unset =
+               the buffs in its plan
+  (unit) enemy_debuffs 4: harmful effects on the enemy when this monster hits, for damage that grows per debuff (Argen S3).
+               Unset = DEF break, brand and slow on the target
   (unit) damage_scale {"3": 1.08}: skill 3's damage x1.08, to match a hit measured in the game (seen / predicted)
   turn_sim     a wave (or the whole turn_sim) may say "atb_effects": false and "spd_cap": 300 (Necropolis boss 'The Time of
                the Dead': attack bar skill effects don't activate and attack speed is capped; the cap's value is not known)
@@ -429,6 +467,8 @@ TEAM_HELP = """Team file keys (JSON):
                A kill that names no DEF break source, with target "def_break" left unset, gets every teammate that can break DEF
                (active skill, or a passive on its attacks) as a source, timed like a named one; a break set by hand is
                taken as given and the report warns that it is not checked
+               A hit by a Boomerang Warrior or Chakram Dancer gets a teammate of the other family as its team-up partner
+               ("with", skill 1) by itself; after a skill that hits all enemies only against a boss. "with": [] = no partner
   units        list, in the order they pick runes. Per unit:
     name, awaken (1|2, optional), unit_id (optional, picks a copy), unit_master_id (optional: builds a monster that is not
                  in the box, e.g. one in monster storage or a base 2-3 star unit, as a fresh max-skilled copy)
@@ -485,23 +525,23 @@ def build_data(mpath, spath, out):
     mons = {}
     for m in M:
         if not m.get('com2us_id'): continue
-        skills = []
-        for sid in m.get('skills') or []:
-            s = sk.get(sid)
-            if not s: continue
+        def pack(s):
             eff = []
             for e in s.get('effects') or []:
                 nm = e['effect']['name'] if isinstance(e.get('effect'), dict) else e.get('effect')
                 eff.append([nm, e.get('chance') or 0, e.get('quantity') or 0, bool(e.get('aoe')), bool(e.get('self_effect'))])
-            skills.append(dict(c2u=s.get('com2us_id'), slot=s['slot'], name=s['name'], passive=s.get('passive'), aoe=s.get('aoe'),
+            return dict(c2u=s.get('com2us_id'), slot=s['slot'], name=s['name'], passive=s.get('passive'), aoe=s.get('aoe'),
                                hits=s.get('hits') or 1, mult=s.get('multiplier_formula') or '', ups=s.get('level_progress_description') or [],
-                               cd=s.get('cooltime'), eff=eff))
+                               cd=s.get('cooltime'), eff=eff)
+        skills = [pack(sk[sid]) for sid in m.get('skills') or [] if sid in sk]
+        # a Homunculus can learn other skills than its first ones: every skill of its type and element (ids share the first digits)
+        alt = [pack(s) for s in S if s['com2us_id'] // 10000 == skills[0]['c2u'] // 10000 and s['slot'] < 4] if m.get('homunculus') and skills else None
         ls = m.get('leader_skill') or None
         if ls: ls = dict(attr=ls['attribute'], amount=ls['amount'], area=ls['area'], element=ls.get('element'))
         mons[str(m['com2us_id'])] = dict(name=m['name'], element=m['element'], archetype=m['archetype'], awaken=m.get('awaken_level'),
                                          hp=m.get('max_lvl_hp'), atk=m.get('max_lvl_attack'), def_=m.get('max_lvl_defense'), spd=m.get('speed'),
                                          cr=m.get('crit_rate'), cd=m.get('crit_damage'), res=m.get('resistance'), acc=m.get('accuracy'),
-                                         skills=skills, leader=ls)
+                                         skills=skills, leader=ls, **({'alt': alt} if alt else {}))
     with gzip.open(out, 'wt', encoding='utf-8') as f:
         json.dump(mons, f, separators=(',', ':'))
     print(f'wrote {out}: {len(mons)} monsters')
@@ -629,6 +669,12 @@ class Account:
         return sorted({u[0] if u[0] != 'deck' else f'deck type {u[1]}' for u in self.use.get((kind, i), ())})
 
 # ---------------------------------------------------------------- unit model
+def learned_skills(u, m):
+    """A Homunculus with the skills this copy has learned ("alt" in the monster data = every skill it can learn)."""
+    got = {sid for sid, _ in u.get('skills') or []}
+    own = {s['slot']: s for s in m.get('alt') or [] if s['c2u'] in got}
+    return dict(m, skills=[own.get(s['slot'], s) for s in m['skills']]) if own else m
+
 class Unit:
     def __init__(self, spec, acc, data):
         self.spec = spec
@@ -654,7 +700,7 @@ class Unit:
                 spec.setdefault('_not_in_box', True)
         if not cands: sys.exit(f"Not in the export (or not in the monster data): {spec['name']}")
         cands.sort(key=lambda c: c[:6], reverse=True)
-        self.u, self.m = cands[0][6], cands[0][7]
+        self.u, self.m = cands[0][6], learned_skills(cands[0][6], cands[0][7])
         self.name = spec['name']; self.uid = self.u['unit_id']
         self.copies = len(cands)
         # "skill_levels": "export" scores the export's skill levels instead of max skill-ups (default "max"):
@@ -805,6 +851,9 @@ class Ctx:
         self.ally_cd = float(team.get('ally_crit_dmg') or 0); self.ally_cd_from = ''
         # accuracy a teammate's passive gives (Shaina's Precision: Boomerang Warrior +25)
         self.ally_acc = {}; self.passive_stats_on = team.get('passive_stats', True) is not False
+        # Boomerang Warriors and Chakram Dancers whose partner family is on the team: every attack of theirs is a joint one
+        fams_ = {int(u.u['unit_master_id']) // 100 for u in units}
+        self.team_up_leads = {u.m['name'] for u in units if TEAM_UP_FAMILY.get(int(u.u['unit_master_id']) // 100) in fams_}
         # +X% damage on enemies with no buffs from a teammate's or own passive (Female Warrior)
         self.unbuffed_dmg = {}; self.measured_on = team.get('measured_hits', True) is not False
         if team.get('team_passives', True):
@@ -819,7 +868,7 @@ class Ctx:
                 for s in u.m.get('skills') or []:
                     if s['name'] in MEASURED_HITS: self.passive_notes.append(MEASURED_HITS[s['name']]['note'] + ' ("measured_hits": false turns it off)')
         if team.get('team_passives', True):
-            if self.unbuffed_dmg: self.passive_notes.append('Female Warrior counted: ' + ', '.join(f"{k} +{v:g}% damage" for k, v in self.unbuffed_dmg.items()) + ' on enemies with no beneficial effects (the target is taken as unbuffed unless "buffed" is set)')
+            if self.unbuffed_dmg: self.passive_notes.append('Female Warrior counted: ' + ', '.join(f"{k} +{v:g}% damage" for k, v in self.unbuffed_dmg.items()) + ' (added to their artifact damage lines) on enemies with no beneficial effects (the target is taken as unbuffed unless "buffed" is set)')
         if self.passive_stats_on:
             for u in units:
                 for s in u.m.get('skills') or []:
@@ -988,7 +1037,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         """None = no DEF ignore; else a rule tuple (see IGNORE_DEF_RULES); ('full',) = ignores all DEF."""
         if ign_spec is not None:
             return ('full',) if bool(ign_spec) and (ign_spec is True or s['slot'] in ign_spec) else None
-        if getattr(ctx, 'measured_on', False) and s['name'] in MEASURED_HITS and MEASURED_HITS[s['name']].get('ignore_def') is False: return None
+        if getattr(ctx, 'measured_on', False) and s['name'] in MEASURED_HITS and MEASURED_HITS[s['name']].get('rule'): return MEASURED_HITS[s['name']]['rule']
         r = IGNORE_DEF_RULES.get(s['name'])
         if r: return None if r[0] == 'cond' else r
         if any(e[0] == 'Ignore DEF' for e in s['eff']): return ('full',)
@@ -998,19 +1047,25 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         return None
     def ignores_def(s): return def_rule(s) is not None
 
-    def damage(st, skills, hit='expected', tg=None, coop=False):
+    def damage(st, skills, hit='expected', tg=None, coop=False, lead=None):
         """Skill damage averaged over `skills`. hit: 'expected' (glancing and crit chance), 'crit' or 'noncrit'.
         tg: target override (dict like ctx.target). coop: the hit is a co-op attack (pulled by an ally's Team Up), so the
-        artifact line 225 'Co-op/counter DMG +X%' applies, added to damage dealt like the element damage line (Zan 2026-12-11)."""
+        artifact line 225 'Co-op/counter DMG +X%' applies, added to damage dealt like the element damage line (Zan 2026-12-11).
+        lead: the unit's own attack that a teammate joins, which gets line 225 too (Zan's 1x Dragons clip 2026-12-24).
+        None = yes when its Boomerang Warrior / Chakram Dancer partner is on the team."""
         tgt = utg_ if tg is None else tg
+        if lead is None: lead = m['name'] in getattr(ctx, 'team_up_leads', ())
         # damage boosters (Zan 2026-12-20): unit "damage_boost": 30 = a teammate raises this monster's damage by 30% (Support
         # Drone, Mirinae's Cursed Music, Dr. Matteo); Euldong's ally CRIT DMG applies to everyone but its owner
         dboost_ = 1 + float(spec.get('damage_boost') or 0) / 100
         # a passive that raises the monster's OWN damage against a boss (Himmel: +100%; Zan 2026-12-21). Added to the other boosts.
-        if not tgt.get('buffed'): dboost_ += getattr(ctx, 'unbuffed_dmg', {}).get(m['name'], 0) / 100
         if tgt.get('boss') and spec.get('self_boss_damage', True): dboost_ += max([SELF_BOSS_PASSIVE.get(s_['name'], 0) for s_ in m.get('skills') or []] or [0]) / 100
         ally_cd_ = 0.0 if m['name'] == getattr(ctx, 'ally_cd_from', '') else getattr(ctx, 'ally_cd', 0) / 100
-        atk = st['atk'] * (buff_mult(50, L.get(204, 0) + L.get(226, 0), getattr(ctx, 'buff_effect', {}).get('atk', 0)) if 'atk_up' in buffs else 1)
+        n_buffs_ = max(len(buffs), float(spec.get('own_buffs') or 0))
+        n_debuffs_ = max(float(tgt['def_break'] or 0) + bool(tgt.get('brand')) + bool(tgt.get('slow')), float(spec.get('enemy_debuffs') or 0))
+        pids_ = [p_.get('c2u') for p_ in getattr(unit, 'passives', [])]
+        atk = st['atk'] * ((buff_mult(50, L.get(204, 0) + L.get(226, 0), getattr(ctx, 'buff_effect', {}).get('atk', 0)) if 'atk_up' in buffs else 1)
+                           + n_buffs_ * sum(ATK_PER_BUFF.get(i_, 0) for i_ in pids_) / 100)
         df = st['df'] * (buff_mult(70, L.get(205, 0) + L.get(226, 0), getattr(ctx, 'buff_effect', {}).get('def', 0)) if 'def_up' in buffs else 1)
         # Spiritual Realm 'Spiritual Pact' (Zan 2026-12-11): our CR is halved at battle start, then +5% per beneficial
         # effect granted in battle ("cr_bonus"), then the +15% element bonus is added after halving (100 -> 50 + 15 = 65).
@@ -1034,7 +1089,10 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         pc = np.clip((cr + crb) / 100, 0, 1)
         if hit == 'crit': pg, pc = 0.0, np.ones_like(atk)
         elif hit == 'noncrit': pg, pc = 0.0, np.zeros_like(atk)
-        fa = L.get(ELEM_DMG_LINE.get(tgt['element'] or '', 0), 0) / 100 + st.get('rdmg', 0) + (L.get(225, 0) / 100 if coop else 0)
+        fa = L.get(ELEM_DMG_LINE.get(tgt['element'] or '', 0), 0) / 100 + st.get('rdmg', 0) + (L.get(225, 0) / 100 if coop or lead else 0)
+        # Female Warrior's +20% adds to the element and co-op lines instead of multiplying (Zan's 1x Dragons clip 2026-12-24)
+        if not tgt.get('buffed'): fa = fa + getattr(ctx, 'unbuffed_dmg', {}).get(m['name'], 0) / 100
+        fa = fa + n_debuffs_ * sum(DMG_PER_DEBUFF_PASSIVE.get(i_, 0) for i_ in pids_) / 100
         # Damage taken amplifiers and reductions add together (Zan 2026-12-23, Mozes 2026-04-16, damage doc f_amp): Brand +25%,
         # Mirinae's Cursed Music (unit "damage_amp": 30), damage taken from an element, damage-taken-down passives and buffs.
         # The net reduction is capped at 70%. Reflect, Steel Will and a separate multiplier (Dr. Matteo) multiply on top.
@@ -1063,16 +1121,22 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             elif unit.always_crit(s): pc_s, pg_s = np.ones_like(atk), 0.0
             elif unit.crit == 'never': pc_s, pg_s = np.zeros_like(atk), pg
             else: pc_s, pg_s = pc, pg
+            xcrit_ = SKILL_CRIT.get(s.get('c2u'), {})
+            if xcrit_.get('cr') and hit == 'expected' and unit.crit != 'never' and not unit.always_crit(s): pc_s = np.clip((cr + crb + xcrit_['cr']) / 100, 0, 1)
             sdmg = skill_ups(s)[0]
             # Target-HP tokens (2026-12-11): 'Target MAX HP' = the target's max_hp (was a fixed 30,000), and
             # 'Target Current HP %' follows the target's HP share before each hit (was fixed at 100%), e.g. Liam S3
             # {ATK}*(2.5*{Target Current HP %} + 3.5) on a boss at 50% HP is 4.75x ATK on the first hit, not 6x.
             tok_hp = '{Target Current HP %}' in s['mult']
             mult_ = BOSS_MULT.get(s['name'], s['mult']) if tgt.get('boss') else s['mult']
+            if getattr(ctx, 'measured_on', False) and s['name'] in MEASURED_HITS:
+                mult_ = MEASURED_HITS[s['name']]['mult']; tok_hp = '{Target Current HP %}' in mult_
             # measured hits (rule 2.23: validate the model against real in-game hits): "damage_scale": {"3": 1.08} scales that skill
             ds_ = (unit.spec.get('damage_scale') or {})
             pre_ = float(ds_.get(str(s['slot']), ds_.get(s['slot'], 1)) or 1) if ds_ else 1.0
-            if tgt.get('boss') or tgt.get('immune_inability'):
+            fas_ = fa_s = fa + (n_debuffs_ * DMG_PER_DEBUFF.get(s.get('c2u'), 0) + n_buffs_ * DMG_PER_BUFF.get(s.get('c2u'), 0)) / 100
+            if (tgt.get('boss') or tgt.get('immune_inability')) and s['name'] in IMMUNE_BONUS_ADDS: fas_ = fa_s + IMMUNE_BONUS[s['name']] / 100
+            elif tgt.get('boss') or tgt.get('immune_inability'):
                 pre_ *= 1 + (IMMUNE_BONUS.get(s['name'], 0) or IMMUNE_BONUS_ONLY.get((unit.m['name'], s['name']), 0)) / 100
             raw = eval_mult(mult_, atk, df, st['hp'], spdv, {'Target MAX HP': tgt['max_hp'], 'Target Current HP %': tgt['hp']}) * pre_
             if is_fixed(mult_):   # fixed damage: no DEF, no crit, no artifact terms (damage doc)
@@ -1087,7 +1151,9 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             if rule is None: fdef = fdef_normal
             elif rule[0] == 'full': fdef = fdef_full
             elif rule[0] == 'chance': fdef = rule[1] * fdef_full + (1 - rule[1]) * fdef_normal
-            elif rule[0] == 'boss_spd': fdef = np.where(spdv >= rule[1], fdef_full, fdef_normal) if tgt.get('boss') else fdef_normal
+            elif rule[0] == 'boss_spd':
+                ig_ = np.clip((spdv - float(tgt.get('spd') or 175) * (0.7 if tgt.get('slow') else 1)) / rule[1], 0, 1) if tgt.get('boss') else 0.0
+                fdef = pb_ * 1000 / (1140 + 3.5 * tdef_b_ * (1 - ig_)) + (1 - pb_) * 1000 / (1140 + 3.5 * tdef_n_ * (1 - ig_))
             elif rule[0] == 'def_ratio': fdef = np.where(tdef <= rule[1] * atk + 1e-9, fdef_full, fdef_normal)
             else: fdef = None   # lost_hp: per hit below
             # 'Buff Bonus Damage' (e.g. Julie S3): flat +X% skill damage when the target has any buff (Zan: flat 50%).
@@ -1099,12 +1165,12 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             if g_: raw = raw * (1 + g_ * ((s.get('hits') or 1) - 1) / 2)
             extra_cd = L.get({1: 400, 2: 401, 3: 402, 4: 403}.get(s['slot'], 0), 0) + (L.get(410, 0) if s['slot'] >= 3 else 0)
             extra_cd += (L.get(224, 0) if not s.get('aoe') and not coop else 0)   # 'own turn' only: a co-op hit is not
+            extra_cd += xcrit_.get('cd', 0)
             ad = atk * L.get(219, 0) / 100 + st['hp'] * L.get(218, 0) / 100 + df * L.get(220, 0) / 100 + spdv * L.get(221, 0) / 100
             hits = s.get('hits') or 1
             # Per hit: 'CRIT DMG+ as enemy HP is good/bad' reads the target's HP before each hit (Zan), so the
             # good-HP bonus shrinks (and the bad-HP bonus grows) as the expected damage of earlier hits lands.
             hpf = tgt['hp'] * np.ones_like(atk)
-            mfac_ = MEASURED_HITS[s['name']]['factors'] if getattr(ctx, 'measured_on', False) and s['name'] in MEASURED_HITS else None
             for h in range(hits):
                 if barrier > 0:   # hit absorbed by the Soul Barrier: no damage
                     barrier -= 1; continue
@@ -1115,12 +1181,12 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
                 if h == 0: cdv = cdv + L.get(411, 0) / 100
                 ef = pg_s * 0.7 * (1 + sdmg) + (1 - pg_s) * (pc_s * (1 + sdmg + cdv) + (1 - pc_s) * (1 + sdmg))
                 if fdef is None:   # share of DEF ignored follows the target's lost HP before this hit
-                    share = np.clip(1 - hpf, rule[1], rule[2]) + (rule[3] if not tgt.get('buffed') else 0)
+                    share = np.clip((1 - hpf) / (rule[4] if len(rule) > 4 else 1), rule[1], rule[2]) + (rule[3] if not tgt.get('buffed') else 0)
                     fdh = 1000 / (1140 + 3.5 * tdef * (1 - np.minimum(1, share)))
                 else: fdh = fdef
                 # Target passive 'damage taken -X% while HP < T' (Water Golem Barrier: 40% below 50%), read before each hit
                 fac_ = redamp(flatred + (np.where(hpf < lowred[0], lowred[1] / 100, 0) if lowred else 0)) * (1 - refl) * steel
-                dmg_h = ((1 + fa) * raw * (mfac_[min(h, len(mfac_) - 1)] if mfac_ else 1.0) * ef * fdh * dmult_ + ad) * fac_
+                dmg_h = ((1 + fas_) * raw * ef * fdh * dmult_ + ad) * fac_
                 if hitcap: dmg_h = np.minimum(dmg_h, hitcap)   # reflect passive: the reflected share is not dealt to the target (Zan)
                 # hit='ad': only the additional-damage part (kill checks keep it out of the crit, glancing and +-3% rolls, Mozes)
                 total = total + (np.minimum(ad * fac_, dmg_h) if hit == 'ad' else dmg_h)
@@ -1163,7 +1229,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     def hit_probs(st, s, tg=None):
         """(crit chance, glancing chance) of skill s against a target, as damage() counts them."""
         tgt = utg_ if tg is None else tg
-        cr = (st['cr'] / 2 if tgt.get('cr_halved') else st['cr']) + (tgt.get('cr_bonus') or 0) + 30 * ('cr_up' in buffs)
+        cr = (st['cr'] / 2 if tgt.get('cr_halved') else st['cr']) + (tgt.get('cr_bonus') or 0) + 30 * ('cr_up' in buffs) + SKILL_CRIT.get(s.get('c2u'), {}).get('cr', 0)
         pg = 0.0; crb = 0
         if tgt.get('element'):
             if ADV.get(m['element']) == tgt['element']: crb = 15
@@ -1619,6 +1685,30 @@ def plan_def_break(units, ctx, team):
         if p_ > 0: out[byn[an].name] = dict(p=p_, frm=sorted({f for x in l_ for f in x[1]}))
     return out
 
+# Boomerang Warriors and Chakram Dancers attack together: when one attacks on its turn, one monster of the other family on the
+# team joins in with its skill 1 (skill texts of Returning Boomerang and Crescent Moon Slash). Keyed by unit_master_id // 100.
+TEAM_UP_FAMILY = {220: 219, 219: 220}
+def team_up_pair(a, b):
+    """Whether b joins a's attacks (Boomerang Warrior and Chakram Dancer)."""
+    return TEAM_UP_FAMILY.get(int(a.u['unit_master_id']) // 100) == int(b.u['unit_master_id']) // 100
+def fill_team_ups(units, ctx, checks):
+    """Planned hits by a Boomerang Warrior or Chakram Dancer that say nothing about a team-up ("with" left out) get the
+    teammates of the other family as partners (Zan 2026-12-23), one of them pulled at random when there are several.
+    "with": [] = no partner; a "with" list is taken as given. The partner's skill 1 hits one enemy, so after a skill that hits
+    all enemies it is filled in only against a boss. Filled-in partners carry "_auto". Returns a new list."""
+    byn = {u.name.lower(): u for u in units}; fam = lambda u: int(u.u['unit_master_id']) // 100; out = []
+    for c in checks or []:
+        c = dict(c); boss_ = dict(ctx.target, **(c.get('target') or {})).get('boss'); at_ = []
+        for a in c.get('attackers') or []:
+            u = byn.get(str(a.get('unit', '')).lower()); s = u.skill(a.get('skill')) if u else None
+            if a.get('with') is None and s and s['mult'] and fam(u) in TEAM_UP_FAMILY and (boss_ or not s.get('aoe')):
+                w_ = [{"unit": x.name, "skill": 1, "_auto": True} for x in units if fam(x) == TEAM_UP_FAMILY[fam(u)]]
+                if w_: a = dict(a, **{'with': w_}); a.setdefault('pulls', 1)
+            at_.append(a)
+        if at_: c['attackers'] = at_
+        out.append(c)
+    return out
+
 def fill_def_break(units, ctx, checks):
     """Planned kills that name no DEF break source (Zan 2026-12-22). With "DEF break on enemy" left automatic (target
     def_break unset), every built teammate that can break DEF is filled in as a source, so the break counts only as often
@@ -1635,7 +1725,8 @@ def fill_def_break(units, ctx, checks):
         for key_ in ('debuffs', 'attackers'):
             for a_ in c.get(key_) or []:
                 named_.setdefault(str(a_.get('unit', '')).lower(), set()).add(a_.get('skill'))
-                for w_ in a_.get('with') or []: named_.setdefault(str(w_.get('unit', '')).lower(), set()).add(w_.get('skill', 1))
+                for w_ in a_.get('with') or []:
+                    if not w_.get('_auto'): named_.setdefault(str(w_.get('unit', '')).lower(), set()).add(w_.get('skill', 1))
     for c in checks or []:
         c = dict(c); tgt_ = c.get('target') or {}
         if any(d_.get('effect') == 'def_break' for d_ in c.get('debuffs') or []): out.append(c); continue
@@ -1643,17 +1734,18 @@ def fill_def_break(units, ctx, checks):
             if tgt_.get('def_break') if tgt_.get('def_break') is not None else ctx.target.get('def_break'):
                 c['_brk_assumed'] = 'set on this kill' if tgt_.get('def_break') is not None else 'set for the whole team'
             out.append(c); continue
-        inkill_ = {}
+        inkill_ = {}; tup_ = {}   # tup_: only swings here as a filled-in team-up partner, so its own move is not planned in this kill
         for a_ in c.get('attackers') or []:
             inkill_.setdefault(str(a_.get('unit', '')).lower(), []).append(a_.get('skill'))
-            for w_ in a_.get('with') or []: inkill_.setdefault(str(w_.get('unit', '')).lower(), []).append(w_.get('skill', 1))
+            for w_ in a_.get('with') or []: (tup_ if w_.get('_auto') else inkill_).setdefault(str(w_.get('unit', '')).lower(), []).append(w_.get('skill', 1))
         add_ = []
         for u in units:
             if not u.result or not u.result.get('runes'): continue
             act_, pas_, _ = def_break_sources(u)
             if not act_ and not pas_: continue
             k_ = u.name.lower()
-            if k_ in inkill_: picks_ = [x for x in dict.fromkeys(inkill_[k_]) if x in act_ or x in pas_]
+            join_ = [x for x in tup_.get(k_, ()) if x in act_ or x in pas_]
+            if k_ in inkill_: picks_ = [x for x in dict.fromkeys(inkill_[k_] + join_) if x in act_ or x in pas_]
             else:
                 # units in auto pick skills at random, not the best one in context (Zan 2026-12-22), so a skill counts
                 # only when the planned kills name it; other teammates that could break DEF are only reported
@@ -1662,6 +1754,7 @@ def fill_def_break(units, ctx, checks):
                 # it picks breaks, so it counts from its first move, whichever skill that is ("_any")
                 if not picks_ and all(s_['slot'] in act_ or s_['slot'] in pas_ for s_ in u.skills):
                     add_.append({"unit": u.name, "skill": min(act_ + pas_), "effect": "def_break", "_auto": True, "_any": True}); continue
+                picks_ = list(dict.fromkeys(picks_ + join_))
                 if not picks_: c.setdefault('_brk_unplanned', []).append(f"{u.name} S{(act_ or pas_)[0]}")
             add_ += [{"unit": u.name, "skill": x, "effect": "def_break", "_auto": True} for x in picks_]
         if add_: c['debuffs'] = list(c.get('debuffs') or []) + add_
@@ -1807,14 +1900,14 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             s = u.skill(a.get('skill'))
             if not s or not s['mult']: err = f"{u.name} skill {a.get('skill')} deals no damage"; break
             share = float(np.clip(left.mean() / max(1.0, float(tg.get('max_hp', 35000))), 0, 1))
-            def swing(u, fn, s, co, present=None):
+            def swing(u, fn, s, co, present=None, lead=None):
                 st = u.result['stats']; hits = max(1, s.get('hits') or 1); tab = {}; pc = pg = 0.0
                 for brk in (False, True):
                     for brd in (False, True):
                         tga = dict(tg, hp=share, def_break=brk, brand=brd, steel_will_buffs=0)
-                        tab[(brk, brd)] = (float(np.ravel(fn.damage(st, [s], hit='crit', tg=tga, coop=co))[0]),
-                                           float(np.ravel(fn.damage(st, [s], hit='noncrit', tg=tga, coop=co))[0])) + tuple(fn.hit_probs(st, s, tga)) \
-                                          + (float(np.ravel(fn.damage(st, [s], hit='ad', tg=tga, coop=co))[0]),)
+                        tab[(brk, brd)] = (float(np.ravel(fn.damage(st, [s], hit='crit', tg=tga, coop=co, lead=lead))[0]),
+                                           float(np.ravel(fn.damage(st, [s], hit='noncrit', tg=tga, coop=co, lead=lead))[0])) + tuple(fn.hit_probs(st, s, tga)) \
+                                          + (float(np.ravel(fn.damage(st, [s], hit='ad', tg=tga, coop=co, lead=lead))[0]),)
                 dealt = np.zeros(samples); cmax = nmax = 0.0; stv_ = np.where(sbuf_, steel_f_, 1.0) if steel_n_ else 1.0
                 for h in range(hits):
                     st_ = {e_: on[e_] for e_ in ('def_break', 'brand')}
@@ -1834,7 +1927,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 eb_ = debuff_bonus(u, s, int(c.get('effects_on_target') or 0))
                 if eb_ != 1.0: dealt = dealt * eb_; cmax *= eb_; nmax *= eb_
                 return dealt, dict(unit=u.name, skill=s['slot'], skill_name=s['name'], crit=cmax, noncrit=nmax, crit_chance=pc, glance_chance=pg, expected=float(dealt.mean()), effects_bonus=eb_)
-            dealt, part = swing(u, fn, s, bool(a.get('coop'))); left = hit_(left, dealt)
+            dealt, part = swing(u, fn, s, bool(a.get('coop')), lead=False if a.get('with') == [] else None); left = hit_(left, dealt)
             # Fend Off (Giants boss, Zan 2026-12-11): the boss counterattacks everyone right after the 7th hit it takes; every
             # hit of a multi-hit skill counts. Flag the plan when the target is still alive once that hit has landed.
             nhits += max(1, s.get('hits') or 1)
@@ -1843,7 +1936,8 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             # team-up: allies that swing with this hit ("with": [{"unit", "skill": 1}], "pulls": how many of them are pulled,
             # default all). With fewer pulls than allies the pick is random; "_weakest" (set by the worst-case pass) pulls
             # the weakest ones instead. Their hits are co-op attacks (artifact line 225).
-            wl = a.get('with') or []
+            # (a filled-in partner that got no build is left out)
+            wl = [w for w in a.get('with') or [] if not w.get('_auto') or built(w.get('unit'))[0]]
             if wl:
                 sw_ = []
                 for w in wl:
@@ -1861,7 +1955,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                     full_, wp = swing(wu, wfn, ws, True); dealt = full_ * pres[:, j_]; left = hit_(left, dealt)
                     nhits += max(1, ws.get('hits') or 1)
                     if lim_ and counter_p is None and nhits >= lim_: counter_p = float((left > 0).mean())
-                    wp.update(expected=float(dealt.mean()), full=float(full_.mean()), team_up_of=u.name, pull_chance=float(pres[:, j_].mean()), buffs_missing=[]); parts.append(wp)
+                    wp.update(expected=float(dealt.mean()), full=float(full_.mean()), team_up_of=u.name, team_up_auto=bool(wl[j_].get('_auto')), pull_chance=float(pres[:, j_].mean()), buffs_missing=[]); parts.append(wp)
                 if k_ < n_: a['_random'] = (k_, n_)
             # threshold (Zan 2026-12-20: one AoE must drop the wave below 30% so that another AoE finishes; the project
             # rule is that the first AoE takes over 70% of each enemy's HP): "leave_under": 30 on a hit = after it, and
@@ -2068,7 +2162,9 @@ def optimise(team, acc, data, log=print):
                 s['speed'] = sp_
     hard_style_default(team, team['units'])
     units = [Unit(s, acc, data) for s in team['units']]
+    units = [Unit(s, acc, data) for s in team['units']]
     ctx = Ctx(team, units, data)
+    if team.get('kill_checks'): team = dict(team, kill_checks=fill_team_ups(units, ctx, team['kill_checks']))
     byname = {u.name.lower(): u for u in units}
     ctx.def_break_auto = ctx.target['def_break'] is None
     ctx.def_break_plan = {}
@@ -2629,7 +2725,9 @@ def optimise(team, acc, data, log=print):
                     st_ = {s_['slot']: int((cds_.get(u.name.lower()) or {}).get(s_['slot'], 0)) for s_ in u.skills}
                     cdv_ = {s_['slot']: atb_skill_effects(s_)['cd'] for s_ in u.skills}
                     for m_ in tw_['moves']:
-                        if m_['side'] != 'A' or m_['name'].lower() != u.name.lower() or (end_ is not None and m_['n'] > end_): continue
+                        if m_['side'] != 'A' or (end_ is not None and m_['n'] > end_): continue
+                        if m_.get('joined') == u.name: st_ = {k_: max(0, v_ - 1) for k_, v_ in st_.items()}   # joined a teammate's attack
+                        if m_['name'].lower() != u.name.lower(): continue
                         for k_ in st_:
                             if k_ != m_['skill'] and st_[k_] > 0: st_[k_] -= 1
                         if m_['skill'] and cdv_.get(m_['skill']): st_[m_['skill']] = cdv_[m_['skill']] - 1
@@ -2683,7 +2781,14 @@ def optimise(team, acc, data, log=print):
                             dn_ = hm_[j_] if dn_ is None else min(dn_, hm_[j_])
                     for_ = [] if dn_ is None else [j_ for j_, h_ in enumerate(hm_) if h_ is None or h_ > dn_]
                     frm_ = min(for_) if for_ else None; d_['_hits'] = for_
-                    if frm_ is None:
+                    su_ = byname.get(str(d_.get('unit', '')).lower()); ss_ = su_.skill(d_.get('skill')) if su_ else None
+                    own_hit_ = ss_ and (ss_.get('hits') or 1) > 1 and not any(e_[0] == DEBUFF_EFFECT.get(d_.get('effect')) for e_ in ss_['eff']) \
+                        and any((str(x_.get('unit', '')).lower(), x_.get('skill', 1)) == (su_.name.lower(), ss_['slot']) for a_ in c_.get('attackers') or [] for x_ in [a_] + list(a_.get('with') or []))
+                    if frm_ is None and own_hit_:
+                        # a passive that debuffs on every hit (Shaina's Precision) still helps the later hits of its own skill,
+                        # also when that skill is the last one listed (Zan 2026-12-24: Dragons wave 3 never failed in 30 runs)
+                        d_['_from'] = len(at_)
+                    elif frm_ is None:
                         last_ = max(h_ for h_ in hm_ if h_ is not None)
                         d_['_late'] = (f"is used at move {dn_}, which is not before any later hit (the last hit is at move {last_})" if dn_ else f"is not used before the last hit at move {last_}")
                     else: d_['_from'] = frm_
@@ -2795,7 +2900,10 @@ def optimise(team, acc, data, log=print):
                 notes.append(f"Kill check {r['name']}: {d_['unit']} S{d_['skill']} lands {DEBUFF_LABEL.get(d_['effect'], d_['effect'])} {d_['chance']:.0%} of the time (skill rate {d_['rate']:.0f}%"
                              + ('' if d_['rate_known'] else ', not in the data so taken as 100') + f", ACC {d_['acc']:.0f} against RES {r['target'].get('res', KILL_DEFAULT_RES)}: resisted {d_['resist']:.0%}"
                              + (f", glancing {d_['glance_chance']:.0%}" if d_['glance_chance'] else '') + ')'
-                             + (f". It counts from hit {d_['from_hit']} on" if d_.get('from_hit', 1) > 1 else ''))
+                             + ('' if d_.get('from_hit', 1) <= 1 else f". It counts for the later hits of that same skill" if d_['from_hit'] > sum(1 for p_ in r['parts'] if not p_.get('team_up_of')) else f". It counts from hit {d_['from_hit']} on"))
+            tu_ = [f"{p_['unit']} with {p_['team_up_of']}" for p_ in r['parts'] if p_.get('team_up_auto')]
+            if tu_:
+                notes.append(f"Kill check {r['name']}: Boomerang Warriors and Chakram Dancers attack together, so these skill 1 hits were added: {', '.join(tu_)}.")
             au_ = [d_ for d_ in r.get('debuffs') or [] if d_.get('auto')]
             if au_:
                 oa_ = [d_['unit'] for d_ in au_ if d_.get('order_assumed') and not d_.get('late')]
@@ -3008,7 +3116,7 @@ def atb_simulate(plan, data=None, log=None):
         sk = [s for s in sk if not s['passive']]
         U.append(dict(name=u.get('label', u['name']), side='A', spd=u['spd'], eff=u.get('spd_up_effect', 0), bar=float(u.get('bar', 0)), buff=0,
                       buff_self_new=False, skills=sk, cdleft={s['slot']: int((u.get('cd_start') or {}).get(s['slot'], 0)) for s in sk}, ai=u.get('ai'), order=i,
-                      every_spd=max([s['self_spd'] for s in every] + [u.get('self_spd_every_turn', 0)])))
+                      every_spd=max([s['self_spd'] for s in every] + [u.get('self_spd_every_turn', 0)]), joined_by=u.get('joined_by')))
     for j, e in enumerate(plan.get('enemies', [])):
         U.append(dict(name=e.get('name', f'Enemy{j + 1}'), side='E', spd=e['spd'], eff=0, bar=0.0, buff=0, buff_self_new=False,
                       skills=[], cdleft={}, ai=None, order=100 + j, every_spd=0))
@@ -3068,6 +3176,9 @@ def atb_simulate(plan, data=None, log=None):
                     mover['buff'] = max(mover['buff'], mover['every_spd']); mover['buff_self_new'] = True; note.append('self SPD buff (passive)')
                 seq.append(dict(n=len(seq) + 1, name=mover['name'], side=mover['side'], skill=s['slot'] if s else None,
                                 skill_name=s['name'] if s else '', notes='; '.join(note), bars=bars_before))
+                # a teammate that joins this attack (Boomerang Warrior + Chakram Dancer) has its cooldowns drop by 1 (Zan 2026-12-24)
+                for a in allies:
+                    if a is not mover and a['name'] == mover.get('joined_by'): a['cdleft'] = {k: max(0, v - 1) for k, v in a['cdleft'].items()}
                 # end of turn: cooldowns and own buff count down
                 if mover['buff'] > 0 and not mover['buff_self_new']: mover['buff'] -= 1
                 mover['buff_self_new'] = False
@@ -3135,12 +3246,14 @@ def turn_sim(units, ctx, plan):
     # same-speed teammates move in team slot order (Zan 2026-12-22): leader first, then the move order, then the list
     to_ = [str(n).lower() for n in plan.get('_order') or []]; ld_ = str(plan.get('_leader') or '').lower()
     us.sort(key=lambda u: (u.name.lower() != ld_, to_.index(u.name.lower()) if u.name.lower() in to_ else len(to_)))
+    # who joins whose attacks; with several possible partners one is pulled at random, so no cooldown drop is counted on
+    join_ = {u.name: p_[0] for u in us for p_ in [[x.name for x in us if team_up_pair(u, x)]] if len(p_) == 1}
     pl = dict(tick=ctx.tick, turns=int(plan.get('turns') or TURN_SIM_TURNS), spd_cap=plan.get('spd_cap'), atb_effects=plan.get('atb_effects', True), enemies=[dict(name=str(e.get('name') or f'Enemy {i + 1}'), spd=float(e['spd'])) for i, e in enumerate(plan.get('enemies') or []) if e.get('spd')],
               units=[dict(name=u.name, spd=u.result['spd'], spd_up_effect=art_flat(u.result['arts'])[1].get(206, 0), ai=u.spec.get('ai') or (plan.get('_ai') or {}).get(u.name.lower()),
-                          cd_start=(plan.get('_cd') or {}).get(u.name.lower()), skills=[atb_skill_effects(s) for s in u.skills]) for u in us])
+                          cd_start=(plan.get('_cd') or {}).get(u.name.lower()), skills=[atb_skill_effects(s) for s in u.skills], joined_by=join_.get(u.name)) for u in us])
     if not pl['units']: return None
     seq = atb_simulate(pl)
-    moves = [dict(n=m['n'], name=m['name'], side=m['side'], skill=m['skill'], skill_name=m['skill_name'], notes=m['notes']) for m in seq]
+    moves = [dict(n=m['n'], name=m['name'], side=m['side'], skill=m['skill'], skill_name=m['skill_name'], notes=m['notes'], joined=join_.get(m['name'])) for m in seq]
     fe = next((m for m in moves if m['side'] == 'E'), None)
     moved = []
     for m in moves:
@@ -3305,7 +3418,7 @@ def write_report(units, ctx, check, notes, acc, data, out, team):
             fx = [s['slot'] for s in u.result.get('skill_objs', []) if is_fixed(s['mult'])]
             if ign:
                 kinds = {'full': 'fully', 'lost_hp': 'in proportion to the target\'s lost HP, read before each hit', 'chance': 'on its chance per hit',
-                         'boss_spd': 'in boss battles once buffed SPD reaches the threshold',
+                         'boss_spd': 'in boss battles, more the bigger its speed lead over the boss (all DEF at a lead of about 200)',
                          'def_ratio': f"when the target's DEF ({ctx.target['defense']:,.0f}) is 60% of its ATK or less: "
                                       + ('met' if ctx.target['defense'] <= GUARD_CRUSH_RATIO * float(np.ravel(u.result['stats']['atk'])[0]) else 'NOT met')
                                       + " with this build before any DEF break (DEF break counts in the damage)"}

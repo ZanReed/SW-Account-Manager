@@ -90,5 +90,90 @@ gal = next(u for u in units_sp if u.name == 'Galleon')
 check('team: Sonia-proof Galleon keeps combat DEF of at least 1,321', bool(gal.result) and float(gal.result['stats']['df']) >= 1321,
       str(gal.result and float(gal.result['stats']['df'])))
 
+# ---- Boomerang Warrior + Chakram Dancer team-up filled in by itself on planned kills
+def dragons(kills, sim=False):
+    team = {"content": "dungeon", "target": {"def": 1300, "max_hp": 60000, "res": 30}, "units": [{"name": "Sabrina", "goal": "damage"}, {"name": "Shaina", "goal": "damage"}],
+            "kill_checks": kills}
+    if sim: team["turn_sim"] = {"enemies": [{"name": "E", "spd": 60}]}
+    r_ = T.optimise(team, T.Account(D), DATA, log=lambda *a: None)
+    return r_[1].kill_results[0], r_[3]
+parts = lambda k: [(p_['unit'], p_['skill'], p_.get('team_up_of')) for p_ in k['parts']]
+boss = {"boss": True}
+ks, kn = dragons([{"name": "single", "attackers": [{"unit": "Sabrina", "skill": 2}]},
+                  {"name": "none", "attackers": [{"unit": "Sabrina", "skill": 2, "with": []}]},
+                  {"name": "aoe", "attackers": [{"unit": "Shaina", "skill": 2}]},
+                  {"name": "aoe boss", "target": boss, "attackers": [{"unit": "Shaina", "skill": 2}]}])
+check('team-up: the partner is filled in with its skill 1', parts(ks[0]) == [('Sabrina', 2, None), ('Shaina', 1, 'Sabrina')], str(parts(ks[0])))
+check('team-up: an empty "with" means no partner', parts(ks[1]) == [('Sabrina', 2, None)], str(parts(ks[1])))
+check('team-up: not after a skill that hits all enemies', parts(ks[2]) == [('Shaina', 2, None)], str(parts(ks[2])))
+check('team-up: after that skill against a boss', parts(ks[3]) == [('Shaina', 2, None), ('Sabrina', 1, 'Shaina')], str(parts(ks[3])))
+check('team-up: the report names what was added', any('attack together' in x_ for x_ in kn))
+# joining a partner's attack takes a turn off the cooldowns (Zan 2026-12-24)
+sim_ = lambda j_: [m_['skill'] for m_ in T.atb_simulate({"tick": 0.07, "turns": 4, "units": [dict(name="A", spd=200, joined_by=j_, skills=[dict(slot=1)]),
+    dict(name="B", spd=150, cd_start={2: 1}, skills=[dict(slot=1), dict(slot=2, cd=3)])]}) if m_['name'] == 'B'][0]
+check('team-up: joining an attack takes a turn off the cooldowns', (sim_(None), sim_('B')) == (1, 2), str((sim_(None), sim_('B'))))
+# the co-op line (225) and Female Warrior both add to the artifact damage lines, on the leading attack too (measured 2026-12-24)
+D_plain = D; D = json.loads(json.dumps(D))
+for a_ in list(D['artifacts']) + [x_ for u_ in D['unit_list'] for x_ in u_.get('artifacts') or []]: a_['sec_effects'] = [[225, 15, 0, 0, 0]]
+co, _ = dragons([{"name": "joint", "attackers": [{"unit": "Shaina", "skill": 1}]}, {"name": "alone", "attackers": [{"unit": "Shaina", "skill": 1, "with": []}]},
+                 {"name": "buffed", "target": {"buffed": True}, "attackers": [{"unit": "Shaina", "skill": 1}]}])
+D = D_plain
+j_, a_, b_ = (k_['parts'][0]['crit'] for k_ in co)
+check('co-op line: also raises the leading attack of a joint attack', 1.1 < j_ / a_ < 1.3, str(j_ / a_))
+check('Female Warrior: adds to the artifact lines instead of multiplying', 1.05 < j_ / b_ < 1.19, str(j_ / b_))
+# Shaina's passive breaks DEF on every hit, so her second hit gets it also when hers is the last skill listed
+last = [{"name": "last hit", "attackers": [{"unit": "Sabrina", "skill": 1, "with": []}, {"unit": "Shaina", "skill": 2}]}]
+late = [d_ for d_ in dragons(last, True)[0][0]['debuffs'] if d_['unit'] == 'Shaina']
+check('DEF break: a per-hit passive helps its own later hits in the last skill (simulated turn order)', len(late) == 1 and not late[0]['late'], str(late))
+
+# ---- Agrius ignores more of a boss's DEF the bigger his speed lead over it (measured on Zan's Punisher's Crypt clip, 2026-12-24)
+D_ag = json.loads(json.dumps(D)); ag_u = next(u_ for u_ in D_ag['unit_list'] if len(u_['runes']) == 6); ag_u['unit_master_id'] = 34112
+ag_t = lambda **k_: dict({"max_hp": 150000, "def": 2338, "element": "Light", "boss": True}, **k_)
+ag_team = {"content": "dungeon", "pool": "all", "target": ag_t(), "units": [{"name": "Agrius", "goal": "damage", "skill": 2, "buffs": []}],
+           "kill_checks": [{"name": str(i_), "target": ag_t(**k_), "attackers": [{"unit": "Agrius", "skill": 2}]} for i_, k_ in
+                           enumerate([dict(spd=999), dict(spd=130), dict(spd=130, slow=True), dict(spd=1), dict(spd=1, boss=False)])]}
+ag_h = [k_['parts'][0]['crit'] for k_ in T.optimise(ag_team, T.Account(D_ag), DATA, log=lambda *a: None)[1].kill_results[0]]
+check('Agrius: no DEF ignore against a faster boss or outside boss battles', abs(ag_h[0] - ag_h[4]) < 1, str(ag_h))
+check('Agrius: more damage the bigger the speed lead, and slow on the boss widens it', ag_h[0] <= ag_h[1] < ag_h[2] <= ag_h[3], str(ag_h))
+
+# ---- a Homunculus uses the skills its copy has learned, not its first ones
+homu = T.learned_skills({'skills': [[10131012, 5], [10132021, 6], [10133030, 5], [10134000, 1]]}, DATA['1000113'])
+check('homunculus: the learned skills replace the first ones', [s_['name'] for s_ in homu['skills']] ==
+      ['Shock Ray - Amplify', 'Air Magic Bullet - Advance', 'Sharp Wind', 'Magic Power Explosion (Passive)'], str([s_['name'] for s_ in homu['skills']]))
+check('homunculus: without learned skills the first ones stay', T.learned_skills({'skills': [[10131000, 1]]}, DATA['1000113'])['skills'] == DATA['1000113']['skills'])
+
+# ---- damage effects the skill data leaves out (Zan's arena and guild war logs, 2026-12-24)
+def swapped(mid, name, skill, kills, **unit_):
+    """The first monster with six finished 6-star runes turned into another one, keeping its runes; the crit damage of each kill."""
+    Dx = json.loads(json.dumps(D)); ux = next(u_ for u_ in Dx['unit_list'] if len(u_['runes']) == 6 and
+                                                    all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in u_['runes'])); ux['unit_master_id'] = mid
+    runes_ = [r_['rune_id'] for r_ in ux['runes']]
+    team = {"content": "arena", "pool": "all", "target": {"max_hp": 40000, "def": 1200, "element": "Water"},
+            "units": [dict({"name": name, "unit_id": ux['unit_id'], "goal": "damage", "skill": skill, "use_runes": runes_, "buffs": []}, **unit_)],
+            "kill_checks": [{"name": str(i_), "target": dict({"max_hp": 40000, "def": 1200, "element": "Water"}, **k_),
+                             "attackers": [{"unit": name, "skill": skill}]} for i_, k_ in enumerate(kills)]}
+    got = T.optimise(team, T.Account(Dx), DATA, log=lambda *a: None)
+    return got[0][0], [k_['parts'][0]['crit'] for k_ in got[1].kill_results[0]]
+saved_ = T.SKILL_CRIT.pop(2915); plain_ = swapped(14415, 'Grogen', 3, [{}])[1][0]; T.SKILL_CRIT[2915] = saved_
+gu_, gr_ = swapped(14415, 'Grogen', 3, [{}])
+check('Grogen S3: his +150% CRIT DMG counts', 1.2 < gr_[0] / plain_ < 1.75, str(gr_[0] / plain_))
+check('Grogen S1: no bonus from skill 3', T.SKILL_CRIT.get(gu_.skill(1)['c2u']) is None)
+el_ = [swapped(19214, 'Elsharion', 1, [{}], own_buffs=n_)[1][0] for n_ in (0, 2, 4)]
+# artifact additional damage does not grow with ATK here, so the totals rise by less than the ATK does
+check('Elsharion: +30% ATK per buff, added up', abs((el_[2] - el_[0]) / (el_[1] - el_[0]) - 2) < 0.02 and 1.6 < el_[2] / el_[0] < 2.21, str(el_))
+ab_ = swapped(19214, 'Elsharion', 1, [{}], buffs=['atk_up'])[1][0]
+check('Elsharion: buffs in her plan count without typing them, and add to the ATK buff', 1.45 < ab_ / el_[0] < 1.81, str(ab_ / el_[0]))
+dbf_ = swapped(next(int(k_) for k_, m_ in DATA.items() if m_['name'] == 'Argen'), 'Argen', 3, [{}, {"brand": True}, {"brand": True, "slow": True}])[1]
+check('Argen S3: +25% per debuff on the enemy', dbf_[0] < dbf_[1] < dbf_[2] and 1.1 < dbf_[2] / dbf_[1] < 1.26, str(dbf_))
+dbn_ = swapped(next(int(k_) for k_, m_ in DATA.items() if m_['name'] == 'Argen'), 'Argen', 3, [{}], enemy_debuffs=4)[1][0]
+check('Argen S3: a typed debuff count is used', 1.5 < dbn_ / dbf_[0] < 2.01, str(dbn_ / dbf_[0]))
+
+# ---- guild content adds the Flag of Rage (+25% CRIT DMG) on top of the towers
+cds_ = {}
+for c_ in ('arena', 'siege', 'wgb', 'dungeon'):
+    t_ = {"content": c_, "pool": "all", "units": []}
+    cds_[c_] = T.Ctx(t_, [], DATA).b['cd']
+check('guild flag: +25% CRIT DMG in siege and guild war only', cds_ == {'arena': 25, 'siege': 50, 'wgb': 50, 'dungeon': 25}, str(cds_))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)
