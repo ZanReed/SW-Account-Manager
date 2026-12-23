@@ -607,7 +607,7 @@ if len(sys.argv) > 1:
             def chak(debs, sim=False):
                 ct = {"content": "dungeon", "target": {"def": 1500, "max_hp": 120000, "element": "Wind", "res": 50},
                       "units": [{"name": "Sabrina", "goal": "damage"}, {"name": "Shaina", "goal": "damage"}, {"name": "Talia", "goal": "damage"}],
-                      "kill_checks": [{"name": "K", "attackers": [{"unit": "Sabrina", "skill": 2}, {"unit": "Shaina", "skill": 2}, {"unit": "Talia", "skill": 3}, {"unit": "Sabrina", "skill": 1}, {"unit": "Shaina", "skill": 1}], "debuffs": debs}]}
+                      "kill_checks": [{"name": "K", "attackers": [{"unit": "Sabrina", "skill": 2, "with": []}, {"unit": "Shaina", "skill": 2, "with": []}, {"unit": "Talia", "skill": 3, "with": []}, {"unit": "Sabrina", "skill": 1, "with": []}, {"unit": "Shaina", "skill": 1, "with": []}], "debuffs": debs}]}
                 if sim: ct["turn_sim"] = {"enemies": [{"name": "E", "spd": 90}]}
                 rr = T.optimise(ct, T.Account(D), DATA, log=quiet); return rr[1].kill_results[0][0], rr[3]
             d1 = [{"unit": "Sabrina", "skill": 2, "effect": "def_break"}]
