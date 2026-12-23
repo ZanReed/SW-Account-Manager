@@ -418,8 +418,13 @@ function unitSpec(u, view) {
     if (u.name === 'Sonia' && +u.gcDef > 0 && !u.locked) s.ignore_def_vs = +u.gcDef;
     { const ds = {}; for (const [k, v] of Object.entries(u.scale || {})) if (+v > 0 && Math.abs(+v - 1) > 1e-9) ds[k] = Math.round(+v * 10000) / 10000; if (Object.keys(ds).length) s.damage_scale = ds; }
     const sp = {}; if (u.smin) sp[P ? 'min_plus' : 'min'] = +u.smin; if (u.smax) sp[P ? 'max_plus' : 'max'] = +u.smax; if (u.faster) sp.faster_than = u.faster; if (u.slower) sp.slower_than = u.slower;
-    { const em = enemyMinSpeed(); if (em && !u.locked && !s.use_runes && !(sp.min >= em)) sp.min = em; }
+    { let em = enemyMinSpeed(); const lg = u.logged;   // a logged monster that was slower than the enemy in the logged run may stay slower
+      if (em && lg && lg.b && u.smin && +u.smin === +lg.spd && lg.b + lg.spd + Math.ceil(lg.b * 0.15 - 1e-9) < em) em = 0;
+      if (em && !u.locked && !s.use_runes && !(sp.min >= em)) sp.min = em; }
     if (Object.keys(sp).length) s.speed = sp;
+    if (u.softf && !u.locked) { const same = k => u.softf[k] != null && u.softf[k] !== '' && String(u.softf[k]) === String(k === 'SPD' ? u.smin : (u.floors || {})[k]);
+      const sf = Object.keys(fl).filter(k => same(k.replace('+', ''))); if (P && sp.min_plus && same('SPD')) sf.push('SPD+'); if (sf.length) s.soft_floors = sf;
+      const ta = sf.filter(k => k.startsWith('ACC')); if (ta.length) s.target_floors = ta; }
     return s;
   }
 }
@@ -594,9 +599,13 @@ function loggedList() { if (state.mode === 'beast') return LOGGED.beast || []; i
 // ownership rules (Zan 2026-12-11): the box, then 2A Sieq for 1A Sieq, then monster storage / advanced storage, then any base
 // 2-3 star monster ("f" in the logged file), which players can always get. The last two are built as fresh copies.
 const AWAKEN2_REPLACES = { '10612': '10632' };
+// a collab monster and the monster that replaced it (Dhalsim and Kyle, Ezio and Patrick) share element, base stats and skill formulas
+const twinKey = m => { const sk = (m.skills || []).filter(s => !s.passive && s.mult); return sk.length < 2 ? '' : JSON.stringify([m.element, m.awaken, m.hp, m.atk, m.def_, m.spd, sk.map(s => [s.slot, s.mult, s.hits])]); };
+function twinOf(id) { const m = DATA && DATA[id], k = m && twinKey(m); return k ? OWNED.find(o => String(o.mid) !== id && DATA[String(o.mid)] && twinKey(DATA[String(o.mid)]) === k) : null; }
 function ownedFor(x) {
   const id = String(x.id), o = OWNED.find(o => String(o.mid) === id) || (AWAKEN2_REPLACES[id] && OWNED.find(o => String(o.mid) === AWAKEN2_REPLACES[id])) || OWNED.find(o => o.name === x.n && o.element === x.el);
   if (o) return o;
+  const tw = twinOf(id); if (tw) return { ...tw, twin: x.n };
   const m = DATA && DATA[id]; if (!m) return null;
   const why = STORED.has(id) ? 'storage' : x.f ? 'base' : ''; if (!why) return null;
   return { mid: id, name: m.name, element: m.element, awaken: m.awaken, label: (m.awaken === 2 ? '2A ' : '') + m.name, notBox: why };
@@ -604,39 +613,42 @@ function ownedFor(x) {
 function drawLogged() { const s = $('fromlogged'), list = loggedList(); $('loggedwrap').hidden = !list.length; if (!list.length) return;
   s.replaceChildren(el('option', { value: '', text: EXPORT ? 'Pick a logged team' : 'Load your export first' }), ...(EXPORT ? list.map((t, i) => { const own = t.units.filter(ownedFor).length;
     return el('option', { value: String(i), text: `${t.secs ? t.secs.toFixed(1) + ' s' : 'no time'} · ${t.label ? t.label + ' · ' : ''}${t.units.map(u => u.n).join(', ')}${t.by ? ' · by ' + t.by : ''} · ${t.runs} runs, ${Math.round(100 * t.ok)}% · you own ${own} of ${t.units.length}` }); }) : [])); s.value = ''; }
-// The uploader's stat targets as minimums (rules 2.2, 2.3, 2.18, 2.28), in the + view (monster screen totals): crit rate on
-// units whose damage can crit, crit damage on damage dealers, accuracy on debuffers (capped at the toughest enemy's RES - 15,
-// Mozes), resistance when it was built, HP+ / DEF+ when the build leaned on them, and a Will set kept as a required 2-set.
+// The uploader's stat targets (rules 2.2, 2.3, 2.18, 2.28), in the + view (monster screen totals): crit rate on units whose
+// damage can crit, accuracy on monsters that land a DEF break, brand or buff block (capped at the toughest enemy's RES - 15,
+// Mozes), and a Will set kept as a required 2-set. Resistance, HP+ and DEF+ only on monsters that are not damage dealers.
+// Crit damage is not copied (a player's feedback 2026-12-24): the damage score weighs it against ATK and artifacts, and a
+// minimum ruled out builds with more ATK. Accuracy is always a target, never a hard minimum.
 // Logged numbers are runes only (no base, set or artifact bonus), so the base and set bonuses are added here; artifacts are not.
+const PLAN_DEBUFFS = new Set(['Decrease DEF', 'Brand']);   // buff block matters only against Steel Will
 function loggedFloors(u) {
   const x = u.logged, m = DATA[u.mid]; if (!x || !m) return '';
   const n = (name) => { const r = String(x.sets || '').split(' + ').find(t => t.startsWith(name)); return r ? (+(r.split(' x')[1] || 1)) : 0; };
   const f = {}, out = [], act = m.skills.filter(k => !k.passive), dmg = act.some(k => k.mult) && !alwaysCrits(u.mid);
-  const debuff = act.some(k => (k.eff || []).some(e => DEBUFFS.has(e[0])));
+  const debuff = m.skills.some(k => (k.eff || []).some(e => PLAN_DEBUFFS.has(e[0]) || (e[0] === 'Beneficial Effects Blocked' && state.dungeon === 'Steel Fortress'))), tanky = u.goal !== 'damage';
   const cr = m.cr + x.cr + 12 * n('Blade'); if (dmg && (u.goal === 'damage' || u.goal === 'bruiser') && x.cr >= 10) { f.CR = Math.min(100, cr); out.push(`CR ${f.CR}`); }
-  const cd = m.cd + x.cd + 40 * n('Rage'); if (dmg && u.goal === 'damage' && x.cd >= 40) { f.CD = cd; out.push(`CD ${cd}`); }
   if (debuff && x.acc >= 10) { const res = Math.max(0, ...enemies().map(e => +e.res || 0)); const need = res ? res - 15 : 999;
     f.ACC = Math.min(m.acc + x.acc + 20 * n('Focus'), need); if (f.ACC > 0) out.push(`ACC ${f.ACC}`); else delete f.ACC; }
-  if (x.res >= 20) { f.RES = Math.min(100, m.res + x.res + 20 * n('Endure')); out.push(`RES ${f.RES}`); }
-  if (x.hp >= 40) { f.HP = Math.round(m.hp * (x.hp + 15 * n('Energy')) / 100 + (x.hpf || 0)); out.push(`HP+ ${f.HP}`); }
-  if (x.df >= 40) { f.DEF = Math.round(m.def_ * (x.df + 15 * n('Guard')) / 100 + (x.dff || 0)); out.push(`DEF+ ${f.DEF}`); }
+  if (tanky && x.res >= 20) { f.RES = Math.min(100, m.res + x.res + 20 * n('Endure')); out.push(`RES ${f.RES}`); }
+  if (tanky && x.hp >= 40) { f.HP = Math.round(m.hp * (x.hp + 15 * n('Energy')) / 100 + (x.hpf || 0)); out.push(`HP+ ${f.HP}`); }
+  if (tanky && x.df >= 40) { f.DEF = Math.round(m.def_ * (x.df + 15 * n('Guard')) / 100 + (x.dff || 0)); out.push(`DEF+ ${f.DEF}`); }
   if (Object.keys(f).length) { u.floors = Object.assign({}, u.floors || {}); for (const [k, v] of Object.entries(f)) if (!(+u.floors[k] > 0)) u.floors[k] = String(v); }
   if (n('Will') && !(u.two || []).length) { u.two = ['Will']; out.push('a Will set'); }   // Zan 2026-12-14: a logged Will set is needed
   return out.join(', ');
 }
 function loadLogged(i) { const t = loggedList()[i]; if (!t) return; const units = [], missing = [];
-  for (const x of t.units) { const o = ownedFor(x); if (!o) { missing.push(x.n); continue; } const m = DATA[o.mid], hasDmg = m.skills.some(k => !k.passive && k.mult);
-    units.push({ key: o.name, mid: o.mid, name: o.name, element: o.element, awaken: o.awaken, goal: m.archetype === 'Attack' && hasDmg ? 'damage' : m.archetype === 'Support' ? 'speed' : hasDmg ? 'bruiser' : 'tank', logged: x, ...(o.notBox ? { notBox: o.notBox } : {}) }); }
+  for (const x of t.units) { const o = ownedFor(x); if (!o || (o.twin && (units.some(u => u.name === o.name) || t.units.some(y => y !== x && y.n === o.name)))) { missing.push(x.n); continue; } const m = DATA[o.mid], hasDmg = m.skills.some(k => !k.passive && k.mult);
+    units.push({ key: o.name, mid: o.mid, name: o.name, element: o.element, awaken: o.awaken, goal: m.archetype === 'Attack' && hasDmg ? 'damage' : m.archetype === 'Support' ? 'tank' : hasDmg ? 'bruiser' : 'tank', logged: x, ...(o.twin ? { twin: o.twin } : {}), ...(o.notBox ? { notBox: o.notBox } : {}) }); }
   state.units = units; state.order = []; state.example = false; state.view = 'plus'; state.kills = []; state.leader = units.length && units[0].name === t.units[0].n ? units[0].name : '';
   const copied = [];
-  for (const u of units) { const had = applyCall(u); u.smin = String(u.logged.spd); if (!had) { const c = loggedFloors(u); if (c) copied.push(`${u.name} ${c}`); } }
+  for (const u of units) { const had = applyCall(u); u.smin = String(u.logged.spd); if (!had) { const c = loggedFloors(u); if (c) copied.push(`${u.name} ${c}`); }
+    u.softf = { SPD: u.smin, ...(had ? {} : u.floors || {}) }; }   // copied numbers: targets when the runes can't reach them; one you change is yours and stays a minimum
   // the logged team's move order (by combat speed: base + logged + speed + 15% towers, as "Against the logged team" uses)
   const lref = x => x.b ? x.b + x.spd + Math.ceil(x.b * 0.15 - 1e-9) : x.spd;
   state.order = units.slice().sort((a, b) => lref(b.logged) - lref(a.logged)).map(u => u.name);
   const oldGap = +state.margin; if (units.length > 1 && oldGap > 0) state.margin = 0;   // Zan 2026-12-22: outside RTA same-speed teammates move in slot order you pick, so 0 is enough (the optimizer still keeps 1 behind the leader)
   state.kills = killsPerWave();
   $('savenote').className = missing.length ? 'err' : 'mut';
-  $('savenote').textContent = `Loaded the logged team (${t.secs ? t.secs.toFixed(1) + ' seconds on average' : 'no time logged'}, ${t.runs} runs). Each monster's speed minimum is the logged + speed, the move order is the logged one (${state.order.join(', ')})${oldGap > 0 && units.length > 1 ? `, the speed gap is now 0 (was ${oldGap}): teammates with the same speed move in the order of their team slots, which you pick` : ''}, and the stats are shown in the + view. ${copied.length ? `The uploader's stats are copied as minimums where they matter (rules 2.2, 2.3, 2.18; lower one if no build meets it): ${copied.join('; ')}. ` : ''}${units.some(u => u.notBox) ? `Built as fresh copies because they are not in your box: ${units.filter(u => u.notBox).map(u => `${u.name} (${u.notBox === 'storage' ? 'in monster storage' : 'base 2-3 star, easy to get'})`).join(', ')}. ` : ''}Goals are first guesses: check them. ${state.kills.length ? `A planned kill is filled in for the toughest enemy of each wave: pick who hits it on each one.` : 'Add the planned kills.'}` + (missing.length ? ` You do not own: ${missing.join(', ')}. The team will not work as logged without them.` : '');
+  $('savenote').textContent = `Loaded the logged team (${t.secs ? t.secs.toFixed(1) + ' seconds on average' : 'no time logged'}, ${t.runs} runs). Each monster's speed minimum is the logged + speed, the move order is the logged one (${state.order.join(', ')})${oldGap > 0 && units.length > 1 ? `, the speed gap is now 0 (was ${oldGap}): teammates with the same speed move in the order of their team slots, which you pick` : ''}, and the stats are shown in the + view. ${copied.length ? `The uploader's stats are copied as minimums where they matter (if your runes can't meet them all, the closest build is used and the result says what is short): ${copied.join('; ')}. ` : ''}${units.some(u => u.twin) ? `Same monster under another name: ${units.filter(u => u.twin).map(u => `${u.name} for ${u.twin}`).join(', ')}. ` : ''}${units.some(u => u.notBox) ? `Built as fresh copies because they are not in your box: ${units.filter(u => u.notBox).map(u => `${u.name} (${u.notBox === 'storage' ? 'in monster storage' : 'base 2-3 star, easy to get'})`).join(', ')}. ` : ''}Goals are first guesses: check them. ${state.kills.length ? `A planned kill is filled in for the toughest enemy of each wave. Leave "Hit by" empty to use the simulated turn order, or pick who hits it.` : 'Add the planned kills.'}` + (missing.length ? ` You do not own: ${missing.join(', ')}. The team will not work as logged without them.` : '');
   render(); }
 /* ---------- rune review settings: three layers (strictness, main settings, every number) ---------- */
 const REVSET = /*REVSETTINGS*/{};
@@ -776,10 +788,10 @@ function killChecks() {
     const attackers = (k.atk || []).map((a, j) => { if (!a) return null; const [n, s] = a.split('|'); const o = { unit: n, skill: +s }; if (k.thrHit !== '' && k.thrHit != null && +k.thrHit === j && num0(k.thrPct) != null) o.leave_under = num0(k.thrPct); const tu = (k.tu || {})[j], own = ownTeamUp(k, a, j); if (own && autoTeamUp(k, a)) o.with = []; const w = own ? (tu.with || []).filter(x => x !== n && state.units.some(u => u.name === x)) : []; if (w.length) { o.with = w.map(x => ({ unit: x, skill: 1 })); if (tu.pulls && +tu.pulls < w.length) o.pulls = +tu.pulls; } return o; }).filter(a => a && state.units.some(u => u.name === a.unit));
     if ([].concat(k.brk || [])[0] === 'none') target.def_break = false;
     const debuffs = [['brk', 'def_break'], ['brd', 'brand'], ['bbk', 'buff_block']].flatMap(([f, effect]) => [].concat(k[f] || []).filter(x => x && x !== 'none').map(x => { const [n, s] = x.split('|'); return { unit: n, skill: +s, effect }; })).filter(d => state.units.some(u => u.name === d.unit));
-    const out = { name: e ? `${wName(e)} ${e.n}` : (k.name || `Kill ${i + 1}`), target, attackers }; if (e && e.w) out.wave = e.w; { const np = num0(k.need); const nt = Math.max(1, Math.min(3, parseInt(k.teams, 10) || 1)); if (np != null && np > 0 && (np < 100 || nt > 1)) out.need_pct = Math.round(1000 * np / nt) / 1000; const fx = parseInt(k.fx, 10); if (fx > 0) out.effects_on_target = Math.min(20, fx); } if (debuffs.length) out.debuffs = debuffs; return out; }).filter(k => k.attackers.length && k.target.max_hp > 0);
+    const out = { name: e ? `${wName(e)} ${e.n}` : (k.name || `Kill ${i + 1}`), target, attackers }; if (e && e.w) out.wave = e.w; { const np = num0(k.need); const nt = Math.max(1, Math.min(3, parseInt(k.teams, 10) || 1)); if (np != null && np > 0 && (np < 100 || nt > 1)) out.need_pct = Math.round(1000 * np / nt) / 1000; const fx = parseInt(k.fx, 10); if (fx > 0) out.effects_on_target = Math.min(20, fx); } if (debuffs.length) out.debuffs = debuffs; return out; }).filter(k => k.target.max_hp > 0);
 }
 // one planned kill per wave, on the toughest enemy (the boss in a boss wave; else the most HP after DEF), for waves that
-// have no planned kill yet. Who hits it is left for the player to pick (a player's feedback 2026-12-22).
+// have no planned kill yet. Who hits it can stay empty: the optimizer then takes the simulated turn order.
 function killsPerWave() {
   const en = enemies(), have = new Set((state.kills || []).map(k => k.ei !== 'custom' && en[+k.ei] ? en[+k.ei].w : null)), out = [];
   const tough = e => (+e.hp || 0) * (1140 + 3.5 * (+e.def || 0)) / 1000;
@@ -887,7 +899,7 @@ function drawPve() {
   $('killsec').hidden = !isPve(); const kb = $('killbox'); kb.replaceChildren(); state.kills ||= [];
   const dopts = name => { const o = name === 'Beneficial Effects Blocked' ? [['', 'Nobody (the shield keeps coming back)']] : name !== 'Decrease DEF' ? [['', 'Not needed, or count it as always there']] : [['', state.tbrk === 'yes' ? 'As set under Enemy: always there (not checked)' : state.tbrk === 'no' ? 'As set under Enemy: no DEF break' : 'Automatic: any teammate that breaks DEF'], ['none', 'Nobody: full DEF']]; for (const u of state.units) { const pas = u.mid && DATA[String(u.mid)] ? DATA[String(u.mid)].skills.filter(s => s.passive && (s.eff || []).some(e => e[0] === name)) : []; for (const s of (u.mid ? skillsOf(u.mid) : [])) if ((s.eff || []).some(e => e[0] === name)) o.push([`${u.name}|${s.slot}`, `${u.name}: skill ${s.slot} (${s.name})`]); else if (pas.length && s.mult) o.push([`${u.name}|${s.slot}`, `${u.name}: skill ${s.slot} (${s.name}), through the passive`]); } return o; };
   const brkO = dopts('Decrease DEF'), brdO = dopts('Brand'), bbkO = dopts('Beneficial Effects Blocked');
-  const en = enemies(), opts = [['', 'Nobody']]; for (const u of state.units) for (const s of (u.mid ? skillsOf(u.mid) : []).filter(s => s.mult)) opts.push([`${u.name}|${s.slot}`, `${u.name}: skill ${s.slot} (${s.name})`]);
+  const en = enemies(), opts = [['', 'Automatic']]; for (const u of state.units) for (const s of (u.mid ? skillsOf(u.mid) : []).filter(s => s.mult)) opts.push([`${u.name}|${s.slot}`, `${u.name}: skill ${s.slot} (${s.name})`]);
   state.kills.forEach((k, i) => { k.atk ||= ['', '', '']; if (k.ei !== 'custom' && !en[+k.ei]) k.ei = en.length ? '0' : 'custom';
     kb.append(el('article', { class: 'unit' },
       el('header', {}, el('span', { class: 'tag', text: String(i + 1) }), el('b', { text: 'Planned kill' }), el('button', { class: 'ic', type: 'button', 'aria-label': 'Remove planned kill ' + (i + 1), text: '✕', on: { click: () => { state.kills.splice(i, 1); render(); } } })),
@@ -917,8 +929,8 @@ function drawPve() {
           k.thrHit !== '' && k.thrHit != null ? el('span', { class: 'mut', text: 'For a first AoE that must leave the wave low enough for a second AoE to finish. A run where the enemy is above this after that hit counts as failed, even if the later hits would still kill it. 30 matches the rule that the first AoE takes over 70% of each enemy.' }) : null); })()));
   });
   $('addwaves').hidden = !killsPerWave().length;
-  if (!state.kills.length) kb.append(el('p', { class: 'mut', text: 'No planned kills yet. Without them the result cannot give a success rate.' + (killsPerWave().length ? ' "Add the toughest enemy of each wave" fills one in per wave; then pick who hits each one.' : '') }));
-  else if (state.kills.some(k => !(k.atk || []).some(Boolean))) kb.append(el('p', { class: 'down', text: 'A planned kill with nobody hitting it is left out of the success rate: pick at least one attacker on each.' }));
+  if (!state.kills.length) kb.append(el('p', { class: 'mut', text: 'No planned kills yet. Without them the result cannot give a success rate.' + (killsPerWave().length ? ' "Add the toughest enemy of each wave" fills one in per wave. Who hits each one is worked out from the turn order unless you pick it.' : '') }));
+  else if (state.kills.some(k => !(k.atk || []).some(Boolean))) kb.append(el('p', { class: 'mut', text: 'A planned kill with nobody picked uses the simulated turn order: every monster takes its turns with its highest ready skill until the enemy is dead. Monsters in auto pick skills at random (Julie, Clara and Zerath always use their skill 3 when it is ready), so pick the hits yourself to check one plan.' }));
 }
 let lastKills = null;
 let lastTurns = null, lastLadder = null, lastUp = null, lastWaves = null;

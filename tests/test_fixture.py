@@ -209,5 +209,52 @@ def fight_seen(sets_):
 check('team Fight sets: five Fight and one Intangible are three sets', fight_seen([19] * 5 + [25]) == 3)
 check('team Fight sets: an Intangible with two other broken sets adds nothing', fight_seen([19, 19, 19, 4, 2, 25]) == 1)
 
+# ---- 2026-12-24, gaps found by rebuilding real dungeon teams ----
+def one_(unit, **team):
+    t_ = dict({"content": "dungeon", "pool": "all"}, **team); us_ = [unit] if isinstance(unit, dict) else unit
+    return T.optimise(json.loads(json.dumps(dict(t_, units=us_))), T.Account(D), DATA, log=lambda *a: None)
+jul_ = {"name": "Julie", "goal": "damage", "skill": 3, "floors": {"CR": 90, "CD": 900}, "speed": {"min_plus": 40}}
+check('logged minimums: out of reach as hard limits, no build', one_(jul_)[0][0].result is None)
+su_, _, _, sn_ = one_(dict(jul_, soft_floors=["CR", "CD", "SPD+"]))
+sr_ = su_[0].result
+check('soft minimums: the closest build is used instead', bool(sr_) and 'CD' in sr_['relaxed'] and sr_['rune_spd'] + sr_['swift_b'] >= 40)
+check('soft minimums: the shortfall is reported', bool(sr_) and any(x_['key'] == 'CD' for x_ in sr_['short']) and any('SHORT OF THE LOGGED BUILD' in n_ for n_ in sn_))
+er_ = one_(dict(jul_, floors={"CR": 60}, soft_floors=["CR", "SPD+"]))[0][0].result
+check('soft minimums: stay hard when a build meets them', bool(er_) and not er_['relaxed'] and float(er_['stats']['cr']) >= 60)
+
+tr_ = one_(dict(jul_, floors={"ACC": 300}, target_floors=["ACC"]))[0][0].result
+check('target floors: a target never blocks the build', bool(tr_) and tr_['short'][0]['key'] == 'ACC')
+
+wl_ = one_({"name": "Julie", "goal": "damage", "skill": 3, "min_sets": {"Will": 1}})[0][0].result
+wn_ = [r_['set'] for r_ in wl_['runes']] if wl_ else []
+check('min_sets: a Will set can be required', wn_.count(15) >= 2 or (wn_.count(15) == 1 and 25 in wn_), str(wn_))
+
+fs_ = lambda **k_: sum(r_['set'] == 19 for r_ in one_([{"name": "Galleon", "goal": "tank"}, {"name": "Julie", "goal": "damage"}], settings={"FIGHT_SUPPORT_VALUE": 1.0}, **k_)[0][0].result['runes'])
+check('Fight value: a support takes Fight sets for its damage dealers', fs_() >= 2 and fs_() > fs_(fight_value=False), str((fs_(), fs_(fight_value=False))))
+
+bk_ = {"name": "boss", "target": {"def": 1000, "max_hp": 400000, "element": None, "boss": True, "barrier_hits": 7}}
+bu_ = [{"name": "Julie", "goal": "damage", "skill": 3}]
+br_ = lambda n_, bar_=7: one_(bu_, kill_checks=[dict(bk_, target=dict(bk_["target"], barrier_hits=bar_), attackers=[{"unit": "Julie", "skill": 3}] * n_)])[1].kill_results[0][0]
+hits_ = br_(1)['hits']
+check('Soul Barrier: one barrier for the whole team', br_(1)['expected'] < br_(1, 0)['expected'] and abs((br_(3)['expected'] / br_(3, 0)['expected']) - (3 * hits_ - 7) / (3 * hits_)) < 0.06,
+      str((hits_, br_(3)['expected'] / br_(3, 0)['expected'])))
+check('Soul Barrier: it does not zero the build score', one_(bu_, target=bk_['target'])[0][0].result['score'] > 1000)
+
+ak_ = [{"name": "Wave 1 golem", "wave": 1, "target": {"def": 800, "max_hp": 9000, "element": None, "boss": False}}, {"name": "Wave 2 boss", "wave": 2, "target": {"def": 1500, "max_hp": 110000, "element": None, "boss": True}}]
+ts_ = {"enemies": [{"name": "golem", "spd": 90}], "waves": [{"name": "Wave 1", "enemies": [{"name": "golem", "spd": 90}]}, {"name": "Wave 2", "enemies": [{"name": "boss", "spd": 100}]}]}
+au_, ac_, _, an_ = one_([{"name": "Julie", "goal": "damage"}, {"name": "Galleon", "goal": "bruiser"}], kill_checks=ak_, turn_sim=ts_)
+kr_ = ac_.kill_results[0]
+check('blank attackers: Julie opens the wave with skill 3', (kr_[0]['parts'][0]['unit'], kr_[0]['parts'][0]['skill']) == ('Julie', 3), str(kr_[0]['parts'][0]['unit']))
+check('blank attackers: the boss takes several rounds of hits until it dies', kr_[1]['chance'] >= 0.98 and len(kr_[1]['parts']) >= 3 and kr_[1].get('auto_attackers'), str((kr_[1]['chance'], len(kr_[1]['parts']))))
+kf_ = one_([{"name": "Julie", "goal": "damage"}, {"name": "Galleon", "goal": "bruiser"}], kill_checks=[dict(ak_[0], target=dict(ak_[0]['target'], max_hp=110000))], turn_sim=dict(ts_, waves=ts_['waves'][:1]))
+check('blank attackers: single-target hits fill in when the AoE is not enough, and the report says so',
+      kf_[1].kill_results[0][0].get('one_enemy') and not kr_[0].get('one_enemy') and any('single-target hits, all on this one enemy' in n_ for n_ in kf_[3]), str([(p_['unit'], p_['skill']) for p_ in kf_[1].kill_results[0][0]['parts']]))
+kd_ = one_([{"name": "Julie", "goal": "damage", "speed": {"min_plus": 40}}, {"name": "Galleon", "goal": "bruiser", "speed": {"max_plus": 30}}], kill_checks=[dict(ak_[0], target=dict(ak_[0]['target'], def_break=None, max_hp=28000))], turn_sim=dict(ts_, waves=ts_['waves'][:1]))[1].kill_results[0][0]
+check('blank attackers: a DEF break that lands after the opener is not taken as up, so more hits are added', kd_['chance'] >= 0.98 and len(kd_['parts']) >= 2, str((kd_['chance'], [(p_['unit'], p_['skill']) for p_ in kd_['parts']])))
+check('sure openers: Julie S3 is not called random', not any('relies on Julie using S3' in n_ for n_ in an_))
+
+sk_ = lambda **k_: one_([{"name": "Julie", "goal": "damage", "skill": 3}], kill_checks=[{"name": "wave", "target": {"def": 900, "max_hp": 12000, "element": None}, "attackers": [{"unit": "Julie", "skill": 3}]}], **k_)[1].kill_results[0][0]['chance']
+check('safe kills: the kill is at least as sure as with average damage', sk_() >= sk_(safe_kills=False) - 0.002, str((sk_(), sk_(safe_kills=False))))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)
