@@ -268,6 +268,8 @@ SELF_BOSS_PASSIVE = {'Himmel the Hero (Passive)': 100, 'Skyborne Knight (Passive
 # skill damage +N% when the target is immune to the skill's stun / sleep. Bosses are immune to inability effects (Zan), so
 # it applies on a target with "boss": true or "immune_inability": true. Multiplies the skill's damage (my reading).
 IMMUNE_BONUS = {'Touch of Mercy': 50, 'Phantom Crush': 30, 'Air Magic Bullet - Advance': 100}
+# Measured (Zan's Giants clip 2026-12-24): this bonus adds to the element / damage-dealt lines instead of multiplying with them
+IMMUNE_BONUS_ADDS = {'Air Magic Bullet - Advance'}
 IMMUNE_BONUS_ONLY = {('Iron', 'Pulverize'): 50}   # a skill name shared in the family; only this monster's text has the bonus
 # MAX HP fixed-damage skills whose text gives a smaller share against a boss
 BOSS_MULT = {'Reckless Assault': '0.15*{Target MAX HP} (Fixed)', 'Straw Doll Technique: Resonance': '0.1*{Target MAX HP} (Fixed)',
@@ -487,23 +489,23 @@ def build_data(mpath, spath, out):
     mons = {}
     for m in M:
         if not m.get('com2us_id'): continue
-        skills = []
-        for sid in m.get('skills') or []:
-            s = sk.get(sid)
-            if not s: continue
+        def pack(s):
             eff = []
             for e in s.get('effects') or []:
                 nm = e['effect']['name'] if isinstance(e.get('effect'), dict) else e.get('effect')
                 eff.append([nm, e.get('chance') or 0, e.get('quantity') or 0, bool(e.get('aoe')), bool(e.get('self_effect'))])
-            skills.append(dict(c2u=s.get('com2us_id'), slot=s['slot'], name=s['name'], passive=s.get('passive'), aoe=s.get('aoe'),
+            return dict(c2u=s.get('com2us_id'), slot=s['slot'], name=s['name'], passive=s.get('passive'), aoe=s.get('aoe'),
                                hits=s.get('hits') or 1, mult=s.get('multiplier_formula') or '', ups=s.get('level_progress_description') or [],
-                               cd=s.get('cooltime'), eff=eff))
+                               cd=s.get('cooltime'), eff=eff)
+        skills = [pack(sk[sid]) for sid in m.get('skills') or [] if sid in sk]
+        # a Homunculus can learn other skills than its first ones: every skill of its type and element (ids share the first digits)
+        alt = [pack(s) for s in S if s['com2us_id'] // 10000 == skills[0]['c2u'] // 10000 and s['slot'] < 4] if m.get('homunculus') and skills else None
         ls = m.get('leader_skill') or None
         if ls: ls = dict(attr=ls['attribute'], amount=ls['amount'], area=ls['area'], element=ls.get('element'))
         mons[str(m['com2us_id'])] = dict(name=m['name'], element=m['element'], archetype=m['archetype'], awaken=m.get('awaken_level'),
                                          hp=m.get('max_lvl_hp'), atk=m.get('max_lvl_attack'), def_=m.get('max_lvl_defense'), spd=m.get('speed'),
                                          cr=m.get('crit_rate'), cd=m.get('crit_damage'), res=m.get('resistance'), acc=m.get('accuracy'),
-                                         skills=skills, leader=ls)
+                                         skills=skills, leader=ls, **({'alt': alt} if alt else {}))
     with gzip.open(out, 'wt', encoding='utf-8') as f:
         json.dump(mons, f, separators=(',', ':'))
     print(f'wrote {out}: {len(mons)} monsters')
@@ -631,6 +633,12 @@ class Account:
         return sorted({u[0] if u[0] != 'deck' else f'deck type {u[1]}' for u in self.use.get((kind, i), ())})
 
 # ---------------------------------------------------------------- unit model
+def learned_skills(u, m):
+    """A Homunculus with the skills this copy has learned ("alt" in the monster data = every skill it can learn)."""
+    got = {sid for sid, _ in u.get('skills') or []}
+    own = {s['slot']: s for s in m.get('alt') or [] if s['c2u'] in got}
+    return dict(m, skills=[own.get(s['slot'], s) for s in m['skills']]) if own else m
+
 class Unit:
     def __init__(self, spec, acc, data):
         self.spec = spec
@@ -656,7 +664,7 @@ class Unit:
                 spec.setdefault('_not_in_box', True)
         if not cands: sys.exit(f"Not in the export (or not in the monster data): {spec['name']}")
         cands.sort(key=lambda c: c[:6], reverse=True)
-        self.u, self.m = cands[0][6], cands[0][7]
+        self.u, self.m = cands[0][6], learned_skills(cands[0][6], cands[0][7])
         self.name = spec['name']; self.uid = self.u['unit_id']
         self.copies = len(cands)
         # "skill_levels": "export" scores the export's skill levels instead of max skill-ups (default "max"):
@@ -1074,7 +1082,9 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             # measured hits (rule 2.23: validate the model against real in-game hits): "damage_scale": {"3": 1.08} scales that skill
             ds_ = (unit.spec.get('damage_scale') or {})
             pre_ = float(ds_.get(str(s['slot']), ds_.get(s['slot'], 1)) or 1) if ds_ else 1.0
-            if tgt.get('boss') or tgt.get('immune_inability'):
+            fas_ = fa
+            if (tgt.get('boss') or tgt.get('immune_inability')) and s['name'] in IMMUNE_BONUS_ADDS: fas_ = fa + IMMUNE_BONUS[s['name']] / 100
+            elif tgt.get('boss') or tgt.get('immune_inability'):
                 pre_ *= 1 + (IMMUNE_BONUS.get(s['name'], 0) or IMMUNE_BONUS_ONLY.get((unit.m['name'], s['name']), 0)) / 100
             raw = eval_mult(mult_, atk, df, st['hp'], spdv, {'Target MAX HP': tgt['max_hp'], 'Target Current HP %': tgt['hp']}) * pre_
             if is_fixed(mult_):   # fixed damage: no DEF, no crit, no artifact terms (damage doc)
@@ -1122,7 +1132,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
                 else: fdh = fdef
                 # Target passive 'damage taken -X% while HP < T' (Water Golem Barrier: 40% below 50%), read before each hit
                 fac_ = redamp(flatred + (np.where(hpf < lowred[0], lowred[1] / 100, 0) if lowred else 0)) * (1 - refl) * steel
-                dmg_h = ((1 + fa) * raw * (mfac_[min(h, len(mfac_) - 1)] if mfac_ else 1.0) * ef * fdh * dmult_ + ad) * fac_
+                dmg_h = ((1 + fas_) * raw * (mfac_[min(h, len(mfac_) - 1)] if mfac_ else 1.0) * ef * fdh * dmult_ + ad) * fac_
                 if hitcap: dmg_h = np.minimum(dmg_h, hitcap)   # reflect passive: the reflected share is not dealt to the target (Zan)
                 # hit='ad': only the additional-damage part (kill checks keep it out of the crit, glancing and +-3% rolls, Mozes)
                 total = total + (np.minimum(ad * fac_, dmg_h) if hit == 'ad' else dmg_h)

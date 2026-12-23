@@ -290,6 +290,12 @@ const dataReady = (async () => {
   const [d, o, h, rv, mon] = await Promise.all([loadText('team-data', 'team-data.json'), loadText('src-optimizer', 'team_optimizer.py', true), loadText('src-html', 'sw_html.py', true), loadText('src-review', 'sw_review.py', true), loadText('mon-data', 'monster-data.json')]);
   SRC.data = d; SRC.optimizer = o; SRC.html = h; SRC.review = rv; SRC.mon = mon; DATA = JSON.parse(d);
 })();
+// a Homunculus shows the skills this account's copy has learned ("alt" = every skill it can learn), like learned_skills() in the optimizer
+function learnedSkills(D) {
+  for (const m of Object.values(DATA)) if (m.base) { m.skills = m.base; delete m.base; }
+  for (const u of D.unit_list) { const m = monOf(u); if (!m || !m.alt || m.base) continue; const got = new Set((u.skills || []).map(x => x[0]));
+    m.base = m.skills; m.skills = m.skills.map(s => m.alt.find(x => x.slot === s.slot && got.has(x.c2u)) || s); }
+}
 function monOf(u) { return DATA[String(u.unit_master_id)]; }
 const CRIT = /*CRITDATA*/{};
 function alwaysCrits(mid) { const m = DATA && DATA[String(mid)]; if (!m) return false; return m.skills.some(s => s.passive ? (CRIT.passive || []).includes(s.name) : !!s.mult && ((CRIT.only || {})[s.name] ? CRIT.only[s.name].includes(m.name) : (CRIT.names || []).includes(s.name))); }
@@ -320,7 +326,7 @@ function findByName(name, element) { for (const [mid, m] of Object.entries(DATA)
 function readExport(text) {
   const D = JSON.parse(text); PICKS = {}; LOCKS = {}; CMP = {}; state.benched = [];
   if (!D || !Array.isArray(D.unit_list)) throw new Error('This file has no monster list. Choose the .json file SWEX saves (not the -runes or -optimizer file).');
-  EXPORT = D; EXPORT_TEXT = text; exportSent = false;
+  EXPORT = D; EXPORT_TEXT = text; exportSent = false; learnedSkills(D);
   const seen = {};
   OWNED = [];
   for (const u of D.unit_list) {

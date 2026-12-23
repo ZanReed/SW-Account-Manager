@@ -65,6 +65,11 @@ const tup = await page.evaluate(() => { const keep = JSON.stringify(state); cons
   Object.assign(state, JSON.parse(keep)); render(); return { on, auto, off }; });
 check('page: team-up partner is filled in and can be unticked', tup.on === 'true' && tup.auto.every(x => x === undefined) && Array.isArray(tup.off[0]) && !tup.off[0].length && tup.off[1] === undefined, JSON.stringify(tup));
 
+// a Homunculus shows the skills the loaded copy has learned
+const homu = await page.evaluate(() => { const names = () => skillsOf('1000113').map(s => s.name).join(', '); learnedSkills({ unit_list: [{ unit_master_id: 1000113, skills: [[10131012, 5], [10132021, 6], [10133030, 5]] }] });
+  const got = names(); learnedSkills(EXPORT); return [got, names()]; });
+check('page: a Homunculus shows its learned skills', homu[0] === 'Shock Ray - Amplify, Air Magic Bullet - Advance, Sharp Wind' && homu[1].startsWith('Magic Ray'), JSON.stringify(homu));
+
 await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.click('#run');
 await page.waitForTimeout(500);

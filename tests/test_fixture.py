@@ -113,5 +113,11 @@ last = [{"name": "last hit", "attackers": [{"unit": "Sabrina", "skill": 1, "with
 late = [d_ for d_ in dragons(last, True)[0][0]['debuffs'] if d_['unit'] == 'Shaina']
 check('DEF break: a per-hit passive helps its own later hits in the last skill (simulated turn order)', len(late) == 1 and not late[0]['late'], str(late))
 
+# ---- a Homunculus uses the skills its copy has learned, not its first ones
+homu = T.learned_skills({'skills': [[10131012, 5], [10132021, 6], [10133030, 5], [10134000, 1]]}, DATA['1000113'])
+check('homunculus: the learned skills replace the first ones', [s_['name'] for s_ in homu['skills']] ==
+      ['Shock Ray - Amplify', 'Air Magic Bullet - Advance', 'Sharp Wind', 'Magic Power Explosion (Passive)'], str([s_['name'] for s_ in homu['skills']]))
+check('homunculus: without learned skills the first ones stay', T.learned_skills({'skills': [[10131000, 1]]}, DATA['1000113'])['skills'] == DATA['1000113']['skills'])
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)
