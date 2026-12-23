@@ -882,17 +882,17 @@ if len(sys.argv) > 1:
                 fw1 = T.optimise({"content": "dungeon", "units": json.loads(json.dumps(fwl))}, T.Account(D), DATA, log=quiet)
                 fw0 = T.optimise({"content": "dungeon", "team_passives": False, "units": json.loads(json.dumps(fwl))}, T.Account(D), DATA, log=quiet)
                 fwb = T.optimise({"content": "dungeon", "target": {"buffed": True}, "units": json.loads(json.dumps(fwl))}, T.Account(D), DATA, log=quiet)
-                check('Female Warrior: Sabrina and Shaina score x1.2 on an unbuffed enemy', [round(a_.result['score'] / b_.result['score'], 2) for a_, b_ in zip(fw1[0], fw0[0])], [1.2, 1.2])
+                check('Female Warrior: Sabrina and Shaina score up to x1.2 on an unbuffed enemy (it adds to artifact damage lines)', [1.08 < a_.result['score'] / b_.result['score'] < 1.205 for a_, b_ in zip(fw1[0], fw0[0])], [True, True])
                 check('Female Warrior: not on a buffed enemy', [round(a_.result['score'] / b_.result['score'], 2) for a_, b_ in zip(fwb[0], fw0[0])], [1.0, 1.0])
                 check('Female Warrior: the notes say so', any(n_.startswith('Female Warrior counted') for n_ in fw1[1].passive_notes), True)
         if 'Liam' in _ownn:
-            # ---- measured Liam S3 (2026-12-23): no DEF ignore, hit-by-hit factors from real boss hits
-            lb = {"content": "dungeon", "target": {"def": 2776, "max_hp": 318810, "boss": True, "hp": 0.46}, "units": [{"name": "Liam", "goal": "damage", "skill": 3}]}
+            # ---- measured Liam S3 (2026-12-24): 1.5 x ATK per hit, DEF ignored fully from about 58% lost HP
+            lb = {"content": "dungeon", "target": {"def": 2776, "max_hp": 318810, "boss": True, "hp": 0.46, "def_break": True}, "units": [{"name": "Liam", "goal": "damage", "skill": 3}]}
             lr = T.optimise(json.loads(json.dumps(lb)), T.Account(D), DATA, log=quiet)
             lb2 = json.loads(json.dumps(lb)); lb2['measured_hits'] = False; lb2['units'][0]['use_runes'] = [r_['id'] for r_ in lr[0][0].result['runes']]; lb2['units'][0]['use_arts'] = [a_['id'] for a_ in lr[0][0].result['arts']]
             lb3 = json.loads(json.dumps(lb2)); lb3.pop('measured_hits')
             r_on, r_off = T.optimise(lb3, T.Account(D), DATA, log=quiet), T.optimise(lb2, T.Account(D), DATA, log=quiet)
-            check('measured Liam S3: scored well under the raw formula on a boss at 46% HP', 0.35 < r_on[0][0].result['score'] / r_off[0][0].result['score'] < 0.75, True)
+            check('measured Liam S3: scored well under the raw formula on a DEF-broken boss at 46% HP', 0.25 < r_on[0][0].result['score'] / r_off[0][0].result['score'] < 0.75, True)
             check('measured Liam S3: the notes say so', (any('measured Dragons boss hits' in n_ for n_ in r_on[1].passive_notes), any('measured Dragons boss hits' in n_ for n_ in r_off[1].passive_notes)), (True, False))
         T.beam.__defaults__ = _beam_full
 else:

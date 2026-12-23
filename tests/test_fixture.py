@@ -108,6 +108,15 @@ check('team-up: an empty "with" means no partner', parts(ks[1]) == [('Sabrina', 
 check('team-up: not after a skill that hits all enemies', parts(ks[2]) == [('Shaina', 2, None)], str(parts(ks[2])))
 check('team-up: after that skill against a boss', parts(ks[3]) == [('Shaina', 2, None), ('Sabrina', 1, 'Shaina')], str(parts(ks[3])))
 check('team-up: the report names what was added', any('attack together' in x_ for x_ in kn))
+# the co-op line (225) and Female Warrior both add to the artifact damage lines, on the leading attack too (measured 2026-12-24)
+D_plain = D; D = json.loads(json.dumps(D))
+for a_ in list(D['artifacts']) + [x_ for u_ in D['unit_list'] for x_ in u_.get('artifacts') or []]: a_['sec_effects'] = [[225, 15, 0, 0, 0]]
+co, _ = dragons([{"name": "joint", "attackers": [{"unit": "Shaina", "skill": 1}]}, {"name": "alone", "attackers": [{"unit": "Shaina", "skill": 1, "with": []}]},
+                 {"name": "buffed", "target": {"buffed": True}, "attackers": [{"unit": "Shaina", "skill": 1}]}])
+D = D_plain
+j_, a_, b_ = (k_['parts'][0]['crit'] for k_ in co)
+check('co-op line: also raises the leading attack of a joint attack', 1.1 < j_ / a_ < 1.3, str(j_ / a_))
+check('Female Warrior: adds to the artifact lines instead of multiplying', 1.05 < j_ / b_ < 1.19, str(j_ / b_))
 # Shaina's passive breaks DEF on every hit, so her second hit gets it also when hers is the last skill listed
 last = [{"name": "last hit", "attackers": [{"unit": "Sabrina", "skill": 1, "with": []}, {"unit": "Shaina", "skill": 2}]}]
 late = [d_ for d_ in dragons(last, True)[0][0]['debuffs'] if d_['unit'] == 'Shaina']
