@@ -2904,11 +2904,17 @@ def optimise(team, acc, data, log=print):
                 inkill_ = set(need_)
                 for a_ in c_.get('attackers') or []:
                     for w_ in a_.get('with') or []: inkill_.add(str(w_.get('unit', '')).lower())
-                free_ = []
+                free_ = []; again_ = []; cnt_ = Counter()
                 for m_ in to_of(c_)['moves']:
                     if m_['side'] == 'E': break
-                    if m_['name'].lower() not in inkill_ and m_['name'] not in free_: free_.append(m_['name'])
+                    k_ = m_['name'].lower(); cnt_[k_] += 1
+                    if k_ not in inkill_:
+                        if m_['name'] not in free_: free_.append(m_['name'])
+                    # a monster in the kill that moves more often than the kill lists it (a self attack bar refill: Luna's
+                    # S3 at full HP; Zan 2026-12-24 retest: a Zaiross plan without Luna's second move read 0%)
+                    elif k_ in need_ and cnt_[k_] > need_[k_]: again_.append(dict(unit=m_['name'], n=m_['n'], skill=m_['skill']))
                 if free_: r['also_move'] = free_
+                if again_: r['moves_again'] = again_
                 # wave by wave: is the planned skill really the one used at that move? (a skill used in an earlier wave
                 # can still be on cooldown: Zan's Punisher's Crypt plan needs Julie S3 ready on waves 1 and 3)
                 if getattr(ctx, 'wave_results', None):
@@ -2986,6 +2992,9 @@ def optimise(team, acc, data, log=print):
             if r.get('first_break'):
                 fb_ = r['first_break']
                 notes.append(f"Kill check {r['name']}: the first DEF break roll ({fb_['source']}) lands {fb_['lands']:.0%}: the kill happens {fb_['kill_if_lands']:.1%} of the time when it lands and {fb_['kill_if_misses']:.1%} when it misses.")
+            if r.get('moves_again') and r.get('chance', 1) < 0.99:
+                notes.append(f"Kill check {r['name']}: " + '; '.join(f"{g_['unit']} moves again at move {g_['n']}" + (f" (S{g_['skill']})" if g_['skill'] else '') for g_ in r['moves_again'])
+                             + " before the enemy's first turn, which this kill does not list. If that move hits the target in the game, add it to the kill.")
             if r.get('also_move') and r.get('chance', 1) < 0.99:
                 notes.append(f"Kill check {r['name']}: {', '.join(r['also_move'])} also {'moves' if len(r['also_move']) == 1 else 'move'} before the enemy's first turn but {'is' if len(r['also_move']) == 1 else 'are'} not in this kill. If they hit it in the game, add them; a skill used here may still be on cooldown in a later wave.")
             for q_ in r.get('relies_on') or []:
