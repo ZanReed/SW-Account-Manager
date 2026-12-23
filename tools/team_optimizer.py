@@ -252,6 +252,18 @@ def passive_stats(m, team_names=(), data=None):
 # Conditional damage rules read from the skill texts (sweep of the whole bestiary, Zan 2026-12-21):
 # own damage +N% against a boss, keyed by the passive's name (Himmel, Kiel: 'increases the damage you deal to the boss by
 # 100%'; wind Centaur Knight / Pholus: 'Increases the damage dealt to enemies by 50% in boss battles')
+# Passives that raise damage on enemies with no beneficial effects (Zan 2026-12-23 fixes; SWARFARM text): Boomerang Warrior's
+# Female Warrior "inflicts 20% more damage on enemies with no beneficial effects. Chakram Dancer will be granted with the same
+# effect if she's included in the ally team". name -> (percent, families that also get it when on the team). Enemies are taken
+# as unbuffed unless the target says "buffed": true (Cairos bosses and crystals start with no buffs).
+PASSIVE_UNBUFFED_DMG = {'Female Warrior (Passive)': (20, {'Chakram Dancer', 'Shaina', 'Talia', 'Melissa', 'Deva', 'Belita'})}
+# Skills whose real hits were measured and differ from the skill formula (rule 2.23: validate the model against real hits).
+# Liam S3 (Unlimited Power, single-target mode with 3 or fewer enemies): three Dragons boss clips (2026-12-13, two players' runs and
+# a MozesSW video, boss at 46-49% HP) showed the formula with its lost-HP DEF ignore overrates him about 2x. Measured: score it with
+# NO DEF ignore and scale hit n by these factors (the saved-deck clip's fit, which matched that player's reported 1-in-30 fail rate).
+# Team key "measured_hits": false turns this off.
+MEASURED_HITS = {'Unlimited Power': dict(ignore_def=False, factors=[0.966, 1.189, 1.234, 1.295, 1.356, 1.474],
+                                         note='Liam S3 is scored from measured Dragons boss hits (no DEF ignore, hit-by-hit factors), not the skill formula, which came out about 2x too high')}
 SELF_BOSS_PASSIVE = {'Himmel the Hero (Passive)': 100, 'Skyborne Knight (Passive)': 100, 'Spear of Tenacity (Passive)': 50}
 # skill damage +N% when the target is immune to the skill's stun / sleep. Bosses are immune to inability effects (Zan), so
 # it applies on a target with "boss": true or "immune_inability": true. Multiplies the skill's damage (my reading).
@@ -771,6 +783,21 @@ class Ctx:
         self.ally_cd = float(team.get('ally_crit_dmg') or 0); self.ally_cd_from = ''
         # accuracy a teammate's passive gives (Shaina's Precision: Boomerang Warrior +25)
         self.ally_acc = {}; self.passive_stats_on = team.get('passive_stats', True) is not False
+        # +X% damage on enemies with no buffs from a teammate's or own passive (Female Warrior)
+        self.unbuffed_dmg = {}; self.measured_on = team.get('measured_hits', True) is not False
+        if team.get('team_passives', True):
+            for u in units:
+                for s in u.m.get('skills') or []:
+                    pu = PASSIVE_UNBUFFED_DMG.get(s['name']) if s.get('passive') else None
+                    if pu:
+                        for o in units:
+                            if o is u or o.m['name'] in pu[1]: self.unbuffed_dmg[o.m['name']] = max(self.unbuffed_dmg.get(o.m['name'], 0), pu[0])
+        if self.measured_on:
+            for u in units:
+                for s in u.m.get('skills') or []:
+                    if s['name'] in MEASURED_HITS: self.passive_notes.append(MEASURED_HITS[s['name']]['note'] + ' ("measured_hits": false turns it off)')
+        if team.get('team_passives', True):
+            if self.unbuffed_dmg: self.passive_notes.append('Female Warrior counted: ' + ', '.join(f"{k} +{v:g}% damage" for k, v in self.unbuffed_dmg.items()) + ' on enemies with no beneficial effects (the target is taken as unbuffed unless "buffed" is set)')
         if self.passive_stats_on:
             for u in units:
                 for s in u.m.get('skills') or []:
@@ -932,6 +959,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         """None = no DEF ignore; else a rule tuple (see IGNORE_DEF_RULES); ('full',) = ignores all DEF."""
         if ign_spec is not None:
             return ('full',) if bool(ign_spec) and (ign_spec is True or s['slot'] in ign_spec) else None
+        if getattr(ctx, 'measured_on', False) and s['name'] in MEASURED_HITS and MEASURED_HITS[s['name']].get('ignore_def') is False: return None
         r = IGNORE_DEF_RULES.get(s['name'])
         if r: return None if r[0] == 'cond' else r
         if any(e[0] == 'Ignore DEF' for e in s['eff']): return ('full',)
@@ -950,6 +978,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         # Drone, Mirinae's Cursed Music, Dr. Matteo); Euldong's ally CRIT DMG applies to everyone but its owner
         dboost_ = 1 + float(spec.get('damage_boost') or 0) / 100
         # a passive that raises the monster's OWN damage against a boss (Himmel: +100%; Zan 2026-12-21). Added to the other boosts.
+        if not tgt.get('buffed'): dboost_ += getattr(ctx, 'unbuffed_dmg', {}).get(m['name'], 0) / 100
         if tgt.get('boss') and spec.get('self_boss_damage', True): dboost_ += max([SELF_BOSS_PASSIVE.get(s_['name'], 0) for s_ in m.get('skills') or []] or [0]) / 100
         ally_cd_ = 0.0 if m['name'] == getattr(ctx, 'ally_cd_from', '') else getattr(ctx, 'ally_cd', 0) / 100
         atk = st['atk'] * (buff_mult(50, L.get(204, 0) + L.get(226, 0), getattr(ctx, 'buff_effect', {}).get('atk', 0)) if 'atk_up' in buffs else 1)
@@ -1036,6 +1065,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             # Per hit: 'CRIT DMG+ as enemy HP is good/bad' reads the target's HP before each hit (Zan), so the
             # good-HP bonus shrinks (and the bad-HP bonus grows) as the expected damage of earlier hits lands.
             hpf = tgt['hp'] * np.ones_like(atk)
+            mfac_ = MEASURED_HITS[s['name']]['factors'] if getattr(ctx, 'measured_on', False) and s['name'] in MEASURED_HITS else None
             for h in range(hits):
                 if barrier > 0:   # hit absorbed by the Soul Barrier: no damage
                     barrier -= 1; continue
@@ -1049,7 +1079,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
                     share = np.clip(1 - hpf, rule[1], rule[2]) + (rule[3] if not tgt.get('buffed') else 0)
                     fdh = 1000 / (1140 + 3.5 * tdef * (1 - np.minimum(1, share)))
                 else: fdh = fdef
-                dmg_h = ((1 + fa) * raw * ef * fdh + ad) * (1 + amp)
+                dmg_h = ((1 + fa) * raw * (mfac_[min(h, len(mfac_) - 1)] if mfac_ else 1.0) * ef * fdh + ad) * (1 + amp)
                 # Target passive 'damage taken -X% while HP < T' (Water Golem Barrier: 40% below 50%), read before each hit
                 dmg_h = dmg_h * redcap(flatred + (np.where(hpf < lowred[0], lowred[1] / 100, 0) if lowred else 0))
                 dmg_h = dmg_h * (1 - refl) * steel
@@ -1627,7 +1657,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
         hp0 = float(tg.get('max_hp', 35000)) * float(tg.get('hp', 1.0) or 1.0)
         left = np.full(samples, hp0); parts = []; err = None; debs = []
         on = {'def_break': np.full(samples, bool(tg.get('def_break'))), 'brand': np.full(samples, bool(tg.get('brand')))}
-        seen = set(); draws = []; perhit = {}; nhits = 0; counter_p = None; lim_ = int(tg.get('counter_after_hits') or 0)
+        seen = set(); draws = []; perhit = {}; brk_rolls_ = []; nhits = 0; counter_p = None; lim_ = int(tg.get('counter_after_hits') or 0)
         okm = np.ones(samples, bool); has_thr = False; mhp_ = max(1.0, float(tg.get('max_hp', 35000)))
         # "need_pct": 50 = the listed hits must take that share of the target's MAX HP, not kill it (Zan 2026-12-20: a raid
         # team is judged on taking the boss to 50% almost at once). The damage rules still see the target's real HP.
@@ -1668,8 +1698,24 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 p = 1 - (1 - p) ** nh_
             else: dr0_ = rng.random(samples) < p
             draws.append((eff, set(d['_hits']) if d.get('_hits') is not None else frm or 0, dr0_))
+            # every LATER swing of the same source in this kill rolls again (Zan 2026-12-23: Shaina breaks on her own S1 and
+            # again when she swings with Sabrina's team-up; a later roll changes the damage of the hits after it). The first
+            # roll above covers the source's first move; each swing at or after the first hit it counts for is an extra roll
+            # that counts for the hits after that swing.
+            occ_ = []; dn_l = str(d.get('unit', '')).lower()
+            for j_, a_ in enumerate(c.get('attackers') or []):
+                if str(a_.get('unit', '')).lower() == dn_l and (d.get('_any') or a_.get('skill') == s['slot']): occ_.append(j_)
+                elif any(str(w_.get('unit', '')).lower() == dn_l and (d.get('_any') or w_.get('skill', 1) == s['slot']) for w_ in a_.get('with') or []): occ_.append(j_)
+            f0_ = (min(d['_hits']) if d.get('_hits') else None) if d.get('_hits') is not None else frm
+            extra_ = [] if late or f0_ is None else [j_ for j_ in occ_ if j_ >= f0_ and j_ + 1 < len(atl_)]
+            if eff == 'def_break' and not late and f0_ is not None: brk_rolls_.append((f0_, dr0_, f"{u.name}{'' if d.get('_any') else ' S' + str(s['slot'])}"))
+            for j_ in extra_:
+                drx_ = rng.random(samples) < p
+                draws.append((eff, {k_ for k_ in (d['_hits'] if d.get('_hits') is not None else range(len(atl_))) if k_ > j_}, drx_))
+                dr0_ = dr0_ | drx_
+            p_each = p; p = float(dr0_.mean()) if extra_ else p
             debs.append(dict(unit=u.name, skill=s['slot'], skill_name=s['name'], effect=eff, rate=rate, rate_known=known, acc=acc,
-                             resist=resist, glance_chance=pg, chance=p, late=late, from_hit=(frm or 0) + 1, auto=bool(d.get('_auto')), any_skill=bool(d.get('_any')),
+                             resist=resist, glance_chance=pg, chance=p, chance_each=p_each, swings=1 + len(extra_), late=late, from_hit=(frm or 0) + 1, auto=bool(d.get('_auto')), any_skill=bool(d.get('_any')),
                              order_assumed=bool(d.get('_from') is None and not d.get('_late') and d.get('_hits') is None and (u.name.lower(), s['slot']) not in atl_ and (u.name.lower(), s['slot']) not in wl_)))
         for ai_, a in enumerate([] if err else c.get('attackers') or []):
             for eff_ in seen:
@@ -1748,6 +1794,18 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
         dmg = hp0 - left; p = float(((left <= floor_) & okm).mean())
         row = dict(name=c.get('name', ''), need=goal_, chance=p, expected=float(dmg.mean()), low=float(np.percentile(dmg, 1)),
                    parts=parts, debuffs=debs, target=tg, hits=nhits)
+        # the enemy survives the planned hits: it gets a turn before the team can finish it (Zan 2026-12-23: in Dragons that
+        # is usually a slower run, not a lost one; in Giant's Keep a crystal turn loses the run). How much HP it keeps then,
+        # and how the first DEF break decides it: the chance of the kill when that first roll lands and when it misses.
+        kill_ = (left <= floor_) & okm; surv_ = ~kill_
+        if surv_.any():
+            sh_ = np.maximum(left[surv_], 0) / mhp_
+            row.update(enemy_turn=float(surv_.mean()), left_when_alive=float(np.median(sh_)), left_when_alive_p90=float(np.percentile(sh_, 90)))
+        else: row.update(enemy_turn=0.0)
+        if brk_rolls_:
+            f0b_, d0b_, nmb_ = min(brk_rolls_, key=lambda x: x[0])
+            if 0 < d0b_.mean() < 1:
+                row['first_break'] = dict(source=nmb_, lands=float(d0b_.mean()), kill_if_lands=float(kill_[d0b_].mean()), kill_if_misses=float(kill_[~d0b_].mean()))
         if c.get('_brk_unplanned'): row['def_break_unplanned'] = list(c['_brk_unplanned'])
         if c.get('_brk_assumed') and 'def_break' not in seen and bool(tg.get('def_break')): row['def_break_assumed'] = c['_brk_assumed']
         if lim_: row.update(counter_after_hits=lim_, counter_chance=counter_p or 0.0)
@@ -2587,8 +2645,20 @@ def optimise(team, acc, data, log=print):
                 if done_ is None: r['turn_note'] = 'its attackers do not all get their turn within the simulated moves'
                 elif r['enemy_first']: r['turn_note'] = f"{r['enemy_first']['name']} moves at move {r['enemy_first']['n']}, before the kill is finished at move {done_['n']}"
                 else: r['turn_note'] = f"finished at move {done_['n']}, before any enemy turn"
+                if r['enemy_first']: r['enemy_turn'] = 1.0
                 if (r['enemy_first'] or done_ is None) and to['fails']:
                     r['chance_no_turns'] = r['chance']; r['chance'] = 0.0
+                # teammates that also move before the enemy's first turn but are not in this kill (Zan 2026-12-23: a
+                # Zaiross plan without Liam read 0% while Liam finishes it in the game). Adding one changes later waves too:
+                # a skill used here can still be on cooldown there.
+                inkill_ = set(need_)
+                for a_ in c_.get('attackers') or []:
+                    for w_ in a_.get('with') or []: inkill_.add(str(w_.get('unit', '')).lower())
+                free_ = []
+                for m_ in to_of(c_)['moves']:
+                    if m_['side'] == 'E': break
+                    if m_['name'].lower() not in inkill_ and m_['name'] not in free_: free_.append(m_['name'])
+                if free_: r['also_move'] = free_
                 # wave by wave: is the planned skill really the one used at that move? (a skill used in an earlier wave
                 # can still be on cooldown: Zan's Punisher's Crypt plan needs Julie S3 ready on waves 1 and 3)
                 if getattr(ctx, 'wave_results', None):
@@ -2606,6 +2676,25 @@ def optimise(team, acc, data, log=print):
             if tot is not None:
                 tot = 1.0
                 for r in res: tot *= r.get('chance', 0.0)
+        # kills that rely on one skill of a unit in auto (Zan 2026-12-22: units in auto pick skills at random): the chance
+        # if that unit uses each of its other damage skills there instead; reported, not counted in the rate
+        for r, c_ in zip(res, kc_):
+            if r.get('error') or r.get('chance', 0) < 0.05: continue
+            rel_ = []
+            for j_, a_ in enumerate(c_.get('attackers') or []):
+                au_ = byname.get(str(a_.get('unit', '')).lower())
+                if not au_ or not a_.get('skill') or a_['skill'] == 1: continue
+                alts_ = []
+                for s_ in au_.dmg_skills:
+                    if s_['slot'] == a_['skill']: continue
+                    c2_ = json.loads(json.dumps(c_)); c2_['attackers'][j_]['skill'] = s_['slot']; c2_.pop('_worst_pass', None)
+                    try: r2_ = kill_checks(units, ctx, [c2_], max(2000, KILL_SAMPLES // 4))[0][0]
+                    except Exception: continue
+                    if not r2_.get('error'): alts_.append((s_['slot'], r2_['chance']))
+                if alts_:
+                    w_ = min(alts_, key=lambda x: x[1])
+                    if w_[1] < r['chance'] - 0.01: rel_.append(dict(unit=au_.name, skill=a_['skill'], alt=w_[0], chance=w_[1]))
+            if rel_: r['relies_on'] = rel_
         ctx.kill_results = (res, tot)
         for r in res:
             if r.get('error'): notes.append(f"Kill check {r['name']}: could not be worked out ({r['error']})"); continue
@@ -2637,6 +2726,17 @@ def optimise(team, acc, data, log=print):
                 if p_.get('leave_under') is not None:
                     notes.append(f"Kill check {r['name']}: after {p_['unit']} S{p_['skill']} the target must be at or under {p_['leave_under']:g}% HP (the hits so far must deal {p_['leave_needs']:,.0f}). "
                                  f"It is in {p_['leave_chance']:.1%} of runs: typically {p_['left_share']:.0%} HP is left, unlucky 1 in 100: {p_['left_share_unlucky']:.0%}. A run that misses it counts as failed.")
+            if r.get('enemy_turn') and r.get('enemy_turn') > 0.0005:
+                notes.append(f"Kill check {r['name']}: the target survives the planned hits in {r['enemy_turn']:.1%} of runs and gets a turn"
+                             + (f", typically with {r['left_when_alive']:.0%} HP left (1 in 10 of those: {r['left_when_alive_p90']:.0%} or more)" if r.get('left_when_alive') is not None else '')
+                             + ". Whether that loses the run depends on the content (a crystal turn in Giant's Keep does; in Dragon's Lair it is usually a slower run).")
+            if r.get('first_break'):
+                fb_ = r['first_break']
+                notes.append(f"Kill check {r['name']}: the first DEF break roll ({fb_['source']}) lands {fb_['lands']:.0%}: the kill happens {fb_['kill_if_lands']:.1%} of the time when it lands and {fb_['kill_if_misses']:.1%} when it misses.")
+            if r.get('also_move') and r.get('chance', 1) < 0.99:
+                notes.append(f"Kill check {r['name']}: {', '.join(r['also_move'])} also {'moves' if len(r['also_move']) == 1 else 'move'} before the enemy's first turn but {'is' if len(r['also_move']) == 1 else 'are'} not in this kill. If they hit it in the game, add them; a skill used here may still be on cooldown in a later wave.")
+            for q_ in r.get('relies_on') or []:
+                notes.append(f"Kill check {r['name']}: relies on {q_['unit']} using S{q_['skill']}. Units in auto pick skills at random; with S{q_['alt']} there instead it happens {q_['chance']:.1%} of the time.")
             for p_ in r['parts']:
                 for w_ in p_.get('buffs_missing') or []: notes.append(f"Kill check {r['name']}: {w_}, so it is NOT counted.")
             notes.append(f"Kill check {r['name']}: {who} deal about {r['expected']:,.0f} (unlucky 1 in 100: {r['low']:,.0f}) against {r['need']:,.0f} HP: happens {r['chance']:.1%} of the time" + (f". Turn order: {r['turn_note']}" + (' (counted as a failed run)' if r.get('chance_no_turns') is not None else '') if r.get('turn_note') else ''))
