@@ -142,5 +142,31 @@ check('homunculus: the learned skills replace the first ones', [s_['name'] for s
       ['Shock Ray - Amplify', 'Air Magic Bullet - Advance', 'Sharp Wind', 'Magic Power Explosion (Passive)'], str([s_['name'] for s_ in homu['skills']]))
 check('homunculus: without learned skills the first ones stay', T.learned_skills({'skills': [[10131000, 1]]}, DATA['1000113'])['skills'] == DATA['1000113']['skills'])
 
+# ---- damage effects the skill data leaves out (Zan's arena and guild war logs, 2026-12-24)
+def swapped(mid, name, skill, kills, **unit_):
+    """The first monster with six finished 6-star runes turned into another one, keeping its runes; the crit damage of each kill."""
+    Dx = json.loads(json.dumps(D)); ux = next(u_ for u_ in Dx['unit_list'] if len(u_['runes']) == 6 and
+                                                    all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in u_['runes'])); ux['unit_master_id'] = mid
+    runes_ = [r_['rune_id'] for r_ in ux['runes']]
+    team = {"content": "arena", "pool": "all", "target": {"max_hp": 40000, "def": 1200, "element": "Water"},
+            "units": [dict({"name": name, "unit_id": ux['unit_id'], "goal": "damage", "skill": skill, "use_runes": runes_, "buffs": []}, **unit_)],
+            "kill_checks": [{"name": str(i_), "target": dict({"max_hp": 40000, "def": 1200, "element": "Water"}, **k_),
+                             "attackers": [{"unit": name, "skill": skill}]} for i_, k_ in enumerate(kills)]}
+    got = T.optimise(team, T.Account(Dx), DATA, log=lambda *a: None)
+    return got[0][0], [k_['parts'][0]['crit'] for k_ in got[1].kill_results[0]]
+saved_ = T.SKILL_CRIT.pop(2915); plain_ = swapped(14415, 'Grogen', 3, [{}])[1][0]; T.SKILL_CRIT[2915] = saved_
+gu_, gr_ = swapped(14415, 'Grogen', 3, [{}])
+check('Grogen S3: his +150% CRIT DMG counts', 1.2 < gr_[0] / plain_ < 1.75, str(gr_[0] / plain_))
+check('Grogen S1: no bonus from skill 3', T.SKILL_CRIT.get(gu_.skill(1)['c2u']) is None)
+el_ = [swapped(19214, 'Elsharion', 1, [{}], own_buffs=n_)[1][0] for n_ in (0, 2, 4)]
+# artifact additional damage does not grow with ATK here, so the totals rise by less than the ATK does
+check('Elsharion: +30% ATK per buff, added up', abs((el_[2] - el_[0]) / (el_[1] - el_[0]) - 2) < 0.02 and 1.6 < el_[2] / el_[0] < 2.21, str(el_))
+ab_ = swapped(19214, 'Elsharion', 1, [{}], buffs=['atk_up'])[1][0]
+check('Elsharion: buffs in her plan count without typing them, and add to the ATK buff', 1.45 < ab_ / el_[0] < 1.81, str(ab_ / el_[0]))
+dbf_ = swapped(next(int(k_) for k_, m_ in DATA.items() if m_['name'] == 'Argen'), 'Argen', 3, [{}, {"brand": True}, {"brand": True, "slow": True}])[1]
+check('Argen S3: +25% per debuff on the enemy', dbf_[0] < dbf_[1] < dbf_[2] and 1.1 < dbf_[2] / dbf_[1] < 1.26, str(dbf_))
+dbn_ = swapped(next(int(k_) for k_, m_ in DATA.items() if m_['name'] == 'Argen'), 'Argen', 3, [{}], enemy_debuffs=4)[1][0]
+check('Argen S3: a typed debuff count is used', 1.5 < dbn_ / dbf_[0] < 2.01, str(dbn_ / dbf_[0]))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)

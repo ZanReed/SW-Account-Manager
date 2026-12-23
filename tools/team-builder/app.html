@@ -355,6 +355,11 @@ function readExport(text) {
    optimizer counts by itself; the others depend on what happens in the fight, so the user switches them on. */
 const DRONE_ATK = ['Europa', 'Io', 'Charon'], AUTO_BOOST = { Miriam: 'buffs on the team are 35% stronger', Deborah: 'a DEF break on the enemy is 30% stronger (15% on a boss)', Euldong: 'allies deal 100% more crit damage' };
 const onTeam = n => state.units.some(u => u.name === n) || (state.allies || []).includes(n);
+// does this monster's damage grow per buff on itself or per debuff on the enemy? (skill ids from the optimizer)
+function growsWith(u) {
+  const m = DATA && DATA[String(u.mid)], ids = ((m && m.skills) || []).map(s => s.c2u);
+  return { buff: ids.some(i => (STYLEDEF.per_buff || []).includes(i)), debuff: ids.some(i => (STYLEDEF.per_debuff || []).includes(i)) };
+}
 function boostFor(u) {
   const B = state.boost || {}; let pct = Math.max(0, +u.boost || 0);
   for (const d of DRONE_ATK) if (onTeam(d) && (B.drone || {})[d] === u.name) { pct += 30; break; }   // one Drone on a monster at a time
@@ -392,6 +397,7 @@ function unitSpec(u, view) {
     if (u.awaken) s.awaken = u.awaken;
     if (u.notBox) s.unit_master_id = +u.mid;   // in monster storage or a base 2-3 star unit: built as a fresh copy
     if (u.locked) s.locked = true;
+    { const g = growsWith(u); if (g.buff && +u.ownBuffs > 0) s.own_buffs = +u.ownBuffs; if (g.debuff && +u.enemyDebuffs > 0) s.enemy_debuffs = +u.enemyDebuffs; }
     { const db = boostFor(u); if (db > 0) s.damage_boost = db; const da = ampFor(u); if (da > 0) s.damage_amp = da; const dm = multFor(u); if (dm > 0) s.damage_mult = dm; }
     { const pin = LOCKS[u.name] || (HOLD && HOLD[u.name]) || PICKS[u.name]; if (pin) { s.use_runes = pin.runes; if (pin.arts) s.use_arts = pin.arts; } }
     if (+u.prio > 1 && !u.locked) s.priority = +u.prio;
@@ -465,7 +471,7 @@ function warnings() {
 const TEAMS_KEY = 'sw-team-builder-teams-v1';
 // standing calls: the settings a monster always gets, saved on this device and applied when the monster is added
 const CALLS_KEY = 'sw-standing-calls-v1';
-const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost', 'style', 'styleT', 'styleS', 'sonia', 'soniaAtk', 'gcDef'];
+const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost', 'style', 'styleT', 'styleS', 'sonia', 'soniaAtk', 'gcDef', 'ownBuffs', 'enemyDebuffs'];
 function calls() { try { return JSON.parse(localStorage.getItem(CALLS_KEY)) || {}; } catch (e) { return {}; } }
 function saveCalls(c) { try { localStorage.setItem(CALLS_KEY, JSON.stringify(c)); } catch (e) {} }
 const callKey = u => u.name + '|' + (u.element || '');
@@ -1166,6 +1172,10 @@ function unitCard(u, i) {
       el('summary', { text: 'Sets and main stats: ' + ([u.four.length ? u.four.join(' or ') : '', ...[2, 4, 6].map(s => (u.mains[s] || []).length ? `slot ${s} ${u.mains[s].join('/')}` : '')].filter(Boolean).join(', ') || 'any') }), el('div', {},
       el('div', { class: 'grp' }, el('span', { text: 'Allowed 4-sets (none picked = any)' }), chipSet(FOUR, u.four, render)),
       el('div', { class: 'row' }, ...[2, 4, 6].map(s => el('div', { class: 'grp', style: 'flex:1 1 200px' }, el('span', { text: `Slot ${s} main stat` }), chipSet(MAINS[s], u.mains[s], render)))))),
+    (() => { const g = growsWith(u); return !g.buff && !g.debuff ? null : el('div', { class: 'row' },
+      g.buff ? field('Buffs on it when it hits', num(k + 'ownbuffs', u.ownBuffs, v => u.ownBuffs = v, 'from its plan'), 's') : null,
+      g.debuff ? field('Debuffs on the enemy when it hits', num(k + 'enemydebuffs', u.enemyDebuffs, v => u.enemyDebuffs = v, 'from the plan'), 's') : null,
+      el('span', { class: 'mut', text: `This monster's damage grows with every ${g.buff && g.debuff ? 'buff on it and debuff on the enemy' : g.buff ? 'buff on it' : 'debuff on the enemy'}. Left empty, only the ${g.buff && g.debuff ? 'buffs and debuffs' : g.buff ? 'buffs' : 'debuffs'} this page already plans for are counted.` })); })(),
     u.locked ? null : el('details', { ...(u.open ? { open: true } : {}), on: { toggle: e => { u.open = e.target.open; } } }, el('summary', { text: 'Stat floors, ' + (state.content === 'rta' ? 'Sonia-proof, ' : '') + 'speed rules and 2-sets' + (u.sonia && state.content === 'rta' ? ' (Sonia-proof on)' : '') }), el('div', {},
       el('div', { class: 'row' }, ...FLOORS.map(([f, t]) => field('Min ' + t + (['HP', 'DEF', 'ATK'].includes(f) ? PL() : ''), num(k + 'f-' + f, u.floors[f], v => u.floors[f] = v, f === 'CR' && u.goal === 'bruiser' ? '70' : ''), 's'))),
       state.content !== 'rta' ? null : el('div', { class: 'row' }, field('Sonia-proof', sel(k + 'sonia', [['', 'No'], ['1', 'Yes']], u.sonia ? '1' : '', v => u.sonia = v === '1')),

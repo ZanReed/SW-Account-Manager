@@ -70,6 +70,13 @@ const homu = await page.evaluate(() => { const names = () => skillsOf('1000113')
   const got = names(); learnedSkills(EXPORT); return [got, names()]; });
 check('page: a Homunculus shows its learned skills', homu[0] === 'Shock Ray - Amplify, Air Magic Bullet - Advance, Sharp Wind' && homu[1].startsWith('Magic Ray'), JSON.stringify(homu));
 
+// monsters whose damage grows per buff or debuff get a box for the count, and it goes into the team file
+const grow = await page.evaluate(() => { const keep = JSON.stringify(state); const id = n => n === 'Elsharion' ? 19214 : +Object.keys(DATA).find(i => DATA[i].name === n);
+  state.units = ['Elsharion', 'Argen', 'Julie'].map(n => Object.assign({}, state.units[0], { name: n, mid: id(n), ownBuffs: '5', enemyDebuffs: '3' })); render();
+  const g = state.units.map(growsWith), txt = [...document.querySelectorAll('.lab, label, .grp')].map(x => x.textContent).join(' '), labels = [/Buffs on it when it hits/, /Debuffs on the enemy when it hits/].every(r => r.test(txt)), f = JSON.stringify(teamFile());
+  Object.assign(state, JSON.parse(keep)); render(); return { g, labels, buffs: (f.match(/"own_buffs":5/g) || []).length, debuffs: (f.match(/"enemy_debuffs":3/g) || []).length }; });
+check('page: per-buff and per-debuff monsters get their count boxes', grow.labels && grow.buffs === 1 && grow.debuffs === 1 && !grow.g[2].buff && !grow.g[2].debuff, JSON.stringify(grow));
+
 await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.click('#run');
 await page.waitForTimeout(500);

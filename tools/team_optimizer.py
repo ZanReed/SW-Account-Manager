@@ -197,7 +197,8 @@ def apply_settings(values=None):
 
 def styles_schema():
     """Build styles for the page: {styles: {id: {label, goal, targets, help, artifact_damage}}, help: {target key: note}}."""
-    return {'styles': {k: dict(label=v['label'], goal=v['goal'], targets=v['targets'], help=v['help'], artifact_damage=bool(v.get('artifact_damage')))
+    return {'per_debuff': sorted({**DMG_PER_DEBUFF, **DMG_PER_DEBUFF_PASSIVE}), 'per_buff': sorted({**DMG_PER_BUFF, **ATK_PER_BUFF}),
+            'styles': {k: dict(label=v['label'], goal=v['goal'], targets=v['targets'], help=v['help'], artifact_damage=bool(v.get('artifact_damage')))
                        for k, v in STYLES.items()}, 'help': STYLE_TARGET_HELP}
 
 def settings_schema():
@@ -278,6 +279,26 @@ SELF_BOSS_PASSIVE = {'Himmel the Hero (Passive)': 100, 'Skyborne Knight (Passive
 IMMUNE_BONUS = {'Touch of Mercy': 50, 'Phantom Crush': 30, 'Air Magic Bullet - Advance': 100}
 # Measured (Zan's Giants clip 2026-12-24): this bonus adds to the element / damage-dealt lines instead of multiplying with them
 IMMUNE_BONUS_ADDS = {'Air Magic Bullet - Advance'}
+# Skill text the skill-effect data leaves out (2026-12-24, found with Zan's arena and guild war logs). Keyed by the game's skill
+# id, because skills that share a name can differ.
+# Extra CRIT DMG / CRIT Rate for that skill only: Grogen S3 +150% (logged hits of 56,016 and 44,674 against 54,700 and 44,900 predicted with it)
+SKILL_CRIT = {2915: dict(cd=150), 10115: dict(cd=50), 10135: dict(cd=50),       # Grogen S3 Decimate, Cassie S3 Devil's Bullet
+              19212: dict(cd=100), 19612: dict(cd=100), 2756: dict(cd=50, cr=50)}  # Triss S3, Enshia S3, Purian S2
+# Damage +N% per harmful effect on the enemy. Added to the element / damage-dealt lines like Air Magic Bullet's bonus (the one
+# such bonus measured so far). Count: DEF break + brand + slow on the target, or unit "enemy_debuffs": N when that is more.
+DMG_PER_DEBUFF = {9306: 15, 9308: 15, 9310: 15, 1556: 30, 1571: 30, 23311: 15, 6907: 15, 6909: 15, 13608: 15, 13609: 15,
+                  13628: 15, 13629: 15, 20021301: 20, 6513: 25, 22812: 15, 10123030: 30, 2902: 10, 15315: 10, 10013: 30,
+                  6413: 20, 6801: 15, 6802: 15, 6803: 15, 6804: 15, 6805: 15, 10113000: 20, 10123000: 20, 10133000: 20,
+                  12012: 20, 20020221: 30, 8706: 30, 8708: 30, 8710: 30, 2561: 15, 2576: 15, 2015: 50, 2065: 50, 2080: 50,
+                  14512: 15, 14012: 15, 10223: 35, 1113: 30, 2060: 20, 2075: 20, 22312: 15, 9712: 40, 8211: 15, 12613: 10,
+                  22713: 15, 23213: 15}
+# the same from a passive, on every attack of the monster (Backup Code, Spirit's Wrath, Tiger's Appearance, Grudge Eruption)
+DMG_PER_DEBUFF_PASSIVE = {19713: 20, 1163: 30, 6113: 20, 6163: 20, 6178: 20, 106030: 10}
+# Damage +N% per beneficial effect on the monster itself. Count: the buffs in its plan, or unit "own_buffs": N when that is more.
+DMG_PER_BUFF = {22713: 15, 23213: 15, 17407: 5, 17408: 5, 17410: 5, 17907: 5, 17908: 5, 17910: 5}
+# ATK +N% per beneficial effect on the monster itself. Added to the ATK buff's +50%, not multiplied: with 5 buffs, then 4 after
+# the enemy broke her shield, two logged Elsharion hits land within 2%. Her Attack Speed bonus is not scored (no sign of it there).
+ATK_PER_BUFF = {10014: 30}   # Elsharion's Master of Magic Power
 IMMUNE_BONUS_ONLY = {('Iron', 'Pulverize'): 50}   # a skill name shared in the family; only this monster's text has the bonus
 # MAX HP fixed-damage skills whose text gives a smaller share against a boss
 BOSS_MULT = {'Reckless Assault': '0.15*{Target MAX HP} (Fixed)', 'Straw Doll Technique: Resonance': '0.1*{Target MAX HP} (Fixed)',
@@ -380,6 +401,10 @@ TEAM_HELP = """Team file keys (JSON):
   (unit) damage_boost 30: a teammate raises this monster's damage by 30% (Support Drone 30), on every part of the hit
   (unit) damage_amp 30: damage taken +30% on the target, added to Brand and the target's reductions (Mirinae's Cursed Music 30)
   (unit) damage_mult 20: a separate x1.2 on skill damage, not on artifact additional damage (Dr. Matteo stunned or asleep)
+  (unit) own_buffs 5: beneficial effects on this monster when it hits, for damage that grows per buff (Elsharion). Unset =
+               the buffs in its plan
+  (unit) enemy_debuffs 4: harmful effects on the enemy when this monster hits, for damage that grows per debuff (Argen S3).
+               Unset = DEF break, brand and slow on the target
   (unit) damage_scale {"3": 1.08}: skill 3's damage x1.08, to match a hit measured in the game (seen / predicted)
   turn_sim     a wave (or the whole turn_sim) may say "atb_effects": false and "spd_cap": 300 (Necropolis boss 'The Time of
                the Dead': attack bar skill effects don't activate and attack speed is capped; the cap's value is not known)
@@ -1033,7 +1058,11 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         # a passive that raises the monster's OWN damage against a boss (Himmel: +100%; Zan 2026-12-21). Added to the other boosts.
         if tgt.get('boss') and spec.get('self_boss_damage', True): dboost_ += max([SELF_BOSS_PASSIVE.get(s_['name'], 0) for s_ in m.get('skills') or []] or [0]) / 100
         ally_cd_ = 0.0 if m['name'] == getattr(ctx, 'ally_cd_from', '') else getattr(ctx, 'ally_cd', 0) / 100
-        atk = st['atk'] * (buff_mult(50, L.get(204, 0) + L.get(226, 0), getattr(ctx, 'buff_effect', {}).get('atk', 0)) if 'atk_up' in buffs else 1)
+        n_buffs_ = max(len(buffs), float(spec.get('own_buffs') or 0))
+        n_debuffs_ = max(float(tgt['def_break'] or 0) + bool(tgt.get('brand')) + bool(tgt.get('slow')), float(spec.get('enemy_debuffs') or 0))
+        pids_ = [p_.get('c2u') for p_ in getattr(unit, 'passives', [])]
+        atk = st['atk'] * ((buff_mult(50, L.get(204, 0) + L.get(226, 0), getattr(ctx, 'buff_effect', {}).get('atk', 0)) if 'atk_up' in buffs else 1)
+                           + n_buffs_ * sum(ATK_PER_BUFF.get(i_, 0) for i_ in pids_) / 100)
         df = st['df'] * (buff_mult(70, L.get(205, 0) + L.get(226, 0), getattr(ctx, 'buff_effect', {}).get('def', 0)) if 'def_up' in buffs else 1)
         # Spiritual Realm 'Spiritual Pact' (Zan 2026-12-11): our CR is halved at battle start, then +5% per beneficial
         # effect granted in battle ("cr_bonus"), then the +15% element bonus is added after halving (100 -> 50 + 15 = 65).
@@ -1060,6 +1089,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         fa = L.get(ELEM_DMG_LINE.get(tgt['element'] or '', 0), 0) / 100 + st.get('rdmg', 0) + (L.get(225, 0) / 100 if coop or lead else 0)
         # Female Warrior's +20% adds to the element and co-op lines instead of multiplying (Zan's 1x Dragons clip 2026-12-24)
         if not tgt.get('buffed'): fa = fa + getattr(ctx, 'unbuffed_dmg', {}).get(m['name'], 0) / 100
+        fa = fa + n_debuffs_ * sum(DMG_PER_DEBUFF_PASSIVE.get(i_, 0) for i_ in pids_) / 100
         # Damage taken amplifiers and reductions add together (Zan 2026-12-23, Mozes 2026-04-16, damage doc f_amp): Brand +25%,
         # Mirinae's Cursed Music (unit "damage_amp": 30), damage taken from an element, damage-taken-down passives and buffs.
         # The net reduction is capped at 70%. Reflect, Steel Will and a separate multiplier (Dr. Matteo) multiply on top.
@@ -1088,6 +1118,8 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             elif unit.always_crit(s): pc_s, pg_s = np.ones_like(atk), 0.0
             elif unit.crit == 'never': pc_s, pg_s = np.zeros_like(atk), pg
             else: pc_s, pg_s = pc, pg
+            xcrit_ = SKILL_CRIT.get(s.get('c2u'), {})
+            if xcrit_.get('cr') and hit == 'expected' and unit.crit != 'never' and not unit.always_crit(s): pc_s = np.clip((cr + crb + xcrit_['cr']) / 100, 0, 1)
             sdmg = skill_ups(s)[0]
             # Target-HP tokens (2026-12-11): 'Target MAX HP' = the target's max_hp (was a fixed 30,000), and
             # 'Target Current HP %' follows the target's HP share before each hit (was fixed at 100%), e.g. Liam S3
@@ -1099,8 +1131,8 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             # measured hits (rule 2.23: validate the model against real in-game hits): "damage_scale": {"3": 1.08} scales that skill
             ds_ = (unit.spec.get('damage_scale') or {})
             pre_ = float(ds_.get(str(s['slot']), ds_.get(s['slot'], 1)) or 1) if ds_ else 1.0
-            fas_ = fa
-            if (tgt.get('boss') or tgt.get('immune_inability')) and s['name'] in IMMUNE_BONUS_ADDS: fas_ = fa + IMMUNE_BONUS[s['name']] / 100
+            fas_ = fa_s = fa + (n_debuffs_ * DMG_PER_DEBUFF.get(s.get('c2u'), 0) + n_buffs_ * DMG_PER_BUFF.get(s.get('c2u'), 0)) / 100
+            if (tgt.get('boss') or tgt.get('immune_inability')) and s['name'] in IMMUNE_BONUS_ADDS: fas_ = fa_s + IMMUNE_BONUS[s['name']] / 100
             elif tgt.get('boss') or tgt.get('immune_inability'):
                 pre_ *= 1 + (IMMUNE_BONUS.get(s['name'], 0) or IMMUNE_BONUS_ONLY.get((unit.m['name'], s['name']), 0)) / 100
             raw = eval_mult(mult_, atk, df, st['hp'], spdv, {'Target MAX HP': tgt['max_hp'], 'Target Current HP %': tgt['hp']}) * pre_
@@ -1130,6 +1162,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             if g_: raw = raw * (1 + g_ * ((s.get('hits') or 1) - 1) / 2)
             extra_cd = L.get({1: 400, 2: 401, 3: 402, 4: 403}.get(s['slot'], 0), 0) + (L.get(410, 0) if s['slot'] >= 3 else 0)
             extra_cd += (L.get(224, 0) if not s.get('aoe') and not coop else 0)   # 'own turn' only: a co-op hit is not
+            extra_cd += xcrit_.get('cd', 0)
             ad = atk * L.get(219, 0) / 100 + st['hp'] * L.get(218, 0) / 100 + df * L.get(220, 0) / 100 + spdv * L.get(221, 0) / 100
             hits = s.get('hits') or 1
             # Per hit: 'CRIT DMG+ as enemy HP is good/bad' reads the target's HP before each hit (Zan), so the
@@ -1193,7 +1226,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     def hit_probs(st, s, tg=None):
         """(crit chance, glancing chance) of skill s against a target, as damage() counts them."""
         tgt = utg_ if tg is None else tg
-        cr = (st['cr'] / 2 if tgt.get('cr_halved') else st['cr']) + (tgt.get('cr_bonus') or 0) + 30 * ('cr_up' in buffs)
+        cr = (st['cr'] / 2 if tgt.get('cr_halved') else st['cr']) + (tgt.get('cr_bonus') or 0) + 30 * ('cr_up' in buffs) + SKILL_CRIT.get(s.get('c2u'), {}).get('cr', 0)
         pg = 0.0; crb = 0
         if tgt.get('element'):
             if ADV.get(m['element']) == tgt['element']: crb = 15
