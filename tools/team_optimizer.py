@@ -354,7 +354,8 @@ TEAM_HELP = """Team file keys (JSON):
                 +50% from that element), "weak_taken_less": 20 (Sacreon: 20% less from units weak to it), "counter_top": true
                 (Sacreon phases 2-3: turns to the element that beats the check's main attacker), "steel_will_buffs": 2
                 (Steel Fortress Steel Will: damage taken -20% per buff on the boss, no cap; shield + DEF up from the first
-                hit = 2), "counter_after_hits": 7 (Giant's Keep Fend Off, see below). Not modelled: Punisher's Crypt
+                hit = 2; in kill checks the buffs and the shield come back after every attack unless a "buff_block" debuff
+                is on the boss, Zan 2026-12-23), "counter_after_hits": 7 (Giant's Keep Fend Off, see below). Not modelled: Punisher's Crypt
                 Reverser (no hard data: use "dmg_reduction" for a guess and say so), Dragon's Fury, Thunderbolt.}
   turn_order   names in move order; if the first has an attack bar boost skill, the others must move right after it
   speed_margin combat SPD gap kept between consecutive units in turn_order (default 5)
@@ -422,7 +423,7 @@ TEAM_HELP = """Team file keys (JSON):
   (kill check) need_pct 50: the listed hits must take 50% of the target's max HP instead of killing it (raid bosses)
   kill_checks  [{"name": "Wave 1 golems", "target": {"def": 1224, "max_hp": 35610, "element": "Water", "res": 50, "low_hp_reduction": [0.5, 40]},
                  "attackers": [{"unit": "Julie", "skill": 3}],
-                 "debuffs": [{"unit": "Galleon", "skill": 3, "effect": "def_break"}]}]  (debuffs: def_break | brand, counted only
+                 "debuffs": [{"unit": "Galleon", "skill": 3, "effect": "def_break"}]}]  (debuffs: def_break | brand | buff_block, counted only
                as often as they land: skill rate x (1 - max(15%, RES - ACC)), glancing stops it; "rate" overrides the data) = planned kills, attackers in hit order; the report gives each
                kill's chance (crit, glancing and the +-3% damage roll simulated per hit) and their product as the success rate
                A kill that names no DEF break source, with target "def_break" left unset, gets every teammate that can break DEF
@@ -1547,7 +1548,8 @@ def pick_arts(unit, rs, fn_factory, arts_pool):
     return best[1] or [t1[0], t2[0]]
 
 # ---------------------------------------------------------------- kill checks and success rate
-DEBUFF_EFFECT = {'def_break': 'Decrease DEF', 'brand': 'Brand'}
+DEBUFF_EFFECT = {'def_break': 'Decrease DEF', 'brand': 'Brand', 'buff_block': 'Beneficial Effects Blocked'}
+DEBUFF_LABEL = {'def_break': 'DEF break', 'brand': 'brand', 'buff_block': 'buff block'}
 
 def def_break_sources(u):
     """(active skill slots that break DEF, highest rate first; damaging skill slots that break DEF through a passive such as
@@ -1674,7 +1676,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                   a hit may carry "with": [{"unit": "Shaina", "skill": 1}, ...] (allies that swing with it: a team-up) and
                   "pulls": n (how many of them are pulled; fewer than listed = picked at random, and the check's chance
                   is then the worst case: the weakest ones pulled; "chance_avg" keeps the random-pull chance)
-              "debuffs": [{"unit": "Galleon", "skill": 3, "effect": "def_break" | "brand", "rate": 100 (optional)}]}]
+              "debuffs": [{"unit": "Galleon", "skill": 3, "effect": "def_break" | "brand" | "buff_block", "rate": 100 (optional)}]}]
     Each hit rolls its own crit / glancing outcome and its own damage roll: +-3% on a bell curve (Mozes), drawn here from
     a triangular distribution, which is this tool's choice of bell. A listed debuff is on the target only as often as it
     lands (Zan 2026-12-20): skill rate (data rate + Effect Rate skill-ups, 100 when the data has none) x (1 - resist),
@@ -1704,7 +1706,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 if counter_el_: tg['element'] = counter_el_
         hp0 = float(tg.get('max_hp', 35000)) * float(tg.get('hp', 1.0) or 1.0)
         left = np.full(samples, hp0); parts = []; err = None; debs = []
-        on = {'def_break': np.full(samples, bool(tg.get('def_break'))), 'brand': np.full(samples, bool(tg.get('brand')))}
+        on = {'def_break': np.full(samples, bool(tg.get('def_break'))), 'brand': np.full(samples, bool(tg.get('brand'))), 'buff_block': np.zeros(samples, bool)}
         seen = set(); draws = []; perhit = {}; brk_rolls_ = []; nhits = 0; counter_p = None; lim_ = int(tg.get('counter_after_hits') or 0)
         okm = np.ones(samples, bool); has_thr = False; mhp_ = max(1.0, float(tg.get('max_hp', 35000)))
         # Boss passives on the target's HP (Zan's boss notes): "revive_pct": 50 = revives once at 50% HP at the moment of death
@@ -1712,7 +1714,9 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
         # shrink its max HP by 30% of the damage (so the revive comes back smaller), "shield_pct": 10 = after the first swing
         # that hits it, a shield of 10% max HP soaks damage first (Steel Fortress Steel Will; taken once, the refresh is unknown).
         rev_ = float(tg.get('revive_pct') or 0) / 100; cut_ = float(tg.get('max_hp_cut') or 0) / 100; shp_ = float(tg.get('shield_pct') or 0) / 100
-        revived_ = np.zeros(samples, bool); dealt_all_ = np.zeros(samples); shield_ = np.zeros(samples); shield_given_ = [False]
+        revived_ = np.zeros(samples, bool); dealt_all_ = np.zeros(samples); shield_ = np.zeros(samples)
+        # Steel Will's damage cut (-20% per buff) only once its buffs are up: from the first attack on, never with buff block first
+        steel_n_ = float(tg.get('steel_will_buffs') or 0); steel_f_ = max(0.0, 1 - 0.2 * steel_n_); sbuf_ = np.zeros(samples, bool); bb_next_ = np.zeros(samples, bool)
         def hit_(left, dealt):
             if shp_:
                 soak_ = np.minimum(shield_, dealt); shield_[:] = shield_ - soak_; dealt = dealt - soak_
@@ -1721,7 +1725,12 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 d_ = (left <= floor_) & ~revived_ & okm
                 if d_.any():
                     left = np.where(d_, rev_ * np.maximum(1.0, mhp_ - cut_ * dealt_all_), left); revived_[:] = revived_ | d_
-            if shp_ and not shield_given_[0]: shield_[:] = np.where(left > floor_, shp_ * mhp_, 0.0); shield_given_[0] = True
+            # Steel Will (Zan 2026-12-23): after every attack it takes, the boss gets its shield back and keeps its buffs, unless
+            # buff block is on it ("buff_block" debuff, as for DEF break: on only as often as it lands, from its source's move)
+            if shp_ or steel_n_:
+                up_ = (left > floor_) & ~(on['buff_block'] | bb_next_)   # a block landed by this attack already stops the refresh
+                if shp_: shield_[:] = np.where(up_, shp_ * mhp_, shield_)
+                sbuf_[:] = sbuf_ | up_
             return left
         # "need_pct": 50 = the listed hits must take that share of the target's MAX HP, not kill it (Zan 2026-12-20: a raid
         # team is judged on taking the boss to 50% almost at once). The damage rules still see the target's real HP.
@@ -1790,6 +1799,9 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 on[eff_] = np.zeros(samples, bool)
                 for e2_, f2_, dr_ in draws:
                     if e2_ == eff_ and (ai_ in f2_ if isinstance(f2_, set) else f2_ <= ai_): on[eff_] = on[eff_] | dr_
+            bb_next_[:] = False
+            for e2_, f2_, dr_ in draws:
+                if e2_ == 'buff_block' and ((ai_ + 1) in f2_ if isinstance(f2_, set) else f2_ <= ai_ + 1): bb_next_[:] = bb_next_ | dr_
             u, fn, L = built(a.get('unit'), a.get('_drop') or ())   # "_drop": team buffs not up in time (see optimise)
             if not u: err = f"{a.get('unit')} has no build"; break
             s = u.skill(a.get('skill'))
@@ -1799,11 +1811,11 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 st = u.result['stats']; hits = max(1, s.get('hits') or 1); tab = {}; pc = pg = 0.0
                 for brk in (False, True):
                     for brd in (False, True):
-                        tga = dict(tg, hp=share, def_break=brk, brand=brd)
+                        tga = dict(tg, hp=share, def_break=brk, brand=brd, steel_will_buffs=0)
                         tab[(brk, brd)] = (float(np.ravel(fn.damage(st, [s], hit='crit', tg=tga, coop=co))[0]),
                                            float(np.ravel(fn.damage(st, [s], hit='noncrit', tg=tga, coop=co))[0])) + tuple(fn.hit_probs(st, s, tga)) \
                                           + (float(np.ravel(fn.damage(st, [s], hit='ad', tg=tga, coop=co))[0]),)
-                dealt = np.zeros(samples); cmax = nmax = 0.0
+                dealt = np.zeros(samples); cmax = nmax = 0.0; stv_ = np.where(sbuf_, steel_f_, 1.0) if steel_n_ else 1.0
                 for h in range(hits):
                     st_ = {e_: on[e_] for e_ in ('def_break', 'brand')}
                     for e_ in ('def_break', 'brand'):
@@ -1816,7 +1828,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                     glance = rng.random(samples) < pgv; crit = (~glance) & (rng.random(samples) < pcv)
                     # artifact additional damage can't crit and has no +-3% roll (Mozes, 2026-04-16); a glance is still taken to cut it
                     one = np.where(glance, 0.7, 1.0) * (np.where(crit, dc, dn) * (rng.triangular(1 - DAMAGE_ROLL, 1.0, 1 + DAMAGE_ROLL, samples) if DAMAGE_ROLL > 0 else 1.0) + da) / hits
-                    dealt += one
+                    dealt += one * stv_
                 if present is not None: dealt = dealt * present
                 # "effects_on_target": harmful effects on the target when the hits land (Kro, Brandia, Xiao Lin, Naomi ...)
                 eb_ = debuff_bonus(u, s, int(c.get('effects_on_target') or 0))
@@ -2779,8 +2791,8 @@ def optimise(team, acc, data, log=print):
             who = ' then '.join((f"(team-up) {p_['unit']} S{p_['skill']}" + (f" pulled {p_['pull_chance']:.0%}" if p_.get('pull_chance', 1) < 1 else '')) if p_.get('team_up_of') else f"{p_['unit']} S{p_['skill']}" for p_ in r['parts'])
             for d_ in r.get('debuffs') or []:
                 if d_.get('late'):
-                    notes.append(f"Kill check {r['name']}: {d_['unit']}{'' if d_.get('any_skill') else ' S' + str(d_['skill'])} {d_['late']}, so its {'DEF break' if d_['effect'] == 'def_break' else 'brand'} is NOT counted. Make {d_['unit']} move before the hits that need it, or set its skill order with \"ai\"."); continue
-                notes.append(f"Kill check {r['name']}: {d_['unit']} S{d_['skill']} lands {'DEF break' if d_['effect'] == 'def_break' else 'brand'} {d_['chance']:.0%} of the time (skill rate {d_['rate']:.0f}%"
+                    notes.append(f"Kill check {r['name']}: {d_['unit']}{'' if d_.get('any_skill') else ' S' + str(d_['skill'])} {d_['late']}, so its {DEBUFF_LABEL.get(d_['effect'], d_['effect'])} is NOT counted. Make {d_['unit']} move before the hits that need it, or set its skill order with \"ai\"."); continue
+                notes.append(f"Kill check {r['name']}: {d_['unit']} S{d_['skill']} lands {DEBUFF_LABEL.get(d_['effect'], d_['effect'])} {d_['chance']:.0%} of the time (skill rate {d_['rate']:.0f}%"
                              + ('' if d_['rate_known'] else ', not in the data so taken as 100') + f", ACC {d_['acc']:.0f} against RES {r['target'].get('res', KILL_DEFAULT_RES)}: resisted {d_['resist']:.0%}"
                              + (f", glancing {d_['glance_chance']:.0%}" if d_['glance_chance'] else '') + ')'
                              + (f". It counts from hit {d_['from_hit']} on" if d_.get('from_hit', 1) > 1 else ''))
@@ -2794,12 +2806,12 @@ def optimise(team, acc, data, log=print):
                 notes.append(f"Kill check {r['name']}: not counted as DEF break sources: {', '.join(r['def_break_unplanned'])}. No planned kill names that skill, and units in auto pick skills at random. Name it under \"DEF break must land from\" if your plan uses it.")
             if r.get('def_break_assumed'):
                 notes.append(f"Kill check {r['name']}: DEF break is ASSUMED to be up for every hit ({r['def_break_assumed']}), so its landing chance and move order are not checked. Name the monster that breaks DEF in this kill, or leave \"DEF break on enemy\" automatic, to have it checked.")
-            for eff_ in ('def_break', 'brand'):
+            for eff_ in ('def_break', 'brand', 'buff_block'):
                 src_ = [d_ for d_ in r.get('debuffs') or [] if d_['effect'] == eff_ and not d_.get('late')]
                 if len(src_) > 1:
                     miss_ = 1.0
                     for d_ in src_: miss_ *= 1 - d_['chance']
-                    notes.append(f"Kill check {r['name']}: {len(src_)} sources of {'DEF break' if eff_ == 'def_break' else 'brand'} ({', '.join(d_['unit'] + ' S' + str(d_['skill']) for d_ in src_)}): at least one lands {1 - miss_:.0%} of the time by the last hit.")
+                    notes.append(f"Kill check {r['name']}: {len(src_)} sources of {DEBUFF_LABEL.get(eff_, eff_)} ({', '.join(d_['unit'] + ' S' + str(d_['skill']) for d_ in src_)}): at least one lands {1 - miss_:.0%} of the time by the last hit.")
             for p_ in r['parts']:
                 if p_.get('leave_under') is not None:
                     notes.append(f"Kill check {r['name']}: after {p_['unit']} S{p_['skill']} the target must be at or under {p_['leave_under']:g}% HP (the hits so far must deal {p_['leave_needs']:,.0f}). "
