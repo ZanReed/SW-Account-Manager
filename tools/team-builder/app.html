@@ -1406,7 +1406,7 @@ def compare(units, ctx, acc, team):
             for lab, e, wh in saved:
                 if e.get('unit_id') == u.uid: cands.append((lab, e.get('rune_id_list') or [], e.get('artifact_id_list') or [], wh))
             cands.append(('the runes it wears', [r['rune_id'] for r in (u.u.get('runes') or [])], [a['rid'] for a in (u.u.get('artifacts') or [])], {'kind': 'worn'}))
-        # every complete saved build is sent, so the page can switch what "now" means (Deathlace 2026-12-22:
+        # every complete saved build is sent, so the page can switch what "now" means (player feedback 2026-12-22:
         # "it's not clear against what baseline"); the same runes saved twice are shown once
         best = None; opts = []; seen = {}
         for lab, ids_, aids_, wh in cands:
@@ -1529,7 +1529,7 @@ function finish(err) { setRunning(false); if (err) { statusEl().className = 'err
 const STATS = [['spd', 'Combat speed', 'Speed +'], ['hp', 'HP', 'HP +'], ['atk', 'ATK', 'ATK +'], ['df', 'DEF', 'DEF +'], ['cr', 'Crit rate', 'Crit rate'], ['cd', 'Crit damage', 'Crit damage'], ['res', 'Resistance', 'Resistance'], ['acc', 'Accuracy', 'Accuracy']];
 const GOAL_SCORE = { speed: null, damage: 'Skill damage', bruiser: 'Bruiser score', tank: 'Effective HP' };
 const fmt = v => Math.round(v).toLocaleString('en-US');
-// What "now" means on a result card: one of the monster's saved builds (Deathlace 2026-12-22: the card must say
+// What "now" means on a result card: one of the monster's saved builds (player feedback 2026-12-22: the card must say
 // which one, and show every piece, changed or not). Default = the strongest for the goal; the card's select switches it.
 const deckName = dt => DECK_TYPES[dt] ? DECK_TYPES[dt][0].replace(' (likely)', '') : 'saved';
 const cmpWhere = c => c.kind === 'rta' ? 'its RTA build' : c.kind === 'worn' ? 'the runes it wears now' : c.kind === 'siege' ? 'its siege defense' + (c.team && c.team.length ? ' (with ' + c.team.join(', ') + ')' : '') : `your ${deckName(c.dt)} deck` + (c.team && c.team.length ? ' (' + c.team.join(', ') + ')' : '');
