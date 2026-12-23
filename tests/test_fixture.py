@@ -175,5 +175,39 @@ for c_ in ('arena', 'siege', 'wgb', 'dungeon'):
     cds_[c_] = T.Ctx(t_, [], DATA).b['cd']
 check('guild flag: +25% CRIT DMG in siege and guild war only', cds_ == {'arena': 25, 'siege': 50, 'wgb': 50, 'dungeon': 25}, str(cds_))
 
+# ---- two tight limits at once: the search looks again, steered toward the limits, before it says "no build" (2026-12-24)
+T.beam.__defaults__ = (30, 10, 1500)   # a search this small loses every state that can reach both limits
+two_ = T.optimise({"content": "dungeon", "pool": "all", "units": [{"name": "Julie", "goal": "damage", "skill": 3, "floors": {"CR": 100},
+                                                                   "speed": {"min_plus": 130}}]}, T.Account(D), DATA, log=lambda *a: None)[0][0].result
+T.beam.__defaults__ = (200, 40, 8000)
+check('search: a build that meets a CRIT Rate and a speed minimum is found', bool(two_) and float(two_['stats']['cr']) >= 100 and two_['rune_spd'] + two_['swift_b'] >= 130,
+      str(two_ and (float(two_['stats']['cr']), two_['rune_spd'])))
+
+# ---- each monster is scored against the enemy it is planned to kill, not always the boss (2026-12-24)
+pt_team = {"content": "dungeon", "pool": "all", "target": {"def": 2500, "max_hp": 300000, "element": "Fire", "boss": True, "def_break": True},
+           "units": [{"name": "Julie", "goal": "damage"}, {"name": "Galleon", "goal": "damage"}],
+           "kill_checks": [{"name": "wave", "target": {"def": 1400, "max_hp": 30000, "element": "Water"}, "attackers": [{"unit": "Julie", "skill": 3}]},
+                           {"name": "boss", "target": {"def": 2500, "max_hp": 300000, "element": "Fire", "boss": True}, "attackers": [{"unit": "Julie", "skill": 1}, {"unit": "Galleon", "skill": 2}]}]}
+pt_ = lambda **k_: T.optimise(dict(json.loads(json.dumps(pt_team)), **k_), T.Account(D), DATA, log=lambda *a: None)
+pu_, _, _, pn_ = pt_()
+check('own target: the wave opener is scored on the wave enemy with full DEF, the other one on the boss',
+      (pu_[0].own_target['max_hp'], pu_[0].own_target['def_break'], pu_[1].own_target['max_hp']) == (30000, False, 300000), str([u_.own_target for u_ in pu_]))
+check('own target: the notes say who is scored against what', any('Julie S3 vs wave' in x_ for x_ in pn_))
+check('own target: "plan_targets": false scores everyone against the team target', all(not getattr(u_, 'own_target', None) for u_ in pt_(plan_targets=False)[0]))
+
+# ---- Fight sets finished by an Intangible rune count for the whole team too (rule 2.13, 2026-12-24)
+def fight_seen(sets_):
+    """How many Fight sets a teammate gets from a monster wearing runes of these sets."""
+    Dx = json.loads(json.dumps(D)); full = [u_ for u_ in Dx['unit_list'] if len(u_['runes']) == 6 and
+                                                      all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in u_['runes'])][:2]
+    full[0]['unit_master_id'], full[1]['unit_master_id'] = 19214, 14415
+    for i_, r_ in enumerate(sorted(full[0]['runes'], key=lambda r_: r_['slot_no'])): r_['set_id'] = sets_[i_]
+    for r_ in full[1]['runes']: r_['set_id'] = 4
+    team = {"content": "dungeon", "pool": "all", "units": [{"name": n_, "unit_id": u_['unit_id'], "goal": "damage", "use_runes": [r_['rune_id'] for r_ in u_['runes']]}
+                                                           for n_, u_ in zip(('Elsharion', 'Grogen'), full)]}
+    return T.optimise(team, T.Account(Dx), DATA, log=lambda *a: None)[0][1].result['ts'][19]
+check('team Fight sets: five Fight and one Intangible are three sets', fight_seen([19] * 5 + [25]) == 3)
+check('team Fight sets: an Intangible with two other broken sets adds nothing', fight_seen([19, 19, 19, 4, 2, 25]) == 1)
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)

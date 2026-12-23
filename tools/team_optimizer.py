@@ -473,6 +473,8 @@ TEAM_HELP = """Team file keys (JSON):
     name, awaken (1|2, optional), unit_id (optional, picks a copy), unit_master_id (optional: builds a monster that is not
                  in the box, e.g. one in monster storage or a base 2-3 star unit, as a fresh max-skilled copy)
     goal         speed | damage | bruiser | tank
+    target       the enemy this unit's damage is scored against (keys like the team target), when it differs from the team's; a unit
+                 named in a planned kill gets that kill's enemy by itself (team "plan_targets": false turns that off)
     skill        damage goal: skill number (default: highest damage); damage_skills for bruiser (default: all damaging)
     four_sets    allowed 4-sets (e.g. ["Violent"]); omit for any set or broken
     two_sets     allowed 2-sets (optional)
@@ -932,7 +934,9 @@ def two_set_counts(counts, int_free, prio):
 
 def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode=None, relic=None, spd0_lo=0, spd0_hi=10_000):
     # the build score's DEF break for this unit: the chance a planned break is up before its hits (see plan_def_break)
+    # and the enemy it is scored against: its own "target", else the planned kill that leans on it most (see plan_targets)
     utg_ = dict(ctx.target, def_break=unit.brk_p) if getattr(unit, 'brk_p', None) is not None else ctx.target
+    if getattr(unit, 'own_target', None): utg_ = dict(utg_, **unit.own_target)
     """Vectorised objective for one unit. Returns fn(V, counts, nint, S) -> (score, feasible)."""
     m = unit.m; spec = unit.spec; b = ctx.b; L = arts_L
     four_allowed = [SETID[s.lower()] for s in spec.get('four_sets', [])]
@@ -1327,6 +1331,21 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
                 p = p + np.minimum(x / v, 1.0)
             return p
         if prog_keys: fn.floor_prog = floor_prog   # only floors on stats the goal does not already chase
+    # progress toward EVERY limit, the speed minimum included. beam() uses it for a second search when the first finds no
+    # build: a partial build is judged with the best rune of each later slot for every stat at once, so with two tight
+    # limits (e.g. CR 100 and +145 speed) all kept states can look possible and none survive the last slot.
+    all_keys = [(k.upper(), v) for k, v in floors.items() if v > 0 and k.upper() != 'SPD']
+    if all_keys or spd_lo > 0 or plus_lo > 0:
+        AK = {'DEF+': 'df_plus', 'HP+': 'hp_plus', 'ATK+': 'atk_plus', 'HP': 'hp', 'DEF': 'df', 'ATK': 'atk', 'CR': 'cr', 'CD': 'cd', 'RES': 'res'}
+        need_spd = max(spd_lo, float((spec.get('floors') or {}).get('SPD') or 0))
+        def limit_prog(V, counts, nint):
+            st, _ = stats(V, counts, nint)
+            p = np.zeros(len(V))
+            for k, v in all_keys: p = p + np.minimum((st['acc'] + acc_line if k == 'ACC' else st[AK[k]]) / v, 1.0)
+            if plus_lo > 0: p = p + np.minimum(st['spd_plus'] / plus_lo, 1.0)
+            if need_spd > 0: p = p + np.minimum(st['spd'] / need_spd, 1.0)
+            return p
+        fn.limit_prog = limit_prog
     fn.stats = stats
     fn.skills = dsk
     fn.damage = damage
@@ -1708,6 +1727,34 @@ def fill_team_ups(units, ctx, checks):
         if at_: c['attackers'] = at_
         out.append(c)
     return out
+
+def plan_targets(units, team):
+    """Gives each damage unit the enemy it is there to kill. Without this every unit was scored against the one enemy picked
+    for the team (usually the boss), so a wave opener got the boss's element lines and a DEF break it never has. Unit key
+    "target" wins. Otherwise: the planned kill with the fewest attackers that names the unit (its own one-shot before a
+    shared boss kill), the one with the most HP when several tie, and the skill it uses there when the unit names none.
+    Sole attacker and no DEF break source named: scored on full DEF. Team "plan_targets": false turns the automatic part off."""
+    notes = []
+    for u in units:
+        own = u.spec.get('target')
+        if own:
+            u.own_target = {('defense' if k == 'def' else k): v for k, v in own.items() if v is not None or k == 'element'}; continue
+        if u.goal != 'damage' or team.get('plan_targets', True) is False: continue
+        best = None
+        for c in team.get('kill_checks') or []:
+            at = [a for a in c.get('attackers') or [] if a.get('unit')]
+            mine = [a for a in at if str(a['unit']).lower() == u.name.lower() and u.spec.get('skill') in (None, a.get('skill'))]
+            if not mine: continue
+            rank = (len({str(a['unit']).lower() for a in at}), -float((c.get('target') or {}).get('max_hp') or 0))
+            if best is None or rank < best[0]: best = (rank, c, mine[0])
+        if best is None: continue
+        (n, _), c, a = best
+        tg = {('defense' if k == 'def' else k): v for k, v in (c.get('target') or {}).items() if v is not None or k == 'element'}
+        if n == 1 and not c.get('debuffs') and 'def_break' not in tg: tg['def_break'] = False
+        u.own_target = tg
+        if not u.spec.get('skill') and a.get('skill'): u.spec = dict(u.spec, skill=a['skill'])
+        notes.append(f"{u.name} S{a.get('skill')} vs {c.get('name') or 'the planned kill'}")
+    return notes
 
 def fill_def_break(units, ctx, checks):
     """Planned kills that name no DEF break source (Zan 2026-12-22). With "DEF break on enemy" left automatic (target
@@ -2214,6 +2261,8 @@ def optimise(team, acc, data, log=print):
     used_r, used_a = set(), set()
     team_sets = Counter()
     notes = []
+    pt_ = plan_targets(units, team)
+    if pt_: notes.append('Damage is scored against the enemy each monster is planned to kill: ' + '; '.join(pt_) + '. Everyone else is scored against the enemy picked for the team.')
     _nib = [u.name for u in units if u.spec.get('_not_in_box')]
     if _nib: notes.append('Not in the box, built as a fresh level 40 copy with max skill-ups (monster storage, advanced storage or a base 2-3 star monster): ' + ', '.join(_nib) + '.')
     if getattr(ctx, 'def_break_auto', False):
@@ -2471,6 +2520,9 @@ def optimise(team, acc, data, log=print):
             f, L = art_flat(cur_arts)
             fn = fn_factory(f, L)
             sc, rs = beam(pool, fn, tracked, slot_ok, alts=alts_now if want_alts else None)
+            if rs is None and getattr(fn, 'limit_prog', None) is not None:   # second search, steered toward the limits
+                fn.floor_prog = fn.limit_prog
+                sc, rs = beam(pool, fn, tracked, slot_ok, alts=alts_now if want_alts else None)
             if rs is None:
                 if best[1] is None:
                     nt.append(f'{u.name}: no build meets the constraints (combat speed {lo}-{hi if hi < 10_000 else "any"} from the turn order and speed rules'
@@ -2509,7 +2561,10 @@ def optimise(team, acc, data, log=print):
         return dict(alts=alts_out, score=float(sc), runes=rs, arts=ua, relic=urel, spd=int(st['spd']), spd0=int(st['spd0']), stats=st, rune_spd=int(V[0, SPD]), swift_b=max(0, swift_b), lo=lo, hi=hi, acc_art=acc_line_v,
                         buffs=sorted(buffs), skills=[s['slot'] for s in fn.skills], skill_objs=list(fn.skills), ignores_def=fn.ignores_def, def_rule=fn.def_rule, def_w=fn.def_w, ts=dict(ts_for(u)))
     def aura_pairs(res):
+        # one Intangible rune finishes a set here too, when it is the build's only broken set (rule 2.13)
         c = Counter(r['set'] for r in res['runes'])
+        broken = [k for k, n in c.items() if k != INTANG and n % (4 if k in FOUR_SETS else 2)]
+        if c[INTANG] and len(broken) == 1: c[broken[0]] += 1
         return tuple(c[tsid] // 2 for tsid in (19, 20, 21, 22, 23))
     # unit "priority" (default 1): a higher number picks its runes before the others, whatever the listed order
     # (Zan 2026-12-20: e.g. in Temple of Chaos Deragron's damage is worth more than anyone else's on the team).
