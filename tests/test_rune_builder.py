@@ -683,6 +683,17 @@ if len(sys.argv) > 1:
         ff['kill_checks'][0]['target'] = {"max_hp": 400000, "def": 1500, "counter_top": True, "weak_taken_less": 20}
         sk_ = T.optimise(json.loads(json.dumps(ff)), T.Account(D), DATA, log=quiet)[1].kill_results[0][0]
         check('sacreon: the Guardian turns to the element that beats the main attacker', T.ADV.get(sk_.get('counter_element')), je_)
+        # ---- Steel Will comes back after every attack unless buff block is on the boss (Zan 2026-12-23)
+        sw_ = {"content": "dungeon", "target": {"def": 1500, "max_hp": 400000}, "units": [{"name": "Julie", "goal": "damage", "skill": 3}, {"name": "Megan", "goal": "speed"}],
+               "kill_checks": [{"name": "Boss", "target": {"max_hp": 400000, "def": 1500}, "attackers": [{"unit": "Megan", "skill": 2}, {"unit": "Julie", "skill": 3}, {"unit": "Julie", "skill": 1}]}]}
+        se_ = {}
+        for k_, tx_, db_ in (('plain', {}, None), ('steel', {"steel_will_buffs": 2, "shield_pct": 10}, None),
+                             ('block', {"steel_will_buffs": 2, "shield_pct": 10}, [{"unit": "Megan", "skill": 2, "effect": "buff_block"}])):
+            t_ = json.loads(json.dumps(sw_)); t_['kill_checks'][0]['target'].update(tx_)
+            if db_: t_['kill_checks'][0]['debuffs'] = db_
+            se_[k_] = T.optimise(t_, T.Account(D), DATA, log=quiet)[1].kill_results[0][0]['expected']
+        check('steel will: without buff block the shield soaks nearly everything', se_['steel'] < 0.2 * se_['plain'], True)
+        check('steel will: a buff block from the first attack lets damage through', se_['block'] > 0.6 * se_['plain'], True)
         # ---- upgrade hunt: held grinds ranked by what they gain (2026-12-20)
         hg = T.held_grinds(D)
         check('upgrade hunt: the export\'s grindstones are read', len(hg) > 0 and all(g_ in ('hero', 'legend') for g_ in hg.values()), True)
