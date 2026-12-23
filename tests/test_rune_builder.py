@@ -635,7 +635,7 @@ if len(sys.argv) > 1:
                       "units": [{"name": "Sabrina", "goal": "damage"}, {"name": "Shaina", "goal": "damage"}, {"name": "Talia", "goal": "damage"}],
                       "kill_checks": [{"name": "K", "attackers": at_}]}
                 rr = T.optimise(ct, T.Account(D), DATA, log=quiet); return rr[1].kill_results[0][0], rr[3]
-            t0, _ = tup([{"unit": "Sabrina", "skill": 1}]); t1, _ = tup([{"unit": "Sabrina", "skill": 1, "with": [{"unit": "Shaina", "skill": 1}]}])
+            t0, _ = tup([{"unit": "Sabrina", "skill": 1, "with": []}]); t1, _ = tup([{"unit": "Sabrina", "skill": 1, "with": [{"unit": "Shaina", "skill": 1}]}])
             t2, n2 = tup([{"unit": "Sabrina", "skill": 1, "with": [{"unit": "Shaina", "skill": 1}, {"unit": "Talia", "skill": 1}], "pulls": 1}])
             check('team-up: the partner adds its hit', t1['expected'] > t0['expected'] and len(t1['parts']) == 2 and t1['parts'][1]['team_up_of'] == 'Sabrina', True)
             check('team-up: one of two partners is pulled half the time each', all(abs(p_['pull_chance'] - 0.5) < 0.03 for p_ in t2['parts'][1:]), True)

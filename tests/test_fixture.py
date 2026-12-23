@@ -90,5 +90,28 @@ gal = next(u for u in units_sp if u.name == 'Galleon')
 check('team: Sonia-proof Galleon keeps combat DEF of at least 1,321', bool(gal.result) and float(gal.result['stats']['df']) >= 1321,
       str(gal.result and float(gal.result['stats']['df'])))
 
+# ---- Boomerang Warrior + Chakram Dancer team-up filled in by itself on planned kills
+def dragons(kills, sim=False):
+    team = {"content": "dungeon", "target": {"def": 1300, "max_hp": 60000, "res": 30}, "units": [{"name": "Sabrina", "goal": "damage"}, {"name": "Shaina", "goal": "damage"}],
+            "kill_checks": kills}
+    if sim: team["turn_sim"] = {"enemies": [{"name": "E", "spd": 60}]}
+    r_ = T.optimise(team, T.Account(D), DATA, log=lambda *a: None)
+    return r_[1].kill_results[0], r_[3]
+parts = lambda k: [(p_['unit'], p_['skill'], p_.get('team_up_of')) for p_ in k['parts']]
+boss = {"boss": True}
+ks, kn = dragons([{"name": "single", "attackers": [{"unit": "Sabrina", "skill": 2}]},
+                  {"name": "none", "attackers": [{"unit": "Sabrina", "skill": 2, "with": []}]},
+                  {"name": "aoe", "attackers": [{"unit": "Shaina", "skill": 2}]},
+                  {"name": "aoe boss", "target": boss, "attackers": [{"unit": "Shaina", "skill": 2}]}])
+check('team-up: the partner is filled in with its skill 1', parts(ks[0]) == [('Sabrina', 2, None), ('Shaina', 1, 'Sabrina')], str(parts(ks[0])))
+check('team-up: an empty "with" means no partner', parts(ks[1]) == [('Sabrina', 2, None)], str(parts(ks[1])))
+check('team-up: not after a skill that hits all enemies', parts(ks[2]) == [('Shaina', 2, None)], str(parts(ks[2])))
+check('team-up: after that skill against a boss', parts(ks[3]) == [('Shaina', 2, None), ('Sabrina', 1, 'Shaina')], str(parts(ks[3])))
+check('team-up: the report names what was added', any('attack together' in x_ for x_ in kn))
+# Shaina's passive breaks DEF on every hit, so her second hit gets it also when hers is the last skill listed
+last = [{"name": "last hit", "attackers": [{"unit": "Sabrina", "skill": 1, "with": []}, {"unit": "Shaina", "skill": 2}]}]
+late = [d_ for d_ in dragons(last, True)[0][0]['debuffs'] if d_['unit'] == 'Shaina']
+check('DEF break: a per-hit passive helps its own later hits in the last skill (simulated turn order)', len(late) == 1 and not late[0]['late'], str(late))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)

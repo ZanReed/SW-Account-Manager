@@ -429,6 +429,8 @@ TEAM_HELP = """Team file keys (JSON):
                A kill that names no DEF break source, with target "def_break" left unset, gets every teammate that can break DEF
                (active skill, or a passive on its attacks) as a source, timed like a named one; a break set by hand is
                taken as given and the report warns that it is not checked
+               A hit by a Boomerang Warrior or Chakram Dancer gets a teammate of the other family as its team-up partner
+               ("with", skill 1) by itself; after a skill that hits all enemies only against a boss. "with": [] = no partner
   units        list, in the order they pick runes. Per unit:
     name, awaken (1|2, optional), unit_id (optional, picks a copy), unit_master_id (optional: builds a monster that is not
                  in the box, e.g. one in monster storage or a base 2-3 star unit, as a fresh max-skilled copy)
@@ -1619,6 +1621,27 @@ def plan_def_break(units, ctx, team):
         if p_ > 0: out[byn[an].name] = dict(p=p_, frm=sorted({f for x in l_ for f in x[1]}))
     return out
 
+# Boomerang Warriors and Chakram Dancers attack together: when one attacks on its turn, one monster of the other family on the
+# team joins in with its skill 1 (skill texts of Returning Boomerang and Crescent Moon Slash). Keyed by unit_master_id // 100.
+TEAM_UP_FAMILY = {220: 219, 219: 220}
+def fill_team_ups(units, ctx, checks):
+    """Planned hits by a Boomerang Warrior or Chakram Dancer that say nothing about a team-up ("with" left out) get the
+    teammates of the other family as partners (Zan 2026-12-23), one of them pulled at random when there are several.
+    "with": [] = no partner; a "with" list is taken as given. The partner's skill 1 hits one enemy, so after a skill that hits
+    all enemies it is filled in only against a boss. Filled-in partners carry "_auto". Returns a new list."""
+    byn = {u.name.lower(): u for u in units}; fam = lambda u: int(u.u['unit_master_id']) // 100; out = []
+    for c in checks or []:
+        c = dict(c); boss_ = dict(ctx.target, **(c.get('target') or {})).get('boss'); at_ = []
+        for a in c.get('attackers') or []:
+            u = byn.get(str(a.get('unit', '')).lower()); s = u.skill(a.get('skill')) if u else None
+            if a.get('with') is None and s and s['mult'] and fam(u) in TEAM_UP_FAMILY and (boss_ or not s.get('aoe')):
+                w_ = [{"unit": x.name, "skill": 1, "_auto": True} for x in units if fam(x) == TEAM_UP_FAMILY[fam(u)]]
+                if w_: a = dict(a, **{'with': w_}); a.setdefault('pulls', 1)
+            at_.append(a)
+        if at_: c['attackers'] = at_
+        out.append(c)
+    return out
+
 def fill_def_break(units, ctx, checks):
     """Planned kills that name no DEF break source (Zan 2026-12-22). With "DEF break on enemy" left automatic (target
     def_break unset), every built teammate that can break DEF is filled in as a source, so the break counts only as often
@@ -1635,7 +1658,8 @@ def fill_def_break(units, ctx, checks):
         for key_ in ('debuffs', 'attackers'):
             for a_ in c.get(key_) or []:
                 named_.setdefault(str(a_.get('unit', '')).lower(), set()).add(a_.get('skill'))
-                for w_ in a_.get('with') or []: named_.setdefault(str(w_.get('unit', '')).lower(), set()).add(w_.get('skill', 1))
+                for w_ in a_.get('with') or []:
+                    if not w_.get('_auto'): named_.setdefault(str(w_.get('unit', '')).lower(), set()).add(w_.get('skill', 1))
     for c in checks or []:
         c = dict(c); tgt_ = c.get('target') or {}
         if any(d_.get('effect') == 'def_break' for d_ in c.get('debuffs') or []): out.append(c); continue
@@ -1643,17 +1667,18 @@ def fill_def_break(units, ctx, checks):
             if tgt_.get('def_break') if tgt_.get('def_break') is not None else ctx.target.get('def_break'):
                 c['_brk_assumed'] = 'set on this kill' if tgt_.get('def_break') is not None else 'set for the whole team'
             out.append(c); continue
-        inkill_ = {}
+        inkill_ = {}; tup_ = {}   # tup_: only swings here as a filled-in team-up partner, so its own move is not planned in this kill
         for a_ in c.get('attackers') or []:
             inkill_.setdefault(str(a_.get('unit', '')).lower(), []).append(a_.get('skill'))
-            for w_ in a_.get('with') or []: inkill_.setdefault(str(w_.get('unit', '')).lower(), []).append(w_.get('skill', 1))
+            for w_ in a_.get('with') or []: (tup_ if w_.get('_auto') else inkill_).setdefault(str(w_.get('unit', '')).lower(), []).append(w_.get('skill', 1))
         add_ = []
         for u in units:
             if not u.result or not u.result.get('runes'): continue
             act_, pas_, _ = def_break_sources(u)
             if not act_ and not pas_: continue
             k_ = u.name.lower()
-            if k_ in inkill_: picks_ = [x for x in dict.fromkeys(inkill_[k_]) if x in act_ or x in pas_]
+            join_ = [x for x in tup_.get(k_, ()) if x in act_ or x in pas_]
+            if k_ in inkill_: picks_ = [x for x in dict.fromkeys(inkill_[k_] + join_) if x in act_ or x in pas_]
             else:
                 # units in auto pick skills at random, not the best one in context (Zan 2026-12-22), so a skill counts
                 # only when the planned kills name it; other teammates that could break DEF are only reported
@@ -1662,6 +1687,7 @@ def fill_def_break(units, ctx, checks):
                 # it picks breaks, so it counts from its first move, whichever skill that is ("_any")
                 if not picks_ and all(s_['slot'] in act_ or s_['slot'] in pas_ for s_ in u.skills):
                     add_.append({"unit": u.name, "skill": min(act_ + pas_), "effect": "def_break", "_auto": True, "_any": True}); continue
+                picks_ = list(dict.fromkeys(picks_ + join_))
                 if not picks_: c.setdefault('_brk_unplanned', []).append(f"{u.name} S{(act_ or pas_)[0]}")
             add_ += [{"unit": u.name, "skill": x, "effect": "def_break", "_auto": True} for x in picks_]
         if add_: c['debuffs'] = list(c.get('debuffs') or []) + add_
@@ -1843,7 +1869,8 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             # team-up: allies that swing with this hit ("with": [{"unit", "skill": 1}], "pulls": how many of them are pulled,
             # default all). With fewer pulls than allies the pick is random; "_weakest" (set by the worst-case pass) pulls
             # the weakest ones instead. Their hits are co-op attacks (artifact line 225).
-            wl = a.get('with') or []
+            # (a filled-in partner that got no build is left out)
+            wl = [w for w in a.get('with') or [] if not w.get('_auto') or built(w.get('unit'))[0]]
             if wl:
                 sw_ = []
                 for w in wl:
@@ -1861,7 +1888,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                     full_, wp = swing(wu, wfn, ws, True); dealt = full_ * pres[:, j_]; left = hit_(left, dealt)
                     nhits += max(1, ws.get('hits') or 1)
                     if lim_ and counter_p is None and nhits >= lim_: counter_p = float((left > 0).mean())
-                    wp.update(expected=float(dealt.mean()), full=float(full_.mean()), team_up_of=u.name, pull_chance=float(pres[:, j_].mean()), buffs_missing=[]); parts.append(wp)
+                    wp.update(expected=float(dealt.mean()), full=float(full_.mean()), team_up_of=u.name, team_up_auto=bool(wl[j_].get('_auto')), pull_chance=float(pres[:, j_].mean()), buffs_missing=[]); parts.append(wp)
                 if k_ < n_: a['_random'] = (k_, n_)
             # threshold (Zan 2026-12-20: one AoE must drop the wave below 30% so that another AoE finishes; the project
             # rule is that the first AoE takes over 70% of each enemy's HP): "leave_under": 30 on a hit = after it, and
@@ -2068,7 +2095,9 @@ def optimise(team, acc, data, log=print):
                 s['speed'] = sp_
     hard_style_default(team, team['units'])
     units = [Unit(s, acc, data) for s in team['units']]
+    units = [Unit(s, acc, data) for s in team['units']]
     ctx = Ctx(team, units, data)
+    if team.get('kill_checks'): team = dict(team, kill_checks=fill_team_ups(units, ctx, team['kill_checks']))
     byname = {u.name.lower(): u for u in units}
     ctx.def_break_auto = ctx.target['def_break'] is None
     ctx.def_break_plan = {}
@@ -2683,7 +2712,14 @@ def optimise(team, acc, data, log=print):
                             dn_ = hm_[j_] if dn_ is None else min(dn_, hm_[j_])
                     for_ = [] if dn_ is None else [j_ for j_, h_ in enumerate(hm_) if h_ is None or h_ > dn_]
                     frm_ = min(for_) if for_ else None; d_['_hits'] = for_
-                    if frm_ is None:
+                    su_ = byname.get(str(d_.get('unit', '')).lower()); ss_ = su_.skill(d_.get('skill')) if su_ else None
+                    own_hit_ = ss_ and (ss_.get('hits') or 1) > 1 and not any(e_[0] == DEBUFF_EFFECT.get(d_.get('effect')) for e_ in ss_['eff']) \
+                        and any((str(x_.get('unit', '')).lower(), x_.get('skill', 1)) == (su_.name.lower(), ss_['slot']) for a_ in c_.get('attackers') or [] for x_ in [a_] + list(a_.get('with') or []))
+                    if frm_ is None and own_hit_:
+                        # a passive that debuffs on every hit (Shaina's Precision) still helps the later hits of its own skill,
+                        # also when that skill is the last one listed (Zan 2026-12-24: Dragons wave 3 never failed in 30 runs)
+                        d_['_from'] = len(at_)
+                    elif frm_ is None:
                         last_ = max(h_ for h_ in hm_ if h_ is not None)
                         d_['_late'] = (f"is used at move {dn_}, which is not before any later hit (the last hit is at move {last_})" if dn_ else f"is not used before the last hit at move {last_}")
                     else: d_['_from'] = frm_
@@ -2795,7 +2831,10 @@ def optimise(team, acc, data, log=print):
                 notes.append(f"Kill check {r['name']}: {d_['unit']} S{d_['skill']} lands {DEBUFF_LABEL.get(d_['effect'], d_['effect'])} {d_['chance']:.0%} of the time (skill rate {d_['rate']:.0f}%"
                              + ('' if d_['rate_known'] else ', not in the data so taken as 100') + f", ACC {d_['acc']:.0f} against RES {r['target'].get('res', KILL_DEFAULT_RES)}: resisted {d_['resist']:.0%}"
                              + (f", glancing {d_['glance_chance']:.0%}" if d_['glance_chance'] else '') + ')'
-                             + (f". It counts from hit {d_['from_hit']} on" if d_.get('from_hit', 1) > 1 else ''))
+                             + ('' if d_.get('from_hit', 1) <= 1 else f". It counts for the later hits of that same skill" if d_['from_hit'] > sum(1 for p_ in r['parts'] if not p_.get('team_up_of')) else f". It counts from hit {d_['from_hit']} on"))
+            tu_ = [f"{p_['unit']} with {p_['team_up_of']}" for p_ in r['parts'] if p_.get('team_up_auto')]
+            if tu_:
+                notes.append(f"Kill check {r['name']}: Boomerang Warriors and Chakram Dancers attack together, so these skill 1 hits were added: {', '.join(tu_)}.")
             au_ = [d_ for d_ in r.get('debuffs') or [] if d_.get('auto')]
             if au_:
                 oa_ = [d_['unit'] for d_ in au_ if d_.get('order_assumed') and not d_.get('late')]

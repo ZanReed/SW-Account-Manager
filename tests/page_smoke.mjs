@@ -56,6 +56,15 @@ await page.fill('#u2-soniaatk', '2200');
 await page.waitForTimeout(300);
 check('page: Sonia-proof goes into the team file', /"sonia_proof": 2200/.test(await page.$eval('#json', e => e.value)));
 
+// Boomerang Warrior + Chakram Dancer: the partner is automatic, and unticking it sends an empty list
+const tup = await page.evaluate(() => { const keep = JSON.stringify(state); const id = n => +Object.keys(DATA).find(i => DATA[i].name === n);
+  setMode('cairos'); state.units = ['Sabrina', 'Shaina'].map(n => Object.assign({}, state.units[0], { name: n, mid: id(n) }));
+  state.kills = [{ ei: 'custom', hp: 60000, def: 1300, atk: ['Sabrina|2', 'Shaina|2'] }]; render();
+  const box = [...document.querySelectorAll('span')].find(x => /^Hit 1 is a team-up/.test(x.textContent)).parentElement, chip = [...box.querySelectorAll('.chip')].find(x => x.textContent === 'Shaina');
+  const on = chip.getAttribute('aria-pressed'), auto = killChecks()[0].attackers.map(a => a.with); chip.click(); const off = killChecks()[0].attackers.map(a => a.with);
+  Object.assign(state, JSON.parse(keep)); render(); return { on, auto, off }; });
+check('page: team-up partner is filled in and can be unticked', tup.on === 'true' && tup.auto.every(x => x === undefined) && Array.isArray(tup.off[0]) && !tup.off[0].length && tup.off[1] === undefined, JSON.stringify(tup));
+
 await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.click('#run');
 await page.waitForTimeout(500);
