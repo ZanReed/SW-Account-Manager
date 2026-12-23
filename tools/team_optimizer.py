@@ -1647,6 +1647,9 @@ def plan_def_break(units, ctx, team):
 # Boomerang Warriors and Chakram Dancers attack together: when one attacks on its turn, one monster of the other family on the
 # team joins in with its skill 1 (skill texts of Returning Boomerang and Crescent Moon Slash). Keyed by unit_master_id // 100.
 TEAM_UP_FAMILY = {220: 219, 219: 220}
+def team_up_pair(a, b):
+    """Whether b joins a's attacks (Boomerang Warrior and Chakram Dancer)."""
+    return TEAM_UP_FAMILY.get(int(a.u['unit_master_id']) // 100) == int(b.u['unit_master_id']) // 100
 def fill_team_ups(units, ctx, checks):
     """Planned hits by a Boomerang Warrior or Chakram Dancer that say nothing about a team-up ("with" left out) get the
     teammates of the other family as partners (Zan 2026-12-23), one of them pulled at random when there are several.
@@ -2681,7 +2684,9 @@ def optimise(team, acc, data, log=print):
                     st_ = {s_['slot']: int((cds_.get(u.name.lower()) or {}).get(s_['slot'], 0)) for s_ in u.skills}
                     cdv_ = {s_['slot']: atb_skill_effects(s_)['cd'] for s_ in u.skills}
                     for m_ in tw_['moves']:
-                        if m_['side'] != 'A' or m_['name'].lower() != u.name.lower() or (end_ is not None and m_['n'] > end_): continue
+                        if m_['side'] != 'A' or (end_ is not None and m_['n'] > end_): continue
+                        if m_.get('joined') == u.name: st_ = {k_: max(0, v_ - 1) for k_, v_ in st_.items()}   # joined a teammate's attack
+                        if m_['name'].lower() != u.name.lower(): continue
                         for k_ in st_:
                             if k_ != m_['skill'] and st_[k_] > 0: st_[k_] -= 1
                         if m_['skill'] and cdv_.get(m_['skill']): st_[m_['skill']] = cdv_[m_['skill']] - 1
@@ -3070,7 +3075,7 @@ def atb_simulate(plan, data=None, log=None):
         sk = [s for s in sk if not s['passive']]
         U.append(dict(name=u.get('label', u['name']), side='A', spd=u['spd'], eff=u.get('spd_up_effect', 0), bar=float(u.get('bar', 0)), buff=0,
                       buff_self_new=False, skills=sk, cdleft={s['slot']: int((u.get('cd_start') or {}).get(s['slot'], 0)) for s in sk}, ai=u.get('ai'), order=i,
-                      every_spd=max([s['self_spd'] for s in every] + [u.get('self_spd_every_turn', 0)])))
+                      every_spd=max([s['self_spd'] for s in every] + [u.get('self_spd_every_turn', 0)]), joined_by=u.get('joined_by')))
     for j, e in enumerate(plan.get('enemies', [])):
         U.append(dict(name=e.get('name', f'Enemy{j + 1}'), side='E', spd=e['spd'], eff=0, bar=0.0, buff=0, buff_self_new=False,
                       skills=[], cdleft={}, ai=None, order=100 + j, every_spd=0))
@@ -3130,6 +3135,9 @@ def atb_simulate(plan, data=None, log=None):
                     mover['buff'] = max(mover['buff'], mover['every_spd']); mover['buff_self_new'] = True; note.append('self SPD buff (passive)')
                 seq.append(dict(n=len(seq) + 1, name=mover['name'], side=mover['side'], skill=s['slot'] if s else None,
                                 skill_name=s['name'] if s else '', notes='; '.join(note), bars=bars_before))
+                # a teammate that joins this attack (Boomerang Warrior + Chakram Dancer) has its cooldowns drop by 1 (Zan 2026-12-24)
+                for a in allies:
+                    if a is not mover and a['name'] == mover.get('joined_by'): a['cdleft'] = {k: max(0, v - 1) for k, v in a['cdleft'].items()}
                 # end of turn: cooldowns and own buff count down
                 if mover['buff'] > 0 and not mover['buff_self_new']: mover['buff'] -= 1
                 mover['buff_self_new'] = False
@@ -3197,12 +3205,14 @@ def turn_sim(units, ctx, plan):
     # same-speed teammates move in team slot order (Zan 2026-12-22): leader first, then the move order, then the list
     to_ = [str(n).lower() for n in plan.get('_order') or []]; ld_ = str(plan.get('_leader') or '').lower()
     us.sort(key=lambda u: (u.name.lower() != ld_, to_.index(u.name.lower()) if u.name.lower() in to_ else len(to_)))
+    # who joins whose attacks; with several possible partners one is pulled at random, so no cooldown drop is counted on
+    join_ = {u.name: p_[0] for u in us for p_ in [[x.name for x in us if team_up_pair(u, x)]] if len(p_) == 1}
     pl = dict(tick=ctx.tick, turns=int(plan.get('turns') or TURN_SIM_TURNS), spd_cap=plan.get('spd_cap'), atb_effects=plan.get('atb_effects', True), enemies=[dict(name=str(e.get('name') or f'Enemy {i + 1}'), spd=float(e['spd'])) for i, e in enumerate(plan.get('enemies') or []) if e.get('spd')],
               units=[dict(name=u.name, spd=u.result['spd'], spd_up_effect=art_flat(u.result['arts'])[1].get(206, 0), ai=u.spec.get('ai') or (plan.get('_ai') or {}).get(u.name.lower()),
-                          cd_start=(plan.get('_cd') or {}).get(u.name.lower()), skills=[atb_skill_effects(s) for s in u.skills]) for u in us])
+                          cd_start=(plan.get('_cd') or {}).get(u.name.lower()), skills=[atb_skill_effects(s) for s in u.skills], joined_by=join_.get(u.name)) for u in us])
     if not pl['units']: return None
     seq = atb_simulate(pl)
-    moves = [dict(n=m['n'], name=m['name'], side=m['side'], skill=m['skill'], skill_name=m['skill_name'], notes=m['notes']) for m in seq]
+    moves = [dict(n=m['n'], name=m['name'], side=m['side'], skill=m['skill'], skill_name=m['skill_name'], notes=m['notes'], joined=join_.get(m['name'])) for m in seq]
     fe = next((m for m in moves if m['side'] == 'E'), None)
     moved = []
     for m in moves:

@@ -936,7 +936,7 @@ function drawTurns(box) {
     for (const w of lastWaves) { const mv = w.moves.filter(m => !w.ends_at || m.n <= w.ends_at), cd = Object.entries(w.cd_start || {}).map(([n, o]) => Object.entries(o).filter(([, v]) => v).map(([s, v]) => `${(state.units.find(u => u.name.toLowerCase() === n) || { name: n }).name} S${s}: ${v} turn${v === 1 ? '' : 's'} left`).join(', ')).filter(Boolean).join('; ');
       box.append(el('span', { text: `${w.name}${cd ? '. Still on cooldown at its start: ' + cd : ''}${w.assumed ? '. No planned kill here, so it is taken as one move each' : !w.ends_at ? '. Its planned kills do not finish within the simulated moves' : ''}:` }),
         el('ol', { style: 'margin:0;padding-left:22px;display:flex;flex-direction:column;gap:2px' }, ...mv.map(m => el('li', { class: m.side === 'E' ? 'down' : '', text: m.side === 'E' ? `${m.name} (enemy turn)` : `${m.name}${m.skill ? ' S' + m.skill : ''}${m.skill_name ? ' · ' + m.skill_name : ''}` })))); }
-    box.append(el('span', { class: 'mut', text: 'Attack bars reset at each wave. A skill used in one wave is still on cooldown in the next, with one turn taken off between waves. A wave ends when its last planned kill is finished. Not counted: Violent procs, enemy skills and attack bar reduction.' }));
+    box.append(el('span', { class: 'mut', text: 'Attack bars reset at each wave. A skill used in one wave is still on cooldown in the next, with one turn taken off between waves, and one more each time a Boomerang Warrior or Chakram Dancer joins the other\'s attack. A wave ends when its last planned kill is finished. Not counted: Violent procs, enemy skills and attack bar reduction.' }));
     return; }
   const fe = tr.first_enemy;
   box.append(el('b', { text: 'Turn order from the final speeds' }),

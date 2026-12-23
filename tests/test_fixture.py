@@ -108,6 +108,10 @@ check('team-up: an empty "with" means no partner', parts(ks[1]) == [('Sabrina', 
 check('team-up: not after a skill that hits all enemies', parts(ks[2]) == [('Shaina', 2, None)], str(parts(ks[2])))
 check('team-up: after that skill against a boss', parts(ks[3]) == [('Shaina', 2, None), ('Sabrina', 1, 'Shaina')], str(parts(ks[3])))
 check('team-up: the report names what was added', any('attack together' in x_ for x_ in kn))
+# joining a partner's attack takes a turn off the cooldowns (Zan 2026-12-24)
+sim_ = lambda j_: [m_['skill'] for m_ in T.atb_simulate({"tick": 0.07, "turns": 4, "units": [dict(name="A", spd=200, joined_by=j_, skills=[dict(slot=1)]),
+    dict(name="B", spd=150, cd_start={2: 1}, skills=[dict(slot=1), dict(slot=2, cd=3)])]}) if m_['name'] == 'B'][0]
+check('team-up: joining an attack takes a turn off the cooldowns', (sim_(None), sim_('B')) == (1, 2), str((sim_(None), sim_('B'))))
 # the co-op line (225) and Female Warrior both add to the artifact damage lines, on the leading attack too (measured 2026-12-24)
 D_plain = D; D = json.loads(json.dumps(D))
 for a_ in list(D['artifacts']) + [x_ for u_ in D['unit_list'] for x_ in u_.get('artifacts') or []]: a_['sec_effects'] = [[225, 15, 0, 0, 0]]
