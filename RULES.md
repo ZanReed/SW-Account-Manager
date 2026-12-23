@@ -131,6 +131,9 @@ compared against the slot 2 SPD runes in use at their max grind potential.
   attack bar effects off on its wave (The Time of the Dead); Spiritual Realm halved CR and debuffs that land only on
   crits; Steel Fortress Steel Will and its shield; rift beasts' +50% damage from one element; Dimension Hole Guardian
   phases as separate waves and Sacreon's element switch; and others listed in `team_optimizer.py` (`target` keys).
+- Julie's skill 3 hits 6 times, and her AI is sure to use it, only at full HP. Reflect damage from Necropolis golems has to be
+  healed back before the next wave she opens: the tool assumes 20% of max HP per cleared wave (fitted to logged teams, not a
+  published number, team key `wave_heal`) and counts Shield sets at 15% of the wearer's base HP.
 - Damage-taken effects add together before the 70% cap: Brand +25%, Mirinae +30%, element damage taken and the
   target's reductions. Dr. Matteo's x1.2 multiplies on top and leaves artifact additional damage alone. Fixed damage
   is not raised by the artifact "damage dealt on [element]" line.

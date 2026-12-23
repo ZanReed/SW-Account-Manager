@@ -13,6 +13,7 @@ TOOLS = os.path.join(ROOT, 'tools')
 sys.path.insert(0, TOOLS)
 import sw_review as R
 import team_optimizer as T
+import numpy as np
 
 FIX = os.path.join(ROOT, 'tests', 'fixtures', 'synthetic-export.json')
 FAILS = []
@@ -250,6 +251,26 @@ au_, ac_, _, an_ = one_([{"name": "Julie", "goal": "damage"}, {"name": "Galleon"
 kr_ = ac_.kill_results[0]
 check('blank attackers: Julie opens the wave with skill 3', (kr_[0]['parts'][0]['unit'], kr_[0]['parts'][0]['skill']) == ('Julie', 3), str(kr_[0]['parts'][0]['unit']))
 check('blank attackers: the boss takes several rounds of hits until it dies', kr_[1]['chance'] >= 0.98 and len(kr_[1]['parts']) >= 3 and kr_[1].get('auto_attackers'), str((kr_[1]['chance'], len(kr_[1]['parts']))))
+
+# Julie S3 needs full HP (6 hits, sure AI); reflect damage on one wave has to be won back before the next (Zan 2026-12-24)
+w_ = lambda hp, sh, loss=8386.: float(T.full_hp_walk(np.array([hp]), [(loss, True), (0., False), (loss, True)], sh, 20)[0])
+check('full HP: enough HP heals the reflect back over two waves', w_(21324., 0) == 0)
+check('full HP: less HP falls short without a Shield set', w_(18244., 0) > 0.01)
+check('full HP: the same HP is fine with a Shield set', w_(18244., 1483) == 0)
+check('full HP: only one cleared wave heals half as much', float(T.full_hp_walk(np.array([21324.]), [(8386., True), (0., True)], 0, 20)[0]) > 0.1)
+gol_ = lambda n_, w: {"name": f"Wave {w} golem", "wave": w, "target": {"def": 800, "max_hp": 24000, "element": None, "boss": False, "reflect": 15, "count": n_}, "attackers": [{"unit": "Julie", "skill": 3}]}
+def fh_(n_, heal=20, **unit):
+    u_, c_, _, n2_ = one_([dict({"name": "Julie", "goal": "damage", "skill": 3}, **unit)], kill_checks=[gol_(n_, 1), gol_(n_, 2)], wave_heal=heal)
+    return u_[0].result, c_.kill_results, n2_
+r1_, k1_, _ = fh_(1, 100)
+keep_ = dict(use_runes=[r_['id'] for r_ in r1_['runes']], use_arts=[a_['id'] for a_ in r1_['arts'] if a_])
+r0_, k0_, n0_ = fh_(1, 0, **keep_)
+check('full HP: no healing means the second wave fails', k0_[0][1]['chance'] == 0 and k0_[0][1]['full_hp']['missing'] > 0 and k0_[1] == 0, str(k0_[0][1].get('full_hp')))
+check('full HP: the report says why and how to fix it', any('reflect damage' in x_ and 'Shield set' in x_ for x_ in n0_))
+check('full HP: full healing passes', k1_[0][1]['full_hp']['missing'] == 0)
+r2_, k2_, _ = fh_(1, 0)
+check('full HP: the search finds a build that stays at full HP', k2_[0][1]['full_hp']['missing'] == 0, str(k2_[0][1]['full_hp']))
+check('full HP: enemies without a reflect passive change nothing', getattr(one_([{"name": "Julie", "goal": "damage", "skill": 3}], kill_checks=[dict(gol_(1, w), target=dict(gol_(1, w)['target'], reflect=0)) for w in (1, 2)])[0][0], 'full_hp', None) is None)
 kf_ = one_([{"name": "Julie", "goal": "damage"}, {"name": "Galleon", "goal": "bruiser"}], kill_checks=[dict(ak_[0], target=dict(ak_[0]['target'], max_hp=110000))], turn_sim=dict(ts_, waves=ts_['waves'][:1]))
 check('blank attackers: single-target hits fill in when the AoE is not enough, and the report says so',
       kf_[1].kill_results[0][0].get('one_enemy') and not kr_[0].get('one_enemy') and any('single-target hits, all on this one enemy' in n_ for n_ in kf_[3]), str([(p_['unit'], p_['skill']) for p_ in kf_[1].kill_results[0][0]['parts']]))
