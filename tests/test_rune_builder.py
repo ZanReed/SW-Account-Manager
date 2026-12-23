@@ -529,7 +529,8 @@ if len(sys.argv) > 1:
         check('trade-back: the summed relative change is not negative', sum(u_.result['score'] / x0[u_.name] - 1 for u_ in xu) >= -1e-9, True)
         check('trade-back: the notes say what happened', any(n_.startswith('Trade-back') for n_ in xn), True)
         # ---- unit "priority" (Zan 2026-12-20): a higher number picks first and counts more in trades
-        pt = {"content": "dungeon", "target": {"def": 1500, "max_hp": 300000, "element": "Dark"}, "units": [{"name": n_, "goal": "damage"} for n_ in ("Julie", "Sabrina", "Liam")]}
+        pt = {"content": "dungeon", "fight_value": False,   # off: teammates' Fight sets would change the scores compared here
+              "target": {"def": 1500, "max_hp": 300000, "element": "Dark"}, "units": [{"name": n_, "goal": "damage"} for n_ in ("Julie", "Sabrina", "Liam")]}
         p0 = {u_.name: u_.result['score'] for u_ in T.optimise(json.loads(json.dumps(pt)), T.Account(D), DATA, log=quiet)[0]}
         pt['units'][2]['priority'] = 3
         pu, _, _, pn = T.optimise(pt, T.Account(D), DATA, log=quiet)
@@ -539,7 +540,7 @@ if len(sys.argv) > 1:
         check('priority: the notes give the picking order', any(n_.startswith('Priority') and 'Liam (x3), Julie' in n_ for n_ in pn), True)
         pids = [r_['id'] for u_ in pu for r_ in u_.result['runes']]
         check('priority: no rune is used twice', len(set(pids)), len(pids))
-        pd = {"content": "dungeon", "target": {"def": 1500, "max_hp": 300000, "element": "Dark"}, "decks": [
+        pd = {"content": "dungeon", "fight_value": False, "target": {"def": 1500, "max_hp": 300000, "element": "Dark"}, "decks": [
             {"name": "A", "units": [{"name": "Julie", "goal": "damage"}]}, {"name": "B", "units": [{"name": "Sabrina", "goal": "damage"}, {"name": "Liam", "goal": "damage", "priority": 3}]}]}
         pk = T.optimise_decks(pd, T.Account(D), DATA, log=quiet)
         pkids = [r_['id'] for x in pk for u_ in x[2] for r_ in u_.result['runes']]
