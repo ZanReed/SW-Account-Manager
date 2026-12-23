@@ -126,6 +126,16 @@ last = [{"name": "last hit", "attackers": [{"unit": "Sabrina", "skill": 1, "with
 late = [d_ for d_ in dragons(last, True)[0][0]['debuffs'] if d_['unit'] == 'Shaina']
 check('DEF break: a per-hit passive helps its own later hits in the last skill (simulated turn order)', len(late) == 1 and not late[0]['late'], str(late))
 
+# ---- Agrius ignores more of a boss's DEF the bigger his speed lead over it (measured on Zan's Punisher's Crypt clip, 2026-12-24)
+D_ag = json.loads(json.dumps(D)); ag_u = next(u_ for u_ in D_ag['unit_list'] if len(u_['runes']) == 6); ag_u['unit_master_id'] = 34112
+ag_t = lambda **k_: dict({"max_hp": 150000, "def": 2338, "element": "Light", "boss": True}, **k_)
+ag_team = {"content": "dungeon", "pool": "all", "target": ag_t(), "units": [{"name": "Agrius", "goal": "damage", "skill": 2, "buffs": []}],
+           "kill_checks": [{"name": str(i_), "target": ag_t(**k_), "attackers": [{"unit": "Agrius", "skill": 2}]} for i_, k_ in
+                           enumerate([dict(spd=999), dict(spd=130), dict(spd=130, slow=True), dict(spd=1), dict(spd=1, boss=False)])]}
+ag_h = [k_['parts'][0]['crit'] for k_ in T.optimise(ag_team, T.Account(D_ag), DATA, log=lambda *a: None)[1].kill_results[0]]
+check('Agrius: no DEF ignore against a faster boss or outside boss battles', abs(ag_h[0] - ag_h[4]) < 1, str(ag_h))
+check('Agrius: more damage the bigger the speed lead, and slow on the boss widens it', ag_h[0] <= ag_h[1] < ag_h[2] <= ag_h[3], str(ag_h))
+
 # ---- a Homunculus uses the skills its copy has learned, not its first ones
 homu = T.learned_skills({'skills': [[10131012, 5], [10132021, 6], [10133030, 5], [10134000, 1]]}, DATA['1000113'])
 check('homunculus: the learned skills replace the first ones', [s_['name'] for s_ in homu['skills']] ==

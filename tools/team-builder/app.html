@@ -420,6 +420,7 @@ function unitSpec(u, view) {
 function teamFile() {
   const t = { content: state.content, pool: state.pool, speed_margin: +state.margin || 0, ...(state.content === 'wgb' ? { side: state.wside || 'offense' } : {}),
     target: { def: +state.tdef || 0, element: state.tel || null, max_hp: +state.thp || 35000 } };
+  { const e = state.enemy !== '' && state.enemy != null ? enemies()[+state.enemy] : null; if (e && e.spd) t.target.spd = e.spd; }   // Agrius's DEF ignore reads the boss's speed
   if (state.tbrk !== 'auto') t.target.def_break = state.tbrk === 'yes';
   Object.assign(t.target, passKeys(state.tp || {}), state.mode === 'beast' ? twisted(state.tel) : {});
   if ((state.allies || []).length) t.allies = state.allies.slice();
@@ -765,7 +766,7 @@ const ownTeamUp = (k, a, j) => { const tu = (k.tu || {})[j]; return !!tu && (tu.
 function killChecks() {
   if (!isPve()) return [];
   return (state.kills || []).map((k, i) => { const e = k.ei !== 'custom' ? enemies()[+k.ei] : null;
-    const target = e ? Object.assign({ def: e.def, max_hp: e.hp, element: e.el || null, res: e.res }, NO_PASSIVES, passKeys(Object.assign(fromPreset(e), state.tp && state.tp.crhalf === 'yes' ? { crbuffs: state.tp.crbuffs } : {}))) : Object.assign({ def: +k.def || 0, max_hp: +k.hp || 0, element: k.el || null, res: k.res === '' || k.res == null ? 50 : +k.res }, state.mode === 'beast' ? twisted(k.el || state.tel) : {});
+    const target = e ? Object.assign({ def: e.def, max_hp: e.hp, element: e.el || null, res: e.res }, e.spd ? { spd: e.spd } : {}, NO_PASSIVES, passKeys(Object.assign(fromPreset(e), state.tp && state.tp.crhalf === 'yes' ? { crbuffs: state.tp.crbuffs } : {}))) : Object.assign({ def: +k.def || 0, max_hp: +k.hp || 0, element: k.el || null, res: k.res === '' || k.res == null ? 50 : +k.res }, state.mode === 'beast' ? twisted(k.el || state.tel) : {});
     const attackers = (k.atk || []).map((a, j) => { if (!a) return null; const [n, s] = a.split('|'); const o = { unit: n, skill: +s }; if (k.thrHit !== '' && k.thrHit != null && +k.thrHit === j && num0(k.thrPct) != null) o.leave_under = num0(k.thrPct); const tu = (k.tu || {})[j], own = ownTeamUp(k, a, j); if (own && autoTeamUp(k, a)) o.with = []; const w = own ? (tu.with || []).filter(x => x !== n && state.units.some(u => u.name === x)) : []; if (w.length) { o.with = w.map(x => ({ unit: x, skill: 1 })); if (tu.pulls && +tu.pulls < w.length) o.pulls = +tu.pulls; } return o; }).filter(a => a && state.units.some(u => u.name === a.unit));
     if ([].concat(k.brk || [])[0] === 'none') target.def_break = false;
     const debuffs = [['brk', 'def_break'], ['brd', 'brand'], ['bbk', 'buff_block']].flatMap(([f, effect]) => [].concat(k[f] || []).filter(x => x && x !== 'none').map(x => { const [n, s] = x.split('|'); return { unit: n, skill: +s, effect }; })).filter(d => state.units.some(u => u.name === d.unit));

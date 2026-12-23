@@ -85,7 +85,10 @@ ELEM_DMG_LINE = {'Fire': 300, 'Water': 301, 'Wind': 302, 'Light': 303, 'Dark': 3
 #       an optional 5th value = the lost HP share at which DEF is ignored fully
 #       + no_buff_bonus when the target has no buffs (target "buffed": false)
 #   ('chance', p): ignores DEF on a p chance per hit (expected value)
-#   ('boss_spd', s): boss battles only (target "boss": true): full ignore once buffed combat SPD >= s (Mozes: Agrius > 375), else none
+#   ('boss_spd', g): boss battles only (target "boss": true): share of DEF ignored = (buffed combat SPD - boss SPD) / g, clipped to
+#       0..1. "In proportion to the Attack Speed difference" (skill text). Full at a lead of about 200, fitted to Zan's Punisher's
+#       Crypt clip (2026-12-24, one kill); agrees with Mozes's "over 375" there (boss 175 SPD). Boss SPD = target "spd"
+#       (175 when not given), x0.7 with target "slow": true
 #   ('def_ratio', r): full ignore when the target's DEF (after DEF break / DEF buff) is r x the attacker's combat ATK or less
 #       (Sonia S2 Guard Crush: "if the target's Defense is 60% or less than your Attack Power"), else none
 #   ('cond',): needs a target state the tool doesn't model (debuffed, frozen, attack bar, DEF comparison); off unless the
@@ -96,7 +99,7 @@ IGNORE_DEF_RULES = {
     'Master of Assassination (Passive)': ('lost_hp', 0.3, 1.0, 0.3),     # at least 30%, up to 100%; +30% vs no buffs
     "Hawk's Eye (Passive)": ('chance', 0.20),                            # 20% (+15% per harmful effect, not modelled)
     'Dark Dragon Attack': ('chance', 0.25),
-    'Spear of Penetration (Passive)': ('boss_spd', 375),                 # Agrius
+    'Spear of Penetration (Passive)': ('boss_spd', 200),                 # Agrius
     'Guard Crush': ('def_ratio', 0.6),                                   # Sonia S2: target DEF <= 60% of her ATK (was scored as always)
     'Hyakuretsukyaku': ('cond',), 'Blade Dance of Night': ('cond',), 'Hoyokusen': ('cond',), 'Meteor Strike': ('cond',),
     'Thunder Strike': ('cond',), 'Aggressive Assault': ('cond',), 'Jet Engine (Passive)': ('cond',),
@@ -351,7 +354,7 @@ TEAM_HELP = """Team file keys (JSON):
                 "def_buff": true (DEF +70%; cancels a DEF break), "max_hit_pct": 10 (no hit can exceed 10% of max HP), "hp": 1.0 (target's HP share before the skill), "max_hp": 35000 (target max HP; the
                 'CRIT DMG+ as enemy HP is good/bad' lines and skill formulas with "Target Current HP %" are read before each hit,
                 so they change as the target's HP drops; "Target MAX HP" in skill formulas reads max_hp),
-                "brand": false, "buffed": false, "boss": true/false (boss battle: e.g. Agrius's passive DEF ignore),
+                "brand": false, "buffed": false, "boss": true/false (boss battle: e.g. Agrius's passive DEF ignore), "spd": 175 (the boss's combat SPD) and "slow": true (its SPD x0.7), both read by that passive,
                 boss passives (knowledge/12, Zan 2026-12-11): "cr_halved": true + "cr_bonus": 5 x beneficial effects
                 granted in battle (Spiritual Realm Spiritual Pact; the +15% element bonus is added after halving),
                 "barrier_hits": 7 (Necropolis Soul Barrier: the first N hits deal nothing), "revive_pct": 50 and "max_hp_cut": 30
@@ -1113,7 +1116,9 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             if rule is None: fdef = fdef_normal
             elif rule[0] == 'full': fdef = fdef_full
             elif rule[0] == 'chance': fdef = rule[1] * fdef_full + (1 - rule[1]) * fdef_normal
-            elif rule[0] == 'boss_spd': fdef = np.where(spdv >= rule[1], fdef_full, fdef_normal) if tgt.get('boss') else fdef_normal
+            elif rule[0] == 'boss_spd':
+                ig_ = np.clip((spdv - float(tgt.get('spd') or 175) * (0.7 if tgt.get('slow') else 1)) / rule[1], 0, 1) if tgt.get('boss') else 0.0
+                fdef = pb_ * 1000 / (1140 + 3.5 * tdef_b_ * (1 - ig_)) + (1 - pb_) * 1000 / (1140 + 3.5 * tdef_n_ * (1 - ig_))
             elif rule[0] == 'def_ratio': fdef = np.where(tdef <= rule[1] * atk + 1e-9, fdef_full, fdef_normal)
             else: fdef = None   # lost_hp: per hit below
             # 'Buff Bonus Damage' (e.g. Julie S3): flat +X% skill damage when the target has any buff (Zan: flat 50%).
@@ -3377,7 +3382,7 @@ def write_report(units, ctx, check, notes, acc, data, out, team):
             fx = [s['slot'] for s in u.result.get('skill_objs', []) if is_fixed(s['mult'])]
             if ign:
                 kinds = {'full': 'fully', 'lost_hp': 'in proportion to the target\'s lost HP, read before each hit', 'chance': 'on its chance per hit',
-                         'boss_spd': 'in boss battles once buffed SPD reaches the threshold',
+                         'boss_spd': 'in boss battles, more the bigger its speed lead over the boss (all DEF at a lead of about 200)',
                          'def_ratio': f"when the target's DEF ({ctx.target['defense']:,.0f}) is 60% of its ATK or less: "
                                       + ('met' if ctx.target['defense'] <= GUARD_CRUSH_RATIO * float(np.ravel(u.result['stats']['atk'])[0]) else 'NOT met')
                                       + " with this build before any DEF break (DEF break counts in the damage)"}

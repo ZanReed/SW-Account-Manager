@@ -81,7 +81,7 @@ check('SPD buff with Miriam passive: 30 + floor(30 x 35%) = 40%', T.buff_mult(30
 check('ATK buff, 8% artifact line + Miriam: floor(54) + floor(17.5) = 71%', T.buff_mult(50, 8, 35), 1.71, 1e-9)
 check('Miriam listed as a team passive', T.TEAM_PASSIVES['Miriam']['buff_effect'], {'atk': 35, 'def': 35, 'spd': 35})
 check('Liam S3 DEF ignore scales with lost HP', T.IGNORE_DEF_RULES['Unlimited Power'][0], 'lost_hp')
-check('Agrius passive DEF ignore needs a boss battle and 375 buffed SPD', T.IGNORE_DEF_RULES['Spear of Penetration (Passive)'], ('boss_spd', 375))
+check('Agrius passive DEF ignore grows with the speed lead over a boss, full at 200', T.IGNORE_DEF_RULES['Spear of Penetration (Passive)'], ('boss_spd', 200))
 # Sonia-proof builds (2026-12-21): Guard Crush ignores DEF when target DEF <= 60% of Sonia's ATK
 check('Sonia S2 Guard Crush is a 60% DEF-ratio ignore (was scored as always)', T.IGNORE_DEF_RULES['Guard Crush'], ('def_ratio', 0.6))
 check('Sonia-proof default: enemy Sonia 3,000 combat ATK -> 1,801 combat DEF', T.sonia_proof_def(ctx(), True), 1801)
