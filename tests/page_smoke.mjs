@@ -85,7 +85,7 @@ const status = await page.$eval('#status', e => e.textContent);
 const frame = page.frames().find(f => f !== page.mainFrame());
 const report = frame ? await frame.evaluate(() => document.body.innerText) : '';
 check('page: optimize finishes with a report', report.includes('Bernard') && report.includes('Julie'), status);
-// result cards list every rune and artifact of the final build, changed or not (Deathlace 2026-12-22)
+// result cards list every rune and artifact of the final build, changed or not (player feedback 2026-12-22)
 const fb = await page.evaluate(() => (lastRows || []).filter(r => r.steps).map(r => { const a = [...document.querySelectorAll('#changes article')].find(x => x.querySelector('b').textContent === r.name);
   const d = a && [...a.querySelectorAll('details')].find(x => /Full build/.test(x.querySelector('summary').textContent)); return { name: r.name, want: r.steps.length, got: d ? d.querySelectorAll(':scope > div > div').length : -1 }; }));
 check('page: result cards show the full build', fb.length > 0 && fb.every(x => x.got === x.want && x.want >= 6), JSON.stringify(fb));

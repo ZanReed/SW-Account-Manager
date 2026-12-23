@@ -92,7 +92,7 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - Export format: [SWEX](https://github.com/Xzandro/sw-exporter) by Xzandro.
 - With thanks to MozesSW and jx9, whose videos and guides taught much of the game knowledge behind these rules. The rules here are restated in our own words; any mistakes are ours.
 - The Sonia-proof build option follows Mark Nachazel's [Sonia proof calculator](https://github.com/marknach/sonia-proof-calculator) (the idea and the threshold; no code was copied).
-- PvE enemy and boss stats (`tools/team-builder/pve.json`): from [SWGT](https://swgt.io). Dimension Hole level 5 was replaced on 2026-12-23 with the stats the game itself sent in logged runs (most HP is 15-35% lower than SWGT listed); levels 1 to 4 are still SWGT's. Sacreon's phase 1 DEF includes its +50% passive. Speed tick and damage checks were compared against SWGT and swcalc.cz.
+- PvE enemy and boss stats (`tools/team-builder/pve.json`): from [SWGT](https://swgt.io). Dimension Hole level 5 was replaced on 2026-12-23 with stats measured in real runs (most HP is 15-35% lower than SWGT listed); levels 1 to 4 are still SWGT's. Sacreon's phase 1 DEF includes its +50% passive. Speed tick and damage checks were compared against SWGT and swcalc.cz.
 
 ## License
 

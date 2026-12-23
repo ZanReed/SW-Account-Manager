@@ -279,9 +279,9 @@ SELF_BOSS_PASSIVE = {'Himmel the Hero (Passive)': 100, 'Skyborne Knight (Passive
 IMMUNE_BONUS = {'Touch of Mercy': 50, 'Phantom Crush': 30, 'Air Magic Bullet - Advance': 100}
 # Measured (Zan's Giants clip 2026-12-24): this bonus adds to the element / damage-dealt lines instead of multiplying with them
 IMMUNE_BONUS_ADDS = {'Air Magic Bullet - Advance'}
-# Skill text the skill-effect data leaves out (2026-12-24, found with Zan's arena and guild war logs). Keyed by the game's skill
+# Skill text the skill-effect data leaves out (2026-12-24, checked against real hits). Keyed by the game's skill
 # id, because skills that share a name can differ.
-# Extra CRIT DMG / CRIT Rate for that skill only: Grogen S3 +150% (logged hits of 56,016 and 44,674 against 54,700 and 44,900 predicted with it)
+# Extra CRIT DMG / CRIT Rate for that skill only: Grogen S3 +150% (real hits of 56,016 and 44,674 against 54,700 and 44,900 predicted with it)
 SKILL_CRIT = {2915: dict(cd=150), 10115: dict(cd=50), 10135: dict(cd=50),       # Grogen S3 Decimate, Cassie S3 Devil's Bullet
               19212: dict(cd=100), 19612: dict(cd=100), 2756: dict(cd=50, cr=50)}  # Triss S3, Enshia S3, Purian S2
 # Damage +N% per harmful effect on the enemy. Added to the element / damage-dealt lines like Air Magic Bullet's bonus (the one
@@ -297,7 +297,7 @@ DMG_PER_DEBUFF_PASSIVE = {19713: 20, 1163: 30, 6113: 20, 6163: 20, 6178: 20, 106
 # Damage +N% per beneficial effect on the monster itself. Count: the buffs in its plan, or unit "own_buffs": N when that is more.
 DMG_PER_BUFF = {22713: 15, 23213: 15, 17407: 5, 17408: 5, 17410: 5, 17907: 5, 17908: 5, 17910: 5}
 # ATK +N% per beneficial effect on the monster itself. Added to the ATK buff's +50%, not multiplied: with 5 buffs, then 4 after
-# the enemy broke her shield, two logged Elsharion hits land within 2%. Her Attack Speed bonus is not scored (no sign of it there).
+# the enemy broke her shield, two real Elsharion hits land within 2%. Her Attack Speed bonus is not scored (no sign of it there).
 ATK_PER_BUFF = {10014: 30}   # Elsharion's Master of Magic Power
 IMMUNE_BONUS_ONLY = {('Iron', 'Pulverize'): 50}   # a skill name shared in the family; only this monster's text has the bonus
 # MAX HP fixed-damage skills whose text gives a smaller share against a boss
@@ -334,7 +334,7 @@ CONTENT = {  # tick %, default tower/totem SPD %, leader areas that apply
 MAX_BUILDINGS = dict(atk=20, element_atk=21, hp=20, def_=20, spd=15, cd=25)
 # Content bonus on top of the buildings (Mozes, confirmed by Zan 2026-12-10): totals are 41% ATK / 20% HP, DEF
 # elsewhere, 46 / 25 in Cairos dungeons, 46 / 40 in guild content. (Labyrinth 69% ATK / 45% HP is not a content option.)
-# Guild content also has the Flag of Rage, CRIT DMG +25% (found missing 2026-12-24: Zan's guild war hits ran 4 to 14% above the
+# Guild content also has the Flag of Rage, CRIT DMG +25% (found missing 2026-12-24: real hits in guild content ran 4 to 14% above the
 # tool on five monsters, and land within about 3% for most of them with it). The ATK total stays at Mozes's 46%: a further +15%
 # for a full Flag of Battle puts the same hits about 3% under on average, so it is not added.
 CONTENT_BONUS = {'dungeon': dict(atk=5, hp=5, def_=5), 'siege': dict(atk=5, hp=20, def_=20, cd=25), 'wgb': dict(atk=5, hp=20, def_=20, cd=25)}

@@ -142,7 +142,7 @@ check('homunculus: the learned skills replace the first ones', [s_['name'] for s
       ['Shock Ray - Amplify', 'Air Magic Bullet - Advance', 'Sharp Wind', 'Magic Power Explosion (Passive)'], str([s_['name'] for s_ in homu['skills']]))
 check('homunculus: without learned skills the first ones stay', T.learned_skills({'skills': [[10131000, 1]]}, DATA['1000113'])['skills'] == DATA['1000113']['skills'])
 
-# ---- damage effects the skill data leaves out (Zan's arena and guild war logs, 2026-12-24)
+# ---- damage effects the skill data leaves out (checked against real hits, 2026-12-24)
 def swapped(mid, name, skill, kills, **unit_):
     """The first monster with six finished 6-star runes turned into another one, keeping its runes; the crit damage of each kill."""
     Dx = json.loads(json.dumps(D)); ux = next(u_ for u_ in Dx['unit_list'] if len(u_['runes']) == 6 and
