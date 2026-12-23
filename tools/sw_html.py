@@ -290,11 +290,20 @@ def relic_card_team(x, user):
 
 
 
+def write_teams(teams, out, name='team-builds.html', title='Team builds'):
+    """Several teams in one page, one tab each. teams: team_data() dicts, each with optional "tab" (short tab label), "title",
+    "summary" (a line under the title) and "figs" ([[number, label], ...] shown as headline figures)."""
+    path = os.path.join(out, name)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(page(title, dict(kind='team', name=title, teams=teams)))
+    return path
+
+
 def write_team(data, out, name='team-report.html'):
     """data: the dict team_optimizer.team_data() returns (also saved as team-report.json)."""
     path = os.path.join(out, name)
     with open(path, 'w', encoding='utf-8') as f:
-        f.write(page('Team report · ' + ', '.join(u['name'] for u in data.get('units', [])), data))
+        f.write(page('Team builds' if data.get('teams') else 'Team report · ' + ', '.join(u['name'] for u in data.get('units', [])), data))
     return path
 
 
@@ -429,7 +438,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 .loading{color:var(--mute)}
 .phone{display:none}.phrow{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end}
 @media(max-width:640px){.phone{display:inline-grid}.desk{display:none}.bar{gap:0 12px}.brand{font-size:15px;padding:10px 0 0}nav{flex-basis:100%}nav a{padding:10px 10px 9px}
- h2{font-size:19px;margin-top:28px}.rc .mn{font-size:17px}.fig b{font-size:24px}.figs{grid-template-columns:repeat(2,minmax(0,1fr))}
+ h2{font-size:19px;margin-top:28px}.rc .mn{font-size:17px}.fig b{font-size:24px}.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.fig:last-child:nth-child(odd){grid-column:1/-1}
  .order .row{grid-template-columns:28px minmax(70px,110px) 1fr 58px}.hbar{grid-template-columns:minmax(80px,120px) 1fr 52px}}
 .foot{max-width:1280px;margin:auto;padding:16px max(3vw,16px) 32px;color:var(--mute);font-size:12.5px;border-top:1px solid var(--line)}
 @media(max-width:640px){table{font-size:13px}.effs div{grid-template-columns:110px 1fr 46px}.axis{margin-left:60px}
@@ -800,13 +809,17 @@ function rulesView() {
 
 // ---------------------------------------------------------------- team view
 function teamView() {
-  const T = D, U = T.units;
+  // "teams": several teams in one file, one tab each (the tab id is t0, t1, ...)
+  const T = D.teams ? D.teams[+(CUR.match(/^t(\d+)/) || [0, 0])[1]] || D.teams[0] : D, U = T.units;
   const ordered = T.order && T.order.length ? T.order.map(n => U.find(u => u.name === n)).filter(Boolean) : [...U].sort((a, b) => (b.spd || 0) - (a.spd || 0));
   const smax = Math.max(1, ...U.map(u => u.spd || 0));
   const checks = T.checks || [];
   const okc = c => c.pass != null ? c.pass : (+c.have >= +c.need);
   const S = [['hp','HP'],['atk','ATK'],['df','DEF'],['cr','CR'],['cd','CD'],['res','RES'],['acc','ACC']];
-  app.innerHTML = `<h1>${esc(U.map(u => u.name).join(' · '))}</h1>
+  app.innerHTML = `<h1>${esc(T.title || U.map(u => u.name).join(' · '))}</h1>
+  ${T.title ? `<p><b>${esc(U.map(u => u.name).join(' · '))}</b></p>` : ''}
+  ${(T.figs || []).length ? `<div class="figs">${T.figs.map(f => `<div class="fig"><b>${esc(f[0])}</b><span>${esc(f[1])}</span></div>`).join('')}</div>` : ''}
+  ${T.summary ? `<p>${esc(T.summary)}</p>` : ''}
   <p class="sub">${esc(T.context || '')}</p>
   ${T.turn ? `<p class="${T.turn.ok ? 'pass' : 'fail'}">${esc(T.turn.text)}</p>` : ''}
   ${checks.length ? `<div class="figs"><div class="fig"><b class="${checks.every(okc) ? 'pass' : 'fail'}">${checks.filter(okc).length} / ${checks.length}</b><span>checks pass</span></div></div>` : ''}
@@ -823,15 +836,17 @@ function teamView() {
   </section>`).join('')}
   ${(T.notes || []).length ? `<h2>Notes</h2><ul class="notes">${T.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
   ${T.assumptions ? `<p class="note">${esc(T.assumptions)}</p>` : ''}`;
+  // On a phone each table row becomes a small list, so every cell needs its column's name
+  app.querySelectorAll('table.stk').forEach(t => t.querySelectorAll('tbody tr').forEach(tr => [...tr.cells].forEach((c, i) => { if (!c.dataset.l && t.tHead.rows[0].cells[i]) c.dataset.l = t.tHead.rows[0].cells[i].textContent; })));
 }
 
 // ---------------------------------------------------------------- router
 // The current view lives in CUR, not only in the address bar: inside Claude's viewer (an about:srcdoc frame) changing
 // the address throws, and a plain "#x" link would load the parent page. So links are caught here, and the address
 // bar is updated only where the browser allows it.
-const VIEWS = D.kind === 'team' ? [['team', 'Team']] :
+const VIEWS = D.teams ? D.teams.map((t, i) => ['t' + i, t.tab || t.title || 'Team ' + (i + 1)]) : D.kind === 'team' ? [['team', 'Team']] :
   [['overview', 'Overview'], ['runes', 'Runes'], ['monsters', 'Monsters'], ['gems', 'Gems & grinds'], ['artifacts', 'Artifacts'], ['relics', 'Relics'], ['rules', 'Your rules']];
-$('#brand').textContent = D.kind === 'team' ? 'Team report' : 'Rune review';
+$('#brand').textContent = D.teams ? D.name || 'Team builds' : D.kind === 'team' ? 'Team report' : 'Rune review';
 $('#brand').href = '#' + VIEWS[0][0];
 let CUR = (() => { try { return location.hash.slice(1); } catch (e) { return ''; } })();
 function writeAddr() { try { if (location.protocol !== 'about:' && location.hash.slice(1) !== CUR) history.replaceState(null, '', '#' + CUR); } catch (e) { /* viewer frame: keep CUR only */ } }
@@ -866,6 +881,7 @@ def main():
     ap.add_argument('--out', help='HTML file to write (default: next to the JSON)')
     a = ap.parse_args()
     data = json.load(open(a.json, encoding='utf-8'))
+    if isinstance(data, list): data = dict(teams=data)   # a list of team reports becomes one page with a tab per team
     data['kind'] = 'team'
     out = a.out or os.path.splitext(a.json)[0] + '.html'
     d, n = os.path.split(os.path.abspath(out))
