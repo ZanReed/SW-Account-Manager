@@ -270,7 +270,7 @@ const EXAMPLE = { efail: 'auto', emin: 'auto', hunt: 'no', alts: 'yes', espd: ''
 // form fields an older saved state or the example may not set: without these the boxes showed blank or "undefined" (a player's feedback 2026-12-23)
 const FORM_DEFAULTS = { efail: 'auto', emin: 'auto', hunt: 'no', alts: 'yes', espd: '', tiers: '' };
 let state = JSON.parse(JSON.stringify(EXAMPLE));
-let DATA = null, EXPORT = null, EXPORT_TEXT = null, OWNED = [], worker = null, exportSent = false, lastMd = '', lastHtml = '', running = false;
+let DATA = null, EXPORT = null, EXPORT_TEXT = null, OWNED = [], STORED = new Set(), worker = null, exportSent = false, lastMd = '', lastHtml = '', running = false;
 
 /* ---------- data ---------- */
 // Data can come three ways: tags inside the page (the single-file kit copy), a fetch of the page's own file, or, when a
@@ -330,6 +330,9 @@ function readExport(text) {
     OWNED.push(seen[mid] = { mid, name: m.name, element: m.element, awaken: m.awaken, level: u.unit_level, label: (m.awaken === 2 ? '2A ' : '') + m.name, copies: 1 });
   }
   OWNED.sort((a, b) => a.label.localeCompare(b.label));
+  // monster storage and advanced storage (inventory items of type 12) count as owned for logged teams (Zan 2026-12-11)
+  STORED = new Set([...(D.unit_storage_normal_list || []).map(u => String(u.unit_master_id)),
+    ...(D.inventory_info || []).filter(x => x.item_master_type === 12 && (x.item_quantity || 0) > 0).map(x => String(x.item_master_id))]);
   { const f = favOf(D); FAVIDS = f.ids; FAVMIDS = f.mids; }
   // attach saved or example monsters to owned ones by name
   attachOwned();
@@ -349,10 +352,12 @@ const onTeam = n => state.units.some(u => u.name === n) || (state.allies || []).
 function boostFor(u) {
   const B = state.boost || {}; let pct = Math.max(0, +u.boost || 0);
   for (const d of DRONE_ATK) if (onTeam(d) && (B.drone || {})[d] === u.name) { pct += 30; break; }   // one Drone on a monster at a time
-  if (onTeam('Mirinae') && B.mirinae === 'yes' && u.name !== 'Mirinae') pct += 30;
-  if (onTeam('Dr. Matteo') && B.matteo === 'yes' && u.name !== 'Dr. Matteo') pct += 20;
   return pct;
 }
+// Mirinae's Cursed Music adds to Brand and the target's damage reductions; Dr. Matteo is a separate x1.2 that leaves artifact
+// additional damage alone (Mozes; Zan 2026-12-23: Brand-type effects add together)
+const ampFor = u => { const B = state.boost || {}; return onTeam('Mirinae') && B.mirinae === 'yes' && u.name !== 'Mirinae' ? 30 : 0; };
+const multFor = u => { const B = state.boost || {}; return onTeam('Dr. Matteo') && B.matteo === 'yes' && u.name !== 'Dr. Matteo' ? 20 : 0; };
 function drawBoost() {
   const box = $('boostbox'), B = state.boost ||= {}; B.drone ||= {}; box.replaceChildren();
   const names = state.units.map(u => u.name), rows = [];
@@ -365,8 +370,8 @@ function drawBoost() {
   box.append(el('span', { text: 'Damage boosters on this team' }));
   if (rows.length) box.append(el('div', { class: 'row' }, ...rows));
   if (auto.length) box.append(el('span', { class: 'mut', text: 'Counted by itself: ' + auto.map(n => `${n} (${AUTO_BOOST[n]})`).join('; ') + '.' }));
-  const got = state.units.map(u => [u.name, boostFor(u)]).filter(x => x[1] > 0);
-  box.append(el('span', { class: 'mut', text: (got.length ? 'Extra damage counted: ' + got.map(([n, v]) => `${n} +${v}%`).join(', ') + '. ' : '') + (rows.length ? 'These depend on the fight, so the page only counts the ones you switch on, and it counts them on every hit. Boosts on one monster are added together, which is an assumption. ' : '') + 'A boost from a monster that is not on this team can be typed on a monster\'s card, under its extra settings.' }));
+  const got = state.units.map(u => [u.name, boostFor(u), ampFor(u), multFor(u)]).filter(x => x[1] > 0 || x[2] > 0 || x[3] > 0);
+  box.append(el('span', { class: 'mut', text: (got.length ? 'Extra damage counted: ' + got.map(([n, v, a, m]) => `${n} ${[v ? `+${v}%` : '', a ? `+${a}% damage taken (adds to Brand)` : '', m ? `x${1 + m / 100} skill damage` : ''].filter(Boolean).join(', ')}`).join('; ') + '. ' : '') + (rows.length ? 'These depend on the fight, so the page only counts the ones you switch on, and it counts them on every hit. Boosts on one monster are added together, which is an assumption. ' : '') + 'A boost from a monster that is not on this team can be typed on a monster\'s card, under its extra settings.' }));
 }
 function unitSpec(u, view) {
   const P = (view || state.view) === 'plus' ? '+' : '';
@@ -379,8 +384,9 @@ function unitSpec(u, view) {
       if (u.styleS && u.styleS !== 'firm') s.style_strength = u.styleS;
     }
     if (u.awaken) s.awaken = u.awaken;
+    if (u.notBox) s.unit_master_id = +u.mid;   // in monster storage or a base 2-3 star unit: built as a fresh copy
     if (u.locked) s.locked = true;
-    { const db = boostFor(u); if (db > 0) s.damage_boost = db; }
+    { const db = boostFor(u); if (db > 0) s.damage_boost = db; const da = ampFor(u); if (da > 0) s.damage_amp = da; const dm = multFor(u); if (dm > 0) s.damage_mult = dm; }
     { const pin = LOCKS[u.name] || (HOLD && HOLD[u.name]) || PICKS[u.name]; if (pin) { s.use_runes = pin.runes; if (pin.arts) s.use_arts = pin.arts; } }
     if (+u.prio > 1 && !u.locked) s.priority = +u.prio;
     if (u.tier && !u.locked && speedTiers().some(x => x.name === u.tier)) s.tier = u.tier;
@@ -409,7 +415,7 @@ function teamFile() {
   const t = { content: state.content, pool: state.pool, speed_margin: +state.margin || 0, ...(state.content === 'wgb' ? { side: state.wside || 'offense' } : {}),
     target: { def: +state.tdef || 0, element: state.tel || null, max_hp: +state.thp || 35000 } };
   if (state.tbrk !== 'auto') t.target.def_break = state.tbrk === 'yes';
-  Object.assign(t.target, passKeys(state.tp || {}));
+  Object.assign(t.target, passKeys(state.tp || {}), state.mode === 'beast' ? twisted(state.tel) : {});
   if ((state.allies || []).length) t.allies = state.allies.slice();
   const kc = killChecks(); if (kc.length) t.kill_checks = kc;
   t.debuff_plan = debuffPlan();
@@ -423,7 +429,8 @@ function teamFile() {
   const os = optSettings(); if (Object.keys(os).length) t.settings = os;
   t.turn_sim = { enemies: simEnemies(), enemy_turn_fails: state.efail === 'yes' || ((state.efail || 'auto') === 'auto' && state.mode === 'cairos' && state.dungeon === "Giant's Keep") };
   { const typed = String(state.espd || '').split(/[,;\s]+/).map(Number).filter(v => v > 0), all = enemies(), ws = [...new Set(all.map(x => x.w).filter(Boolean))].sort((a, b) => a - b);
-    if (!typed.length && ws.length > 1 && (t.kill_checks || []).some(k => k.wave)) t.turn_sim.waves = ws.map(w => ({ name: 'Wave ' + w, enemies: all.filter(x => x.w === w && x.spd).map(x => ({ name: x.n, spd: x.spd })) })); else for (const k of t.kill_checks || []) delete k.wave; }
+    if (!typed.length && ws.length > 1 && (t.kill_checks || []).some(k => k.wave)) t.turn_sim.waves = ws.map(w => Object.assign({ name: (e0 => e0 ? wName(e0) : 'Wave ' + w)(all.find(x => x.w === w)), enemies: all.filter(x => x.w === w && x.spd).map(x => ({ name: x.n, spd: x.spd })) },
+        all.some(x => x.w === w && x.p && x.p.atb_off) ? { atb_effects: false } : {}));   /* Necropolis boss: The Time of the Dead */ else for (const k of t.kill_checks || []) delete k.wave; }
   { const od = state.order.filter(n => state.units.some(u => u.name === n)); if (od.length > 1) t.turn_order = od; }   // names of removed monsters are dropped
   const spec = u => unitSpec(u);
   if (isChaos()) {
@@ -474,7 +481,7 @@ function fillSaved(pick) {
 function attachOwned() {
   if (!EXPORT) return;
   if ((state.benched || []).length) { state.units = [...state.units, ...state.benched]; state.benched = []; }   // a saved team comes back whole
-  state.units = state.units.filter(x => { const o = OWNED.find(o => o.mid === x.mid) || OWNED.find(o => o.name === x.name && (!x.element || o.element === x.element)); if (!o) return false; Object.assign(x, { mid: o.mid, name: o.name, element: o.element, awaken: o.awaken, key: o.name }); return true; });
+  state.units = state.units.filter(x => { if (x.notBox && DATA && DATA[x.mid]) return true; const o = OWNED.find(o => o.mid === x.mid) || OWNED.find(o => o.name === x.name && (!x.element || o.element === x.element)); if (!o) return false; Object.assign(x, { mid: o.mid, name: o.name, element: o.element, awaken: o.awaken, key: o.name }); return true; });
   state.order = state.order.filter(n => state.units.some(u => u.name === n));
   if (state.leader && !state.units.some(u => u.name === state.leader)) state.leader = '';
 }
@@ -571,22 +578,52 @@ const PVE = /*PVEDATA*/{};
 // logged speed teams (swcalc.cz, best full-rune variation of each team), keyed by dungeon; "beast" = rift beasts
 const LOGGED = /*LOGGED*/{};
 function loggedList() { if (state.mode === 'beast') return LOGGED.beast || []; if (state.mode !== 'cairos' && state.mode !== 'dimhole') return []; const d = String(state.dungeon || ''); return LOGGED[d] || LOGGED[d.split(' (')[0]] || []; }
-function ownedFor(x) { return OWNED.find(o => String(o.mid) === String(x.id)) || OWNED.find(o => o.name === x.n && o.element === x.el) || null; }
+// ownership rules (Zan 2026-12-11): the box, then 2A Sieq for 1A Sieq, then monster storage / advanced storage, then any base
+// 2-3 star monster ("f" in the logged file), which players can always get. The last two are built as fresh copies.
+const AWAKEN2_REPLACES = { '10612': '10632' };
+function ownedFor(x) {
+  const id = String(x.id), o = OWNED.find(o => String(o.mid) === id) || (AWAKEN2_REPLACES[id] && OWNED.find(o => String(o.mid) === AWAKEN2_REPLACES[id])) || OWNED.find(o => o.name === x.n && o.element === x.el);
+  if (o) return o;
+  const m = DATA && DATA[id]; if (!m) return null;
+  const why = STORED.has(id) ? 'storage' : x.f ? 'base' : ''; if (!why) return null;
+  return { mid: id, name: m.name, element: m.element, awaken: m.awaken, label: (m.awaken === 2 ? '2A ' : '') + m.name, notBox: why };
+}
 function drawLogged() { const s = $('fromlogged'), list = loggedList(); $('loggedwrap').hidden = !list.length; if (!list.length) return;
   s.replaceChildren(el('option', { value: '', text: EXPORT ? 'Pick a logged team' : 'Load your export first' }), ...(EXPORT ? list.map((t, i) => { const own = t.units.filter(ownedFor).length;
     return el('option', { value: String(i), text: `${t.secs ? t.secs.toFixed(1) + ' s' : 'no time'} · ${t.label ? t.label + ' · ' : ''}${t.units.map(u => u.n).join(', ')}${t.by ? ' · by ' + t.by : ''} · ${t.runs} runs, ${Math.round(100 * t.ok)}% · you own ${own} of ${t.units.length}` }); }) : [])); s.value = ''; }
+// The uploader's stat targets as minimums (rules 2.2, 2.3, 2.18, 2.28), in the + view (monster screen totals): crit rate on
+// units whose damage can crit, crit damage on damage dealers, accuracy on debuffers (capped at the toughest enemy's RES - 15,
+// Mozes), resistance when it was built, HP+ / DEF+ when the build leaned on them, and a Will set kept as a required 2-set.
+// Logged numbers are runes only (no base, set or artifact bonus), so the base and set bonuses are added here; artifacts are not.
+function loggedFloors(u) {
+  const x = u.logged, m = DATA[u.mid]; if (!x || !m) return '';
+  const n = (name) => { const r = String(x.sets || '').split(' + ').find(t => t.startsWith(name)); return r ? (+(r.split(' x')[1] || 1)) : 0; };
+  const f = {}, out = [], act = m.skills.filter(k => !k.passive), dmg = act.some(k => k.mult) && !alwaysCrits(u.mid);
+  const debuff = act.some(k => (k.eff || []).some(e => DEBUFFS.has(e[0])));
+  const cr = m.cr + x.cr + 12 * n('Blade'); if (dmg && (u.goal === 'damage' || u.goal === 'bruiser') && x.cr >= 10) { f.CR = Math.min(100, cr); out.push(`CR ${f.CR}`); }
+  const cd = m.cd + x.cd + 40 * n('Rage'); if (dmg && u.goal === 'damage' && x.cd >= 40) { f.CD = cd; out.push(`CD ${cd}`); }
+  if (debuff && x.acc >= 10) { const res = Math.max(0, ...enemies().map(e => +e.res || 0)); const need = res ? res - 15 : 999;
+    f.ACC = Math.min(m.acc + x.acc + 20 * n('Focus'), need); if (f.ACC > 0) out.push(`ACC ${f.ACC}`); else delete f.ACC; }
+  if (x.res >= 20) { f.RES = Math.min(100, m.res + x.res + 20 * n('Endure')); out.push(`RES ${f.RES}`); }
+  if (x.hp >= 40) { f.HP = Math.round(m.hp * (x.hp + 15 * n('Energy')) / 100 + (x.hpf || 0)); out.push(`HP+ ${f.HP}`); }
+  if (x.df >= 40) { f.DEF = Math.round(m.def_ * (x.df + 15 * n('Guard')) / 100 + (x.dff || 0)); out.push(`DEF+ ${f.DEF}`); }
+  if (Object.keys(f).length) { u.floors = Object.assign({}, u.floors || {}); for (const [k, v] of Object.entries(f)) if (!(+u.floors[k] > 0)) u.floors[k] = String(v); }
+  if (n('Will') && !(u.two || []).length) { u.two = ['Will']; out.push('a Will set'); }   // Zan 2026-12-14: a logged Will set is needed
+  return out.join(', ');
+}
 function loadLogged(i) { const t = loggedList()[i]; if (!t) return; const units = [], missing = [];
   for (const x of t.units) { const o = ownedFor(x); if (!o) { missing.push(x.n); continue; } const m = DATA[o.mid], hasDmg = m.skills.some(k => !k.passive && k.mult);
-    units.push({ key: o.name, mid: o.mid, name: o.name, element: o.element, awaken: o.awaken, goal: m.archetype === 'Attack' && hasDmg ? 'damage' : m.archetype === 'Support' ? 'speed' : hasDmg ? 'bruiser' : 'tank', logged: x }); }
+    units.push({ key: o.name, mid: o.mid, name: o.name, element: o.element, awaken: o.awaken, goal: m.archetype === 'Attack' && hasDmg ? 'damage' : m.archetype === 'Support' ? 'speed' : hasDmg ? 'bruiser' : 'tank', logged: x, ...(o.notBox ? { notBox: o.notBox } : {}) }); }
   state.units = units; state.order = []; state.example = false; state.view = 'plus'; state.kills = []; state.leader = units.length && units[0].name === t.units[0].n ? units[0].name : '';
-  for (const u of units) { applyCall(u); u.smin = String(u.logged.spd); }
+  const copied = [];
+  for (const u of units) { const had = applyCall(u); u.smin = String(u.logged.spd); if (!had) { const c = loggedFloors(u); if (c) copied.push(`${u.name} ${c}`); } }
   // the logged team's move order (by combat speed: base + logged + speed + 15% towers, as "Against the logged team" uses)
   const lref = x => x.b ? x.b + x.spd + Math.ceil(x.b * 0.15 - 1e-9) : x.spd;
   state.order = units.slice().sort((a, b) => lref(b.logged) - lref(a.logged)).map(u => u.name);
   const oldGap = +state.margin; if (units.length > 1 && oldGap > 0) state.margin = 0;   // Zan 2026-12-22: outside RTA same-speed teammates move in slot order you pick, so 0 is enough (the optimizer still keeps 1 behind the leader)
   state.kills = killsPerWave();
   $('savenote').className = missing.length ? 'err' : 'mut';
-  $('savenote').textContent = `Loaded the logged team (${t.secs ? t.secs.toFixed(1) + ' seconds on average' : 'no time logged'}, ${t.runs} runs). Each monster's speed minimum is the logged + speed, the move order is the logged one (${state.order.join(', ')})${oldGap > 0 && units.length > 1 ? `, the speed gap is now 0 (was ${oldGap}): teammates with the same speed move in the order of their team slots, which you pick` : ''}, and the stats are shown in the + view. Goals are first guesses: check them. ${state.kills.length ? `A planned kill is filled in for the toughest enemy of each wave: pick who hits it on each one.` : 'Add the planned kills.'}` + (missing.length ? ` You do not own: ${missing.join(', ')}. The team will not work as logged without them.` : '');
+  $('savenote').textContent = `Loaded the logged team (${t.secs ? t.secs.toFixed(1) + ' seconds on average' : 'no time logged'}, ${t.runs} runs). Each monster's speed minimum is the logged + speed, the move order is the logged one (${state.order.join(', ')})${oldGap > 0 && units.length > 1 ? `, the speed gap is now 0 (was ${oldGap}): teammates with the same speed move in the order of their team slots, which you pick` : ''}, and the stats are shown in the + view. ${copied.length ? `The uploader's stats are copied as minimums where they matter (rules 2.2, 2.3, 2.18; lower one if no build meets it): ${copied.join('; ')}. ` : ''}${units.some(u => u.notBox) ? `Built as fresh copies because they are not in your box: ${units.filter(u => u.notBox).map(u => `${u.name} (${u.notBox === 'storage' ? 'in monster storage' : 'base 2-3 star, easy to get'})`).join(', ')}. ` : ''}Goals are first guesses: check them. ${state.kills.length ? `A planned kill is filled in for the toughest enemy of each wave: pick who hits it on each one.` : 'Add the planned kills.'}` + (missing.length ? ` You do not own: ${missing.join(', ')}. The team will not work as logged without them.` : '');
   render(); }
 /* ---------- rune review settings: three layers (strictness, main settings, every number) ---------- */
 const REVSET = /*REVSETTINGS*/{};
@@ -662,8 +699,10 @@ const MODE_HELP = { rta: 'World Arena rules: towers count, bulk counts DEF at 38
 const isPve = () => ['cairos', 'dimhole', 'beast', 'raid', 'slime', 'laby'].includes(state.mode) && !isChaos() || (state.mode === 'other' && ['toa', 'pve', 'dungeon', 'raid'].includes(state.content));
 const dgs = () => PVE[state.mode] || null;
 const enemies = () => { const d = dgs(); return d && d[state.dungeon] && d[state.dungeon][state.stage] || []; };
-const eLabel = e => `Wave ${e.w}: ${e.n}${e.c > 1 ? ' ×' + e.c : ''} (${e.hp.toLocaleString('en-US')} HP, ${e.def.toLocaleString('en-US')} DEF)`;
+const wName = e => e.ph ? `Guardian phase ${e.ph}` : `Wave ${e.w}`;   // Dimension Hole: each Guardian phase is its own wave
+const eLabel = e => `${wName(e)}: ${e.n}${e.c > 1 ? ' ×' + e.c : ''} (${e.hp.toLocaleString('en-US')} HP, ${e.def.toLocaleString('en-US')} DEF)`;
 function setMode(m) {
+  if (state.mode !== m) state.tp = {};   // boss passives belong to the content they were picked in (a Necropolis boss's revive must not follow to rift beasts)
   state.mode = m;
   if (m === 'rta') { state.content = 'rta'; state.pool = 'rta'; }
   else { if (state.pool === 'rta') state.pool = 'all'; state.content = { siege: 'siege', arena: 'arena', wgb: 'wgb', cairos: 'dungeon', dimhole: 'pve', raid: 'raid', beast: 'raid', chaos: 'pve', slime: 'pve', laby: 'pve' }[m] || (['toa', 'pve'].includes(state.content) ? state.content : 'toa'); }
@@ -671,12 +710,21 @@ function setMode(m) {
   if (d) { if (!d[state.dungeon]) { state.dungeon = Object.keys(d)[0]; state.stage = ''; } const st = Object.keys(d[state.dungeon]); if (!st.includes(state.stage)) state.stage = st.includes('Abyss Hard') ? 'Abyss Hard' : st[st.length - 1]; state.enemy = ''; }
 }
 function pickEnemy(i) { state.enemy = i; const e = enemies()[+i]; if (i === '' || !e) return; state.tdef = e.def; state.thp = e.hp; state.tel = e.el || ''; state.tp = fromPreset(e); }
-function fromPreset(e) { const p = e.p || {}; return { lowred: p.low_hp_reduction ? 'yes' : '', reflect: p.reflect || '', barrier: p.barrier_hits || '', crhalf: p.cr_halved ? 'yes' : '', crbuffs: '', steel: p.steel_will_buffs || '', counter: p.counter_after_hits || '', dmgred: '', boss: e.boss ? 'yes' : '' }; }
+function fromPreset(e) { const p = e.p || {}; return { lowred: p.low_hp_reduction ? 'yes' : '', reflect: p.reflect || '', barrier: p.barrier_hits || '', crhalf: p.cr_halved ? 'yes' : '', crbuffs: '', steel: p.steel_will_buffs || '', counter: p.counter_after_hits || '', dmgred: '', boss: e.boss ? 'yes' : '', revive: p.revive_pct || '', wtl: p.weak_taken_less || '', ctop: p.counter_top ? 'yes' : '', hpcut: p.max_hp_cut || '', shield: p.shield_pct || '', needcrit: p.debuff_needs_crit ? 'yes' : '' }; }
 function passKeys(tp) { const o = {};
   if (tp.lowred === 'yes') o.low_hp_reduction = [0.5, 40]; if (+tp.reflect > 0) o.reflect = +tp.reflect; if (+tp.barrier > 0) o.barrier_hits = +tp.barrier;
   if (tp.crhalf === 'yes') { o.cr_halved = true; if (+tp.crbuffs > 0) o.cr_bonus = 5 * +tp.crbuffs; }
   if (+tp.steel > 0) o.steel_will_buffs = +tp.steel; if (+tp.dmgred > 0) o.dmg_reduction = +tp.dmgred; if (+tp.counter > 0) o.counter_after_hits = +tp.counter;
+  // Necropolis Fallen Immortal (revive + max HP cut), Steel Will's shield, Spiritual Realm crit-only debuffs (boss notes)
+  if (+tp.revive > 0) o.revive_pct = +tp.revive; if (+tp.hpcut > 0) o.max_hp_cut = +tp.hpcut; if (+tp.shield > 0) o.shield_pct = +tp.shield; if (tp.needcrit === 'yes') o.debuff_needs_crit = true;
+  if (+tp.wtl > 0) o.weak_taken_less = +tp.wtl; if (tp.ctop === 'yes') o.counter_top = true;   // Sacreon (Unity of Sacreon)
   for (const k of ['brand', 'buffed', 'boss']) if (tp[k] === 'yes') o[k] = true; return o; }
+// a planned kill on a listed enemy carries only that enemy's own passives: the boss's (picked under Enemy) would otherwise be
+// inherited from the team's main target, e.g. the Necropolis boss's revive on a wave 1 enemy
+const NO_PASSIVES = { low_hp_reduction: null, reflect: 0, barrier_hits: 0, cr_halved: false, cr_bonus: 0, steel_will_buffs: 0, dmg_reduction: 0, counter_after_hits: 0,
+  revive_pct: 0, max_hp_cut: 0, shield_pct: 0, debuff_needs_crit: false, weak_taken_less: 0, counter_top: false, boss: false, element_taken: null };
+// rift beasts, Twisted Body: +50% damage taken from the element that beats the beast's own (Fire beast: Water, Light/Dark: each other)
+const twisted = el => { const x = { Fire: 'Water', Water: 'Wind', Wind: 'Fire', Light: 'Dark', Dark: 'Light' }[el]; return x ? { element_taken: { [x]: 50 } } : {}; };
 // "A 200+, B 150-199, C 90-149" -> [{name, min_plus, max_plus}]
 function speedTiers() {
   return String(state.tiers || '').split(/[,;\n]+/).map(x => { const m = /^\s*(\S.*?)\s+(\d+)\s*(?:(\+)|(?:-|to)\s*(\d+))?\s*$/.exec(x); if (!m) return null;
@@ -698,11 +746,11 @@ function simEnemies() {
 function killChecks() {
   if (!isPve()) return [];
   return (state.kills || []).map((k, i) => { const e = k.ei !== 'custom' ? enemies()[+k.ei] : null;
-    const target = e ? Object.assign({ def: e.def, max_hp: e.hp, element: e.el || null, res: e.res }, passKeys(Object.assign(fromPreset(e), state.tp && state.tp.crhalf === 'yes' ? { crbuffs: state.tp.crbuffs } : {}))) : { def: +k.def || 0, max_hp: +k.hp || 0, element: k.el || null, res: k.res === '' || k.res == null ? 50 : +k.res };
+    const target = e ? Object.assign({ def: e.def, max_hp: e.hp, element: e.el || null, res: e.res }, NO_PASSIVES, passKeys(Object.assign(fromPreset(e), state.tp && state.tp.crhalf === 'yes' ? { crbuffs: state.tp.crbuffs } : {}))) : Object.assign({ def: +k.def || 0, max_hp: +k.hp || 0, element: k.el || null, res: k.res === '' || k.res == null ? 50 : +k.res }, state.mode === 'beast' ? twisted(k.el || state.tel) : {});
     const attackers = (k.atk || []).map((a, j) => { if (!a) return null; const [n, s] = a.split('|'); const o = { unit: n, skill: +s }; if (k.thrHit !== '' && k.thrHit != null && +k.thrHit === j && num0(k.thrPct) != null) o.leave_under = num0(k.thrPct); const tu = (k.tu || {})[j]; const w = tu ? (tu.with || []).filter(x => x !== n && state.units.some(u => u.name === x)) : []; if (w.length) { o.with = w.map(x => ({ unit: x, skill: 1 })); if (tu.pulls && +tu.pulls < w.length) o.pulls = +tu.pulls; } return o; }).filter(a => a && state.units.some(u => u.name === a.unit));
     if ([].concat(k.brk || [])[0] === 'none') target.def_break = false;
     const debuffs = [['brk', 'def_break'], ['brd', 'brand']].flatMap(([f, effect]) => [].concat(k[f] || []).filter(x => x && x !== 'none').map(x => { const [n, s] = x.split('|'); return { unit: n, skill: +s, effect }; })).filter(d => state.units.some(u => u.name === d.unit));
-    const out = { name: e ? `Wave ${e.w} ${e.n}` : (k.name || `Kill ${i + 1}`), target, attackers }; if (e && e.w) out.wave = e.w; { const np = num0(k.need); const nt = Math.max(1, Math.min(3, parseInt(k.teams, 10) || 1)); if (np != null && np > 0 && (np < 100 || nt > 1)) out.need_pct = Math.round(1000 * np / nt) / 1000; const fx = parseInt(k.fx, 10); if (fx > 0) out.effects_on_target = Math.min(20, fx); } if (debuffs.length) out.debuffs = debuffs; return out; }).filter(k => k.attackers.length && k.target.max_hp > 0);
+    const out = { name: e ? `${wName(e)} ${e.n}` : (k.name || `Kill ${i + 1}`), target, attackers }; if (e && e.w) out.wave = e.w; { const np = num0(k.need); const nt = Math.max(1, Math.min(3, parseInt(k.teams, 10) || 1)); if (np != null && np > 0 && (np < 100 || nt > 1)) out.need_pct = Math.round(1000 * np / nt) / 1000; const fx = parseInt(k.fx, 10); if (fx > 0) out.effects_on_target = Math.min(20, fx); } if (debuffs.length) out.debuffs = debuffs; return out; }).filter(k => k.attackers.length && k.target.max_hp > 0);
 }
 // one planned kill per wave, on the toughest enemy (the boss in a boss wave; else the most HP after DEF), for waves that
 // have no planned kill yet. Who hits it is left for the player to pick (a player's feedback 2026-12-22).
@@ -798,7 +846,9 @@ function drawPve() {
   pb.append(el('span', { class: 'mut', text: 'Enemy passives and states (filled in when you choose a dungeon enemy)' }),
     el('div', { class: 'row' }, yn('p-low', 'Takes 40% less under half HP (Giants golems)', 'lowred'), yn('p-crh', 'Halves your crit rate (Spiritual Realm)', 'crhalf'), yn('p-boss', 'Boss', 'boss'), yn('p-brand', 'Branded', 'brand'), yn('p-buff', 'Has a buff on it', 'buffed')),
     el('div', { class: 'row' }, field('Reflect % (Necropolis golems: 15)', num('p-refl', tp.reflect, v => tp.reflect = v), 's'), field('Barrier hits left (Necropolis boss: 7)', num('p-bar', tp.barrier, v => tp.barrier = v), 's'), field('Counterattacks after hits (Giants boss: 7)', num('p-ctr', tp.counter, v => tp.counter = v), 's'),
-      field('Buffs on boss (Steel Fortress: 2)', num('p-steel', tp.steel, v => tp.steel = v), 's'), field('Other damage reduction %', num('p-red', tp.dmgred, v => tp.dmgred = v), 's'),
+      field('Buffs on boss (Steel Fortress: 2)', num('p-steel', tp.steel, v => tp.steel = v), 's'), field('Shield after the first hit, % HP (Steel Fortress: 10)', num('p-shd', tp.shield, v => tp.shield = v), 's'),
+      field('Revives at % HP (Necropolis boss: 50)', num('p-rev', tp.revive, v => tp.revive = v), 's'), field('Max HP lost per damage, % (Necropolis boss: 30)', num('p-cut', tp.hpcut, v => tp.hpcut = v), 's'),
+      field('Debuffs land only on crits (Spiritual Realm boss)', sel('p-ncr', [['', 'No'], ['yes', 'Yes']], tp.needcrit || '', v => tp.needcrit = v), 's'), field('Other damage reduction %', num('p-red', tp.dmgred, v => tp.dmgred = v), 's'),
       tp.crhalf === 'yes' ? field('Buffs your team gained (+5% crit each)', num('p-crb', tp.crbuffs, v => tp.crbuffs = v), 's') : null));
   // teammates not being built
   const ab = $('alliesbox'); state.allies ||= [];
@@ -883,7 +933,12 @@ function drawRate() {
     el('span', { class: 'mut', text: (k.total >= REL ? `Meets the ${relT} a reliable team needs.` : `Below the ${relT} a reliable team needs.`) + ' Each hit rolls its own crit, glancing hit and ±3% damage, and a DEF break or brand counts only as often as it lands (a DEF break nobody named is filled in from the teammates that can break DEF). The turn order (further down) decides whether a named debuff is up before the hit, and whether an enemy moves before the kill. Not counted: other debuffs and buffs that must land, and boss mechanics the damage model leaves out.' }));
   const tb = el('table', {}, el('tr', {}, el('th', { text: 'Planned kill' }), el('th', { text: 'Needs' }), el('th', { text: 'Typical' }), el('th', { text: 'Unlucky' }), el('th', { text: 'Happens' }), el('th', { text: 'Enemy turn' })));
   for (const c of k.checks) tb.append(c.error ? el('tr', {}, el('td', { text: c.name }), el('td', { colspan: 5, class: 'down', text: c.error })) : el('tr', {}, el('td', { text: c.name + ': ' + c.parts.map(p => p.team_up_of ? `with ${p.unit} S${p.skill}${p.pull_chance < 1 ? ' (pulled ' + Math.round(100 * p.pull_chance) + '%)' : ''}` : `${p.unit} S${p.skill}`).join(' then ') }), el('td', { text: fmt(c.need) }), el('td', { text: fmt(c.expected) }), el('td', { text: fmt(c.low) }), el('td', { class: c.chance >= REL ? 'up' : 'down', text: pct(c.chance) }), el('td', { class: (c.enemy_turn || 0) > 1 - REL ? 'down' : 'mut', text: c.enemy_turn == null ? '' : c.enemy_turn < 0.0005 ? '0%' : pct(c.enemy_turn) })));
-  const dl = []; for (const c of k.checks) if (c.need_pct != null) dl.push(`${c.name}: the goal is ${c.need_pct}% of its HP (${fmt(c.need)}), not a kill. These hits take about ${Math.round(100 * c.share)}% of its HP, and ${Math.round(100 * c.share_low)}% on an unlucky run (1 in 100).`); for (const c of k.checks) { const eb = (c.parts || []).filter(p => p.effects_bonus && p.effects_bonus !== 1); if (eb.length) dl.push(`${c.name}: counted with ${c.effects} harmful effects on it: ` + eb.map(p => `${p.unit} S${p.skill} deals ${p.effects_bonus.toFixed(2)} times its damage`).join(', ') + '.'); } for (const c of k.checks) for (const p of c.parts || []) if (p.leave_under != null) dl.push(`${c.name}: after ${p.unit} S${p.skill} it must be at or under ${p.leave_under}% HP, so the hits up to there must deal ${fmt(p.leave_needs)}. That happens in ${pct(p.leave_chance)} of runs. Typically ${Math.round(100 * p.left_share)}% HP is left, and ${Math.round(100 * p.left_share_unlucky)}% on an unlucky run (1 in 100). A run that misses the threshold counts as failed` + (c.chance_damage_only != null && c.chance_damage_only - c.chance > 0.0005 ? ` (the damage alone would kill it ${pct(c.chance_damage_only)} of the time).` : '.')); for (const c of k.checks) if (c.skill_note) dl.push(`${c.name}: ${c.skill_note}. The planned hit does not happen, so this kill counts as failed.`); for (const c of k.checks) if (c.counter_after_hits) dl.push(c.counter_chance > 0.005 ? `${c.name}: it counterattacks after hit ${c.counter_after_hits}. This plan lands ${c.hits} hits and it is still alive after hit ${c.counter_after_hits} in ${Math.round(100 * c.counter_chance)}% of runs, so expect the counterattack. Use fewer, bigger hits.` : `${c.name}: it counterattacks after hit ${c.counter_after_hits}, but this plan kills it first (${c.hits} hits listed).`); for (const c of k.checks) if (c.worst) dl.push(`${c.name}: the team-up pulls are random, so the chance shown is the worst case (${c.worst.pulled.join(', ') || 'nobody'} pulled). With average pulls it happens ${pct(c.chance_avg)} of the time.`); for (const c of k.checks) for (const w of c.buffs_missing || []) dl.push(`${c.name}: ${w}, so it is NOT counted. Make the buffer move before the attacker.`); for (const c of k.checks) if (c.turn_note) dl.push(`${c.name}: ${c.turn_note}${c.chance_no_turns != null ? ', so it counts as a failed run (the damage alone would do it ' + pct(c.chance_no_turns) + ' of the time)' : ''}.`); for (const c of k.checks) if (c.def_break_assumed) dl.push({ cls: 'down', t: `${c.name}: DEF break is ASSUMED to be up for every hit (${c.def_break_assumed === 'set on this kill' ? 'set on this kill' : 'DEF break on enemy is Yes'}), so whether it lands, and whether it comes before the hits, is not checked. Pick the monster that breaks DEF under the kill to have it checked.` }); for (const c of k.checks) if (c.def_break_unplanned && c.def_break_unplanned.length) dl.push(`${c.name}: not counted for DEF break: ${c.def_break_unplanned.join(', ')}. No planned kill uses that skill, and monsters in auto pick skills at random. Pick it under the kill if your plan uses it.`); for (const c of k.checks) { const au = (c.debuffs || []).filter(d => d.auto); if (au.length) dl.push(`${c.name}: nobody was named for DEF break, so it is filled in from the team: ${au.map(d => d.any_skill ? d.unit + ' (every skill breaks DEF, so its first move)' : d.unit + ' S' + d.skill).join(', ')}.` + (au.some(d => d.order_assumed && !d.late) ? ` No turn order was simulated, so ${[...new Set(au.filter(d => d.order_assumed && !d.late).map(d => d.unit))].join(' and ')} is taken to move before the first hit.` : '')); } for (const c of k.checks) for (const d of c.debuffs || []) dl.push(d.late ? `${c.name}: ${d.unit}${d.any_skill ? '' : ' S' + d.skill} ${d.late}, so its ${d.effect === 'def_break' ? 'DEF break' : 'brand'} is NOT counted. Make ${d.unit} move before the hits that need it.` : `${c.name}: ${d.unit} S${d.skill} lands ${d.effect === 'def_break' ? 'DEF break' : 'brand'} ${Math.round(100 * d.chance)}% of the time (skill rate ${Math.round(d.rate)}%${d.rate_known ? '' : ', not in the data so taken as 100'}, ${Math.round(d.acc)} accuracy, resisted ${Math.round(100 * d.resist)}%${d.glance_chance ? ', glancing ' + Math.round(100 * d.glance_chance) + '%' : ''}).${d.from_hit > 1 ? ' It counts from hit ' + d.from_hit + ' on.' : ''}`); for (const c of k.checks) for (const [e, nm] of [['def_break', 'DEF break'], ['brand', 'brand']]) { const s = (c.debuffs || []).filter(d => d.effect === e && !d.late); if (s.length > 1) dl.push(`${c.name}: ${s.length} sources of ${nm}. At least one lands ${Math.round(100 * (1 - s.reduce((m, d) => m * (1 - d.chance), 1)))}% of the time by the last hit.`); }
+  const dl = []; for (const c of k.checks) if (c.need_pct != null) dl.push(`${c.name}: the goal is ${c.need_pct}% of its HP (${fmt(c.need)}), not a kill. These hits take about ${Math.round(100 * c.share)}% of its HP, and ${Math.round(100 * c.share_low)}% on an unlucky run (1 in 100).`); for (const c of k.checks) { const eb = (c.parts || []).filter(p => p.effects_bonus && p.effects_bonus !== 1); if (eb.length) dl.push(`${c.name}: counted with ${c.effects} harmful effects on it: ` + eb.map(p => `${p.unit} S${p.skill} deals ${p.effects_bonus.toFixed(2)} times its damage`).join(', ') + '.'); } for (const c of k.checks) for (const p of c.parts || []) if (p.leave_under != null) dl.push(`${c.name}: after ${p.unit} S${p.skill} it must be at or under ${p.leave_under}% HP, so the hits up to there must deal ${fmt(p.leave_needs)}. That happens in ${pct(p.leave_chance)} of runs. Typically ${Math.round(100 * p.left_share)}% HP is left, and ${Math.round(100 * p.left_share_unlucky)}% on an unlucky run (1 in 100). A run that misses the threshold counts as failed` + (c.chance_damage_only != null && c.chance_damage_only - c.chance > 0.0005 ? ` (the damage alone would kill it ${pct(c.chance_damage_only)} of the time).` : '.')); for (const c of k.checks) if (c.skill_note) dl.push(`${c.name}: ${c.skill_note}. The planned hit does not happen, so this kill counts as failed.`); for (const c of k.checks) if (c.revive_pct) dl.push(`${c.name}: it revives once at ${c.revive_pct}% HP (Fallen Immortal), and the damage it took also shrinks its max HP, so the plan has to get through both bars. It revived in ${pct(c.revived || 0)} of runs.`);
+  if (state.mode === 'dimhole' && k.checks.some(c => /Guardian/.test(c.name))) dl.push('Dimension Hole: each Guardian phase is its own wave here. Not counted: the Guardian gaining speed each time it or a minion is hit (Principle of Causality, amount unknown), Ellunia giving the Guardian a turn when a minion dies, and heals or shields from Guardian turns. A good plan ends each phase before the Guardian moves.');
+  for (const c of k.checks) if (c.shield_pct) dl.push(`${c.name}: after the first hit it gains a shield of ${c.shield_pct}% of its HP (Steel Will), which soaks damage first. Whether the shield comes back on later hits is not known, so it is counted once.`);
+  for (const c of k.checks) if (c.counter_element) dl.push(`${c.name}: the Guardian switches to ${c.counter_element} this phase, the element that beats your main attacker in this plan (Unity of Sacreon), and takes 20% less from units weak to it. In the game it picks against whoever has dealt the most damage so far, so check that this is the same unit.`);
+  for (const c of k.checks) if (c.needs_crit) dl.push(`${c.name}: debuffs from damaging skills land only on crits here (Ancient Crystal Orb), so the DEF break odds include each source's crit chance.`);
+  for (const c of k.checks) if (c.counter_after_hits) dl.push(c.counter_chance > 0.005 ? `${c.name}: it counterattacks after hit ${c.counter_after_hits}. This plan lands ${c.hits} hits and it is still alive after hit ${c.counter_after_hits} in ${Math.round(100 * c.counter_chance)}% of runs, so expect the counterattack. Use fewer, bigger hits.` : `${c.name}: it counterattacks after hit ${c.counter_after_hits}, but this plan kills it first (${c.hits} hits listed).`); for (const c of k.checks) if (c.worst) dl.push(`${c.name}: the team-up pulls are random, so the chance shown is the worst case (${c.worst.pulled.join(', ') || 'nobody'} pulled). With average pulls it happens ${pct(c.chance_avg)} of the time.`); for (const c of k.checks) for (const w of c.buffs_missing || []) dl.push(`${c.name}: ${w}, so it is NOT counted. Make the buffer move before the attacker.`); for (const c of k.checks) if (c.turn_note) dl.push(`${c.name}: ${c.turn_note}${c.chance_no_turns != null ? ', so it counts as a failed run (the damage alone would do it ' + pct(c.chance_no_turns) + ' of the time)' : ''}.`); for (const c of k.checks) if (c.def_break_assumed) dl.push({ cls: 'down', t: `${c.name}: DEF break is ASSUMED to be up for every hit (${c.def_break_assumed === 'set on this kill' ? 'set on this kill' : 'DEF break on enemy is Yes'}), so whether it lands, and whether it comes before the hits, is not checked. Pick the monster that breaks DEF under the kill to have it checked.` }); for (const c of k.checks) if (c.def_break_unplanned && c.def_break_unplanned.length) dl.push(`${c.name}: not counted for DEF break: ${c.def_break_unplanned.join(', ')}. No planned kill uses that skill, and monsters in auto pick skills at random. Pick it under the kill if your plan uses it.`); for (const c of k.checks) { const au = (c.debuffs || []).filter(d => d.auto); if (au.length) dl.push(`${c.name}: nobody was named for DEF break, so it is filled in from the team: ${au.map(d => d.any_skill ? d.unit + ' (every skill breaks DEF, so its first move)' : d.unit + ' S' + d.skill).join(', ')}.` + (au.some(d => d.order_assumed && !d.late) ? ` No turn order was simulated, so ${[...new Set(au.filter(d => d.order_assumed && !d.late).map(d => d.unit))].join(' and ')} is taken to move before the first hit.` : '')); } for (const c of k.checks) for (const d of c.debuffs || []) dl.push(d.late ? `${c.name}: ${d.unit}${d.any_skill ? '' : ' S' + d.skill} ${d.late}, so its ${d.effect === 'def_break' ? 'DEF break' : 'brand'} is NOT counted. Make ${d.unit} move before the hits that need it.` : `${c.name}: ${d.unit} S${d.skill} lands ${d.effect === 'def_break' ? 'DEF break' : 'brand'} ${Math.round(100 * d.chance)}% of the time (skill rate ${Math.round(d.rate)}%${d.rate_known ? '' : ', not in the data so taken as 100'}, ${Math.round(d.acc)} accuracy, resisted ${Math.round(100 * d.resist)}%${d.glance_chance ? ', glancing ' + Math.round(100 * d.glance_chance) + '%' : ''}).${d.from_hit > 1 ? ' It counts from hit ' + d.from_hit + ' on.' : ''}`); for (const c of k.checks) for (const [e, nm] of [['def_break', 'DEF break'], ['brand', 'brand']]) { const s = (c.debuffs || []).filter(d => d.effect === e && !d.late); if (s.length > 1) dl.push(`${c.name}: ${s.length} sources of ${nm}. At least one lands ${Math.round(100 * (1 - s.reduce((m, d) => m * (1 - d.chance), 1)))}% of the time by the last hit.`); }
   // what follows a miss (Zan 2026-12-23): the enemy's turn, the HP it keeps, how the first DEF break decides it, teammates
   // left out of the kill, and kills that need one skill from a unit in auto
   for (const c of k.checks) { if (c.error) continue;
@@ -1104,7 +1159,7 @@ function unitCard(u, i) {
       (() => { const c = callFor(u); return el('div', { class: 'row' }, ...(c ? [el('button', { type: 'button', class: 'ghost', text: 'Apply standing call again', on: { click: () => { applyCall(u); render(); } } }), el('button', { type: 'button', class: 'ghost', text: 'Update standing call from this card', on: { click: () => { storeCall(u, c.scope === 'all' ? 'all' : 'content'); render(); } } }), el('button', { type: 'button', class: 'ghost', text: 'Forget standing call', on: { click: () => { forgetCall(u); render(); } } })]
       : [el('button', { type: 'button', class: 'ghost', text: 'Save as standing call: all content', on: { click: () => { storeCall(u, 'all'); render(); } } }), el('button', { type: 'button', class: 'ghost', text: 'Save as standing call: this content only', on: { click: () => { storeCall(u, 'content'); render(); } } })])); })(),
       el('div', { class: 'row' }, field('Extra damage from a teammate, %', num(k + 'boost', u.boost, v => u.boost = v, '0'), 's')),
-      el('span', { class: 'mut', text: 'For a booster that is not on this team, such as a Support Drone (30), Mirinae\'s Cursed Music (30) or Dr. Matteo (20). Boosters on the team are set under Team settings.' }),
+      el('span', { class: 'mut', text: 'For a booster that is not on this team, such as a Support Drone (30). Boosters on the team (Mirinae, Dr. Matteo) are set under Team settings.' }),
       el('div', { class: 'row' }, field('Aura sets: at least this many', num(k + 'minn', u.minN, v => u.minN = v, '0'), 's'), field('completed sets of', sel(k + 'mins', [['', 'No rule'], ...['Fight', 'Determination', 'Enhance', 'Accuracy', 'Tolerance', 'Energy', 'Guard', 'Will'].map(x => [x, x])], u.minSet || '', v => u.minSet = v))))));
 }
 function renderPicks() {
@@ -1390,7 +1445,7 @@ def run(team_text, quick):
         kr = getattr(ctx, 'kill_results', None)
         if kr:
             r['kills'] = {'total': kr[1], 'checks': [{'name': c.get('name'), 'need': c.get('need'), 'chance': c.get('chance'), 'expected': c.get('expected'), 'low': c.get('low'), 'error': c.get('error'), 'turn_note': c.get('turn_note'), 'buffs_missing': [w for p_ in (c.get('parts') or []) for w in (p_.get('buffs_missing') or [])], 'enemy_first': c.get('enemy_first'), 'chance_no_turns': c.get('chance_no_turns'),
-                                                    'chance_avg': c.get('chance_avg'), 'worst': c.get('worst'), 'skill_note': c.get('skill_note'), 'hits': c.get('hits'), 'counter_after_hits': c.get('counter_after_hits'), 'counter_chance': c.get('counter_chance'), 'chance_damage_only': c.get('chance_damage_only'), 'need_pct': c.get('need_pct'), 'enemy_turn': c.get('enemy_turn'), 'left_when_alive': c.get('left_when_alive'), 'first_break': c.get('first_break'), 'also_move': c.get('also_move'), 'relies_on': c.get('relies_on'), 'def_break_assumed': c.get('def_break_assumed'), 'def_break_unplanned': c.get('def_break_unplanned'), 'share': c.get('share'), 'share_low': c.get('share_low'), 'effects': (c.get('target') or {}).get('_effects'),
+                                                    'chance_avg': c.get('chance_avg'), 'worst': c.get('worst'), 'skill_note': c.get('skill_note'), 'hits': c.get('hits'), 'counter_after_hits': c.get('counter_after_hits'), 'counter_chance': c.get('counter_chance'), 'revive_pct': c.get('revive_pct'), 'revived': c.get('revived'), 'shield_pct': c.get('shield_pct'), 'counter_element': c.get('counter_element'), 'needs_crit': bool((c.get('target') or {}).get('debuff_needs_crit')), 'chance_damage_only': c.get('chance_damage_only'), 'need_pct': c.get('need_pct'), 'enemy_turn': c.get('enemy_turn'), 'left_when_alive': c.get('left_when_alive'), 'first_break': c.get('first_break'), 'also_move': c.get('also_move'), 'relies_on': c.get('relies_on'), 'def_break_assumed': c.get('def_break_assumed'), 'def_break_unplanned': c.get('def_break_unplanned'), 'share': c.get('share'), 'share_low': c.get('share_low'), 'effects': (c.get('target') or {}).get('_effects'),
                                                     'parts': [{k: p.get(k) for k in ('unit', 'skill', 'skill_name', 'crit_chance', 'expected', 'team_up_of', 'pull_chance', 'crit', 'noncrit', 'leave_under', 'leave_chance', 'left_share', 'left_share_unlucky', 'leave_needs', 'effects_bonus')} for p in c.get('parts', [])],
                                                     'debuffs': [{k: (bool(v) if isinstance(v, (bool, np.bool_)) else v) for k, v in d.items()} for d in c.get('debuffs', [])]} for c in kr[0]]}
         try: r['compare'] = compare(units, ctx, acc, team)

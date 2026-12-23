@@ -338,16 +338,21 @@ TEAM_HELP = """Team file keys (JSON):
                 read before each hit, so it kicks in between the hits of a multi-hit skill (Zan): Water Golem "Barrier",
                 Giant's Keep golems), "reflect": 15 (reflect passive: the target takes 15% less and the attacker takes
                 the 15%: Dark Golem "Reflection of Pain", Necropolis golems), "dmg_reduction": 30 (any other damage-taken
-                reduction on the target, passive or buff; adds to low_hp_reduction, total capped at 70%),
+                reduction on the target, passive or buff; adds to low_hp_reduction and Brand, net reduction capped at 70%),
                 "def_buff": true (DEF +70%; cancels a DEF break), "max_hit_pct": 10 (no hit can exceed 10% of max HP), "hp": 1.0 (target's HP share before the skill), "max_hp": 35000 (target max HP; the
                 'CRIT DMG+ as enemy HP is good/bad' lines and skill formulas with "Target Current HP %" are read before each hit,
                 so they change as the target's HP drops; "Target MAX HP" in skill formulas reads max_hp),
                 "brand": false, "buffed": false, "boss": true/false (boss battle: e.g. Agrius's passive DEF ignore),
                 boss passives (knowledge/12, Zan 2026-12-11): "cr_halved": true + "cr_bonus": 5 x beneficial effects
                 granted in battle (Spiritual Realm Spiritual Pact; the +15% element bonus is added after halving),
-                "barrier_hits": 7 (Necropolis Soul Barrier: the first N hits deal nothing), "steel_will_buffs": 2
+                "barrier_hits": 7 (Necropolis Soul Barrier: the first N hits deal nothing), "revive_pct": 50 and "max_hp_cut": 30
+                (Necropolis Fallen Immortal: revives once at 50% HP; hits shrink its max HP by 30% of the damage), "shield_pct": 10
+                (Steel Will's shield after the first swing), "debuff_needs_crit": true (Spiritual Realm Ancient Crystal Orb: a
+                damaging skill's debuffs land only on a crit), "element_taken": {"Water": 50} (rift beast Twisted Body: damage taken
+                +50% from that element), "weak_taken_less": 20 (Sacreon: 20% less from units weak to it), "counter_top": true
+                (Sacreon phases 2-3: turns to the element that beats the check's main attacker), "steel_will_buffs": 2
                 (Steel Fortress Steel Will: damage taken -20% per buff on the boss, no cap; shield + DEF up from the first
-                hit = 2). Not modelled: Giant's Keep Fend Off (counter after the 7th hit received), Punisher's Crypt
+                hit = 2), "counter_after_hits": 7 (Giant's Keep Fend Off, see below). Not modelled: Punisher's Crypt
                 Reverser (no hard data: use "dmg_reduction" for a guess and say so), Dragon's Fury, Thunderbolt.}
   turn_order   names in move order; if the first has an attack bar boost skill, the others must move right after it
   speed_margin combat SPD gap kept between consecutive units in turn_order (default 5)
@@ -359,8 +364,12 @@ TEAM_HELP = """Team file keys (JSON):
                 else the run counts as failed (a first AoE that must leave the wave for a second AoE to finish)
   (target) counter_after_hits 7: the target counterattacks right after that many hits (Giants boss Fend Off); a planned
                kill on it reports how often it is still alive at that hit
-  (unit) damage_boost 30: a teammate raises this monster's damage by 30% (Support Drone 30, Mirinae's Cursed Music 30, Dr. Matteo 20)
+  (unit) damage_boost 30: a teammate raises this monster's damage by 30% (Support Drone 30), on every part of the hit
+  (unit) damage_amp 30: damage taken +30% on the target, added to Brand and the target's reductions (Mirinae's Cursed Music 30)
+  (unit) damage_mult 20: a separate x1.2 on skill damage, not on artifact additional damage (Dr. Matteo stunned or asleep)
   (unit) damage_scale {"3": 1.08}: skill 3's damage x1.08, to match a hit measured in the game (seen / predicted)
+  turn_sim     a wave (or the whole turn_sim) may say "atb_effects": false and "spd_cap": 300 (Necropolis boss 'The Time of
+               the Dead': attack bar skill effects don't activate and attack speed is capped; the cap's value is not known)
   turn_sim     may also carry "waves": [{"name": "Wave 1", "enemies": [{"name", "spd"}]}, ...] with each kill check's
                "wave": n. Attack bars reset each wave; a skill used in one wave is still on cooldown in the next (one tick
                less). A wave ends when its last planned kill is finished
@@ -418,7 +427,8 @@ TEAM_HELP = """Team file keys (JSON):
                (active skill, or a passive on its attacks) as a source, timed like a named one; a break set by hand is
                taken as given and the report warns that it is not checked
   units        list, in the order they pick runes. Per unit:
-    name, awaken (1|2, optional), unit_id (optional, picks a copy)
+    name, awaken (1|2, optional), unit_id (optional, picks a copy), unit_master_id (optional: builds a monster that is not
+                 in the box, e.g. one in monster storage or a base 2-3 star unit, as a fresh max-skilled copy)
     goal         speed | damage | bruiser | tank
     skill        damage goal: skill number (default: highest damage); damage_skills for bruiser (default: all damaging)
     four_sets    allowed 4-sets (e.g. ["Violent"]); omit for any set or broken
@@ -630,6 +640,15 @@ class Unit:
             if spec.get('element') and m['element'].lower() != spec['element'].lower(): continue
             decks = sum(1 for dk in acc.D.get('deck_list') or [] if u['unit_id'] in dk.get('unit_id_list', []))
             cands.append((m['awaken'] or 0, u['class'], u['unit_level'], decks, sum(l for _, l in u['skills']), u['unit_id'], u, m))
+        if not cands:
+            # owned but not in the box (Zan 2026-12-11 ownership rules): monster storage, advanced storage (inventory items of
+            # type 12), or a base 2-3 star monster the player can always get. "unit_master_id" names it; it is taken as a
+            # fresh level 40, max skilled copy wearing nothing.
+            mid_ = str(spec.get('unit_master_id') or '')
+            m_ = data.get(mid_) if mid_ else None
+            if m_ and m_['name'].lower() == name:
+                cands.append((m_['awaken'] or 0, 6, 40, 0, 0, -int(mid_), dict(unit_id=-int(mid_), unit_master_id=int(mid_), **{'class': 6}, unit_level=40, skills=[], runes=[], artifacts=[]), m_))
+                spec.setdefault('_not_in_box', True)
         if not cands: sys.exit(f"Not in the export (or not in the monster data): {spec['name']}")
         cands.sort(key=lambda c: c[:6], reverse=True)
         self.u, self.m = cands[0][6], cands[0][7]
@@ -931,7 +950,9 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         rdmg = np.zeros_like(atk); rred = np.zeros_like(atk)
         if relic and relic.get('kind'):
             what, by, _ = relic['kind']
-            n = np.floor({'hp': hp, 'def': df, 'atk': atk, 'spd': spd}[by] / relic['thr'] + 1e-9)
+            # start-of-battle stats without passive bonuses (relic notes: passives don't count)
+            thr_ = {'hp': hp, 'def': df - m['def_'] * ps_['defp'] / 100, 'atk': atk - m['atk'] * ps_['atkp'] / 100, 'spd': spd - ps_['spd']}[by]
+            n = np.floor(thr_ / relic['thr'] + 1e-9)
             bonus = n * relic['pct'] / 100
             # stat bonuses add to the base-stat % like rune % (Zan 2026-12-10): + bonus x base stat
             if what == 'atk': atk = atk + m['atk'] * bonus
@@ -939,6 +960,9 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             elif what == 'hp': hp = hp + m['hp'] * bonus
             elif what == 'dmg': rdmg = bonus
             elif what == 'red': rred = bonus
+            # Restore (HP recovery and shields +X%) isn't modelled as such; RTA rule (Zan 2026-12-16): Restore HP +13% counts at
+            # least as good as Resolute HP +10%, so it is scored as damage taken -(bonus x 10/13)
+            elif what == 'shield': rred = bonus * 10 / 13
         # monster-screen bonus (green "+"): runes, rune sets and artifacts only (relic main stat left out: not confirmed it shows there)
         card = dict(hp=m['hp'] * (V[:, HPP] / 100 + 0.15 * two(1)) + V[:, HP] + arts_flat['HP'],
                     df=m['def_'] * (V[:, DEFP] / 100 + 0.15 * two(2)) + V[:, DEF] + arts_flat['DEF'],
@@ -1006,12 +1030,21 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         if hit == 'crit': pg, pc = 0.0, np.ones_like(atk)
         elif hit == 'noncrit': pg, pc = 0.0, np.zeros_like(atk)
         fa = L.get(ELEM_DMG_LINE.get(tgt['element'] or '', 0), 0) / 100 + st.get('rdmg', 0) + (L.get(225, 0) / 100 if coop else 0)
-        amp = 0.25 if tgt.get('brand') else 0
+        # Damage taken amplifiers and reductions add together (Zan 2026-12-23, Mozes 2026-04-16, damage doc f_amp): Brand +25%,
+        # Mirinae's Cursed Music (unit "damage_amp": 30), damage taken from an element, damage-taken-down passives and buffs.
+        # The net reduction is capped at 70%. Reflect, Steel Will and a separate multiplier (Dr. Matteo) multiply on top.
+        amp = (0.25 if tgt.get('brand') else 0) + float(spec.get('damage_amp') or 0) / 100
+        # damage taken by element of the attacker: target "element_taken": {"Water": 50} (rift beast Twisted Body: +50% from
+        # its weak element), "weak_taken_less": 20 (Sacreon: the Guardian and minions take 20% less from units weak to them)
+        amp += float((tgt.get('element_taken') or {}).get(m['element'], 0) or 0) / 100
+        if tgt.get('weak_taken_less') and tgt.get('element') and ADV.get(tgt['element']) == m['element']: amp -= float(tgt['weak_taken_less']) / 100
+        # Dr. Matteo stunned / asleep (unit "damage_mult": 20): its own x1.2 on the skill damage, not on additional damage (Mozes)
+        dmult_ = 1 + float(spec.get('damage_mult') or 0) / 100
+        redamp = lambda red: 1 - np.minimum(0.7, red - amp)
         total = 0
         lowred = tgt.get('low_hp_reduction')   # [hp share, %], e.g. [0.5, 40]
         refl = (tgt.get('reflect') or 0) / 100   # Dark Golem 'Reflection of Pain' 15%: target takes 15% less
         flatred = (tgt.get('dmg_reduction') or 0) / 100   # other 'damage taken -X%' passives/buffs on the target
-        redcap = lambda x: 1 - np.minimum(0.7, x)   # additive damage reduction, capped at 70% (Mozes)
         hitcap = (tgt.get('max_hit_pct') or 0) / 100 * tgt['max_hp']   # 'damage per hit can't exceed X% of max HP'
         # Steel Fortress 'Steel Will' (Zan 2026-12-11): damage taken -20% per beneficial effect on the boss, no cap on the
         # count (shield + DEF up from the first hit = 2). Applied as its own factor, outside the 70% reduction cap (unknown).
@@ -1039,9 +1072,10 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             raw = eval_mult(mult_, atk, df, st['hp'], spdv, {'Target MAX HP': tgt['max_hp'], 'Target Current HP %': tgt['hp']}) * pre_
             if is_fixed(mult_):   # fixed damage: no DEF, no crit, no artifact terms (damage doc)
                 fx = raw * (s.get('hits') or 1)
-                fx = fx * redcap(flatred + (np.where(tgt['hp'] < lowred[0], lowred[1] / 100, 0) if lowred else 0))
+                fx = fx * dmult_ * redamp(flatred + (np.where(tgt['hp'] < lowred[0], lowred[1] / 100, 0) if lowred else 0))
                 nh = s.get('hits') or 1; brk = min(barrier, nh); barrier -= brk
                 total = total + fx * (1 - refl) * steel * (nh - brk) / nh
+                if hit == 'ad': total = total - fx * (1 - refl) * steel * (nh - brk) / nh   # no additional damage on fixed hits
                 continue
             rule = def_rule(s)
             fdef_full = 1000 / 1140   # ignore-DEF: target DEF 0 (f_def = 0.877)
@@ -1059,7 +1093,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             g_ = HIT_GROWTH.get((unit.m['name'], int(s['slot'])))
             if g_: raw = raw * (1 + g_ * ((s.get('hits') or 1) - 1) / 2)
             extra_cd = L.get({1: 400, 2: 401, 3: 402, 4: 403}.get(s['slot'], 0), 0) + (L.get(410, 0) if s['slot'] >= 3 else 0)
-            extra_cd += (L.get(224, 0) if not s.get('aoe') else 0)
+            extra_cd += (L.get(224, 0) if not s.get('aoe') and not coop else 0)   # 'own turn' only: a co-op hit is not
             ad = atk * L.get(219, 0) / 100 + st['hp'] * L.get(218, 0) / 100 + df * L.get(220, 0) / 100 + spdv * L.get(221, 0) / 100
             hits = s.get('hits') or 1
             # Per hit: 'CRIT DMG+ as enemy HP is good/bad' reads the target's HP before each hit (Zan), so the
@@ -1079,12 +1113,12 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
                     share = np.clip(1 - hpf, rule[1], rule[2]) + (rule[3] if not tgt.get('buffed') else 0)
                     fdh = 1000 / (1140 + 3.5 * tdef * (1 - np.minimum(1, share)))
                 else: fdh = fdef
-                dmg_h = ((1 + fa) * raw * (mfac_[min(h, len(mfac_) - 1)] if mfac_ else 1.0) * ef * fdh + ad) * (1 + amp)
                 # Target passive 'damage taken -X% while HP < T' (Water Golem Barrier: 40% below 50%), read before each hit
-                dmg_h = dmg_h * redcap(flatred + (np.where(hpf < lowred[0], lowred[1] / 100, 0) if lowred else 0))
-                dmg_h = dmg_h * (1 - refl) * steel
+                fac_ = redamp(flatred + (np.where(hpf < lowred[0], lowred[1] / 100, 0) if lowred else 0)) * (1 - refl) * steel
+                dmg_h = ((1 + fa) * raw * (mfac_[min(h, len(mfac_) - 1)] if mfac_ else 1.0) * ef * fdh * dmult_ + ad) * fac_
                 if hitcap: dmg_h = np.minimum(dmg_h, hitcap)   # reflect passive: the reflected share is not dealt to the target (Zan)
-                total = total + dmg_h
+                # hit='ad': only the additional-damage part (kill checks keep it out of the crit, glancing and +-3% rolls, Mozes)
+                total = total + (np.minimum(ad * fac_, dmg_h) if hit == 'ad' else dmg_h)
                 hpf = np.maximum(0, hpf - dmg_h / tgt['max_hp'])
         return total / max(1, len(skills)) * dboost_
 
@@ -1654,11 +1688,37 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
     for c in checks or []:
         tg = dict(ctx.target, **{('defense' if k == 'def' else k): v for k, v in (c.get('target') or {}).items()})
         if tg.get('def_break') is None: tg['def_break'] = ctx.target.get('def_break')
+        # Sacreon phases 2 and 3 (Unity of Sacreon): the Guardian turns to the element that beats our top damage dealer. The
+        # plan's main attacker stands in for "most damage dealt so far" (the attacker with the most swings in this check,
+        # ties to the first listed); the real pick follows the damage of the whole run, so this is an estimate.
+        counter_el_ = None
+        if tg.get('counter_top'):
+            nm_ = [a.get('unit') for a in c.get('attackers') or []]; top_ = max(nm_, key=lambda n: (nm_.count(n), -nm_.index(n))) if nm_ else None
+            tu_ = next((u for u in units if u.name == top_), None)
+            if tu_ is not None:
+                counter_el_ = next((e for e, w in ADV.items() if w == tu_.m['element']), None)
+                if counter_el_: tg['element'] = counter_el_
         hp0 = float(tg.get('max_hp', 35000)) * float(tg.get('hp', 1.0) or 1.0)
         left = np.full(samples, hp0); parts = []; err = None; debs = []
         on = {'def_break': np.full(samples, bool(tg.get('def_break'))), 'brand': np.full(samples, bool(tg.get('brand')))}
         seen = set(); draws = []; perhit = {}; brk_rolls_ = []; nhits = 0; counter_p = None; lim_ = int(tg.get('counter_after_hits') or 0)
         okm = np.ones(samples, bool); has_thr = False; mhp_ = max(1.0, float(tg.get('max_hp', 35000)))
+        # Boss passives on the target's HP (Zan's boss notes): "revive_pct": 50 = revives once at 50% HP at the moment of death
+        # (Necropolis Fallen Immortal; the rest of that swing is lost), "max_hp_cut": 30 = hits taken without the Soul Barrier
+        # shrink its max HP by 30% of the damage (so the revive comes back smaller), "shield_pct": 10 = after the first swing
+        # that hits it, a shield of 10% max HP soaks damage first (Steel Fortress Steel Will; taken once, the refresh is unknown).
+        rev_ = float(tg.get('revive_pct') or 0) / 100; cut_ = float(tg.get('max_hp_cut') or 0) / 100; shp_ = float(tg.get('shield_pct') or 0) / 100
+        revived_ = np.zeros(samples, bool); dealt_all_ = np.zeros(samples); shield_ = np.zeros(samples); shield_given_ = [False]
+        def hit_(left, dealt):
+            if shp_:
+                soak_ = np.minimum(shield_, dealt); shield_[:] = shield_ - soak_; dealt = dealt - soak_
+            dealt_all_[:] = dealt_all_ + dealt; left = left - dealt
+            if rev_:
+                d_ = (left <= floor_) & ~revived_ & okm
+                if d_.any():
+                    left = np.where(d_, rev_ * np.maximum(1.0, mhp_ - cut_ * dealt_all_), left); revived_[:] = revived_ | d_
+            if shp_ and not shield_given_[0]: shield_[:] = np.where(left > floor_, shp_ * mhp_, 0.0); shield_given_[0] = True
+            return left
         # "need_pct": 50 = the listed hits must take that share of the target's MAX HP, not kill it (Zan 2026-12-20: a raid
         # team is judged on taking the boss to 50% almost at once). The damage rules still see the target's real HP.
         tg['_effects'] = int(c.get('effects_on_target') or 0)
@@ -1689,6 +1749,10 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 frm = atl_.index(k_) + 1 if k_ in atl_ else wl_[k_] + 1 if k_ in wl_ else 0
                 if atl_ and frm >= len(atl_) and not (max(1, s.get('hits') or 1) > 1 and not any(e[0] == DEBUFF_EFFECT[eff] for e in s['eff'])): late = 'comes from the last listed hit'
             p = 0.0 if late else rate / 100 * (1 - resist) * (1 - pg)
+            # Spiritual Realm 'Ancient Crystal Orb': the boss and crystals resist harmful effects on non-crit hits, so a debuff
+            # from a damaging skill lands only on a crit (target "debuff_needs_crit": true; skills that deal no damage are left as they are)
+            pcr_ = fn.hit_probs(st, s, tg)[0] if s['mult'] and tg.get('debuff_needs_crit') else 1.0
+            p = p * pcr_
             if eff not in seen: on[eff] = np.zeros(samples, bool); seen.add(eff)   # a listed debuff replaces the given state
             # a debuff that a passive adds to the unit's attacks rolls on EACH hit (Zan 2026-12-11: Shaina), and can start
             # between the hits of that skill: the hits after the one that landed it already get it
@@ -1715,7 +1779,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 dr0_ = dr0_ | drx_
             p_each = p; p = float(dr0_.mean()) if extra_ else p
             debs.append(dict(unit=u.name, skill=s['slot'], skill_name=s['name'], effect=eff, rate=rate, rate_known=known, acc=acc,
-                             resist=resist, glance_chance=pg, chance=p, chance_each=p_each, swings=1 + len(extra_), late=late, from_hit=(frm or 0) + 1, auto=bool(d.get('_auto')), any_skill=bool(d.get('_any')),
+                             resist=resist, glance_chance=pg, needs_crit=pcr_ if tg.get('debuff_needs_crit') and s['mult'] else None, chance=p, chance_each=p_each, swings=1 + len(extra_), late=late, from_hit=(frm or 0) + 1, auto=bool(d.get('_auto')), any_skill=bool(d.get('_any')),
                              order_assumed=bool(d.get('_from') is None and not d.get('_late') and d.get('_hits') is None and (u.name.lower(), s['slot']) not in atl_ and (u.name.lower(), s['slot']) not in wl_)))
         for ai_, a in enumerate([] if err else c.get('attackers') or []):
             for eff_ in seen:
@@ -1733,26 +1797,28 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                     for brd in (False, True):
                         tga = dict(tg, hp=share, def_break=brk, brand=brd)
                         tab[(brk, brd)] = (float(np.ravel(fn.damage(st, [s], hit='crit', tg=tga, coop=co))[0]),
-                                           float(np.ravel(fn.damage(st, [s], hit='noncrit', tg=tga, coop=co))[0])) + tuple(fn.hit_probs(st, s, tga))
+                                           float(np.ravel(fn.damage(st, [s], hit='noncrit', tg=tga, coop=co))[0])) + tuple(fn.hit_probs(st, s, tga)) \
+                                          + (float(np.ravel(fn.damage(st, [s], hit='ad', tg=tga, coop=co))[0]),)
                 dealt = np.zeros(samples); cmax = nmax = 0.0
                 for h in range(hits):
                     st_ = {e_: on[e_] for e_ in ('def_break', 'brand')}
                     for e_ in ('def_break', 'brand'):
                         D_ = perhit.get((u.name.lower(), s['slot'], e_))
                         if D_ is not None and h and D_.shape[1] == hits: st_[e_] = st_[e_] | D_[:, :h].any(1)
-                    dc = np.zeros(samples); dn = np.zeros(samples); pcv = np.zeros(samples); pgv = np.zeros(samples)
-                    for (brk, brd), (c_, n_, pc_, pg_) in tab.items():
+                    dc = np.zeros(samples); dn = np.zeros(samples); pcv = np.zeros(samples); pgv = np.zeros(samples); da = np.zeros(samples)
+                    for (brk, brd), (c_, n_, pc_, pg_, a_) in tab.items():
                         m_ = (st_['def_break'] == brk) & (st_['brand'] == brd)
-                        if m_.any(): dc[m_] = c_; dn[m_] = n_; pcv[m_] = pc_; pgv[m_] = pg_; pc, pg = pc_, pg_; cmax = max(cmax, c_); nmax = max(nmax, n_)
+                        if m_.any(): dc[m_] = c_ - a_; dn[m_] = n_ - a_; da[m_] = a_; pcv[m_] = pc_; pgv[m_] = pg_; pc, pg = pc_, pg_; cmax = max(cmax, c_); nmax = max(nmax, n_)
                     glance = rng.random(samples) < pgv; crit = (~glance) & (rng.random(samples) < pcv)
-                    one = np.where(glance, 0.7 * dn, np.where(crit, dc, dn)) / hits * (rng.triangular(1 - DAMAGE_ROLL, 1.0, 1 + DAMAGE_ROLL, samples) if DAMAGE_ROLL > 0 else 1.0)
+                    # artifact additional damage can't crit and has no +-3% roll (Mozes, 2026-04-16); a glance is still taken to cut it
+                    one = np.where(glance, 0.7, 1.0) * (np.where(crit, dc, dn) * (rng.triangular(1 - DAMAGE_ROLL, 1.0, 1 + DAMAGE_ROLL, samples) if DAMAGE_ROLL > 0 else 1.0) + da) / hits
                     dealt += one
                 if present is not None: dealt = dealt * present
                 # "effects_on_target": harmful effects on the target when the hits land (Kro, Brandia, Xiao Lin, Naomi ...)
                 eb_ = debuff_bonus(u, s, int(c.get('effects_on_target') or 0))
                 if eb_ != 1.0: dealt = dealt * eb_; cmax *= eb_; nmax *= eb_
                 return dealt, dict(unit=u.name, skill=s['slot'], skill_name=s['name'], crit=cmax, noncrit=nmax, crit_chance=pc, glance_chance=pg, expected=float(dealt.mean()), effects_bonus=eb_)
-            dealt, part = swing(u, fn, s, bool(a.get('coop'))); left = left - dealt
+            dealt, part = swing(u, fn, s, bool(a.get('coop'))); left = hit_(left, dealt)
             # Fend Off (Giants boss, Zan 2026-12-11): the boss counterattacks everyone right after the 7th hit it takes; every
             # hit of a multi-hit skill counts. Flag the plan when the target is still alive once that hit has landed.
             nhits += max(1, s.get('hits') or 1)
@@ -1776,7 +1842,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 elif a.get('_weakest') is not None: pres = np.zeros((samples, n_), bool); pres[:, list(a['_weakest'])] = True
                 else: pres = np.argsort(np.argsort(rng.random((samples, n_)), 1), 1) < k_
                 for j_, (wu, wfn, ws) in enumerate(sw_):
-                    full_, wp = swing(wu, wfn, ws, True); dealt = full_ * pres[:, j_]; left = left - dealt
+                    full_, wp = swing(wu, wfn, ws, True); dealt = full_ * pres[:, j_]; left = hit_(left, dealt)
                     nhits += max(1, ws.get('hits') or 1)
                     if lim_ and counter_p is None and nhits >= lim_: counter_p = float((left > 0).mean())
                     wp.update(expected=float(dealt.mean()), full=float(full_.mean()), team_up_of=u.name, pull_chance=float(pres[:, j_].mean()), buffs_missing=[]); parts.append(wp)
@@ -1791,7 +1857,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 part.update(leave_under=lu_, leave_chance=float(m_.mean()), left_share=float(sh_.mean()), left_share_unlucky=float(np.percentile(sh_, 99)),
                             leave_needs=float(hp0 - lu_ / 100 * mhp_))
         if err: out.append(dict(name=c.get('name', ''), error=err, chance=0.0, need=goal_)); total = 0.0; continue
-        dmg = hp0 - left; p = float(((left <= floor_) & okm).mean())
+        dmg = dealt_all_ if (rev_ or shp_) else hp0 - left; p = float(((left <= floor_) & okm).mean())
         row = dict(name=c.get('name', ''), need=goal_, chance=p, expected=float(dmg.mean()), low=float(np.percentile(dmg, 1)),
                    parts=parts, debuffs=debs, target=tg, hits=nhits)
         # the enemy survives the planned hits: it gets a turn before the team can finish it (Zan 2026-12-23: in Dragons that
@@ -1809,6 +1875,9 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
         if c.get('_brk_unplanned'): row['def_break_unplanned'] = list(c['_brk_unplanned'])
         if c.get('_brk_assumed') and 'def_break' not in seen and bool(tg.get('def_break')): row['def_break_assumed'] = c['_brk_assumed']
         if lim_: row.update(counter_after_hits=lim_, counter_chance=counter_p or 0.0)
+        if rev_: row.update(revive_pct=rev_ * 100, revived=float(revived_.mean()))
+        if counter_el_: row.update(counter_element=counter_el_)
+        if shp_: row.update(shield_pct=shp_ * 100)
         if has_thr: row.update(chance_damage_only=float((left <= floor_).mean()))
         if npct_ is not None: row.update(need_pct=npct_, share=float(dmg.mean() / mhp_), share_low=float(np.percentile(dmg, 1) / mhp_))
         # random pulls are judged in the worst case, never on averages (rule 2.14): rerun with the weakest allies pulled
@@ -1876,7 +1945,8 @@ def debuff_odds(units, ctx, plan):
                 effs.append(dict(effect=e[0], rate=rate, rate_known=known, chance=p, strip=True, immunity_before=before, immunity_after=p_imm))
             else:
                 blocked = p_imm if e[0] in IMMUNITY_BLOCKS else 0.0
-                effs.append(dict(effect=e[0], rate=rate, rate_known=known, chance=base * (1 - pg) * (1 - blocked), blocked=blocked,
+                ncr_ = fn.hit_probs(st, s, tg)[0] if s['mult'] and en.get('debuff_needs_crit') else 1.0   # Spiritual Realm orb
+                effs.append(dict(effect=e[0], rate=rate, rate_known=known, chance=base * (1 - pg) * (1 - blocked) * ncr_, blocked=blocked,
                                  turns=e[2] if e[0] in IMMUNITY_BLOCKS else None, aoe=bool(e[3])))
         out.append(dict(unit=u.name, skill=s['slot'], skill_name=s['name'], acc=acc, resist=resist, glance_chance=pg, effects=effs,
                         immunity_left=p_imm))
@@ -2032,6 +2102,8 @@ def optimise(team, acc, data, log=print):
     used_r, used_a = set(), set()
     team_sets = Counter()
     notes = []
+    _nib = [u.name for u in units if u.spec.get('_not_in_box')]
+    if _nib: notes.append('Not in the box, built as a fresh level 40 copy with max skill-ups (monster storage, advanced storage or a base 2-3 star monster): ' + ', '.join(_nib) + '.')
     if getattr(ctx, 'def_break_auto', False):
         dbp_ = getattr(ctx, 'def_break_plan', {})
         notes.append("DEF break in the build scores: full DEF unless a break is planned" + (": " + "; ".join(f"{n_} counts it {v_['p']:.0%} of the time (from {', '.join(v_['frm'])}, skill rate x the resist chance at its ACC floor)" for n_, v_ in dbp_.items()) + '.' if dbp_ else ", and none is (name a source in a planned kill, or list the move order).")
@@ -2513,7 +2585,7 @@ def optimise(team, acc, data, log=print):
             for wi_, wv_ in enumerate(ts_['waves'], 1):
                 cks_ = [c_ for c_ in team.get('kill_checks') or [] if int(c_.get('wave') or 1) == wi_]
                 aiw_ = ai_of(cks_)
-                tw_ = turn_sim(units, ctx, dict(ts_, enemies=wv_.get('enemies') or [], _ai=aiw_, _cd=cds_))
+                tw_ = turn_sim(units, ctx, dict(ts_, enemies=wv_.get('enemies') or [], _ai=aiw_, _cd=cds_, spd_cap=wv_.get('spd_cap'), atb_effects=wv_.get('atb_effects', True)))
                 if not tw_: break
                 end_ = None
                 for c_ in cks_:
@@ -2554,7 +2626,9 @@ def optimise(team, acc, data, log=print):
                     mv_w = [m_ for m_ in tw_['moves'] if tw_['ends_at'] is None or m_['n'] <= tw_['ends_at']]
                     notes.append(f"Turn order, {tw_['name']} (bars reset; cooldowns carried over" + (': ' + '; '.join(f"{k_} " + ', '.join(f"S{s_} {v_} left" for s_, v_ in v2_.items() if v_) for k_, v2_ in tw_['cd_start'].items()) if tw_['cd_start'] else ': none') + '): '
                                  + ', '.join(f"{m_['n']}. {m_['name']}" + (f" S{m_['skill']}" if m_['skill'] else '') + (' (ENEMY)' if m_['side'] == 'E' else '') for m_ in mv_w)
-                                 + (' (no planned kill on this wave, so it is taken as one move each)' if tw_.get('assumed') else '' if tw_['ends_at'] else ' (its planned kills do not finish within the simulated moves)'))
+                                 + (' (no planned kill on this wave, so it is taken as one move each)' if tw_.get('assumed') else '' if tw_['ends_at'] else ' (its planned kills do not finish within the simulated moves)')
+                                 + ('. Attack bar skill effects are off on this wave (Necropolis boss: The Time of the Dead)' if tw_.get('atb_off') else '')
+                                 + (f". Attack speed capped at {tw_['spd_cap']:g}" if tw_.get('spd_cap') else ''))
         if to:
             notes.append('Turn order (attack bar simulation, final speeds): ' + ', '.join(f"{m_['n']}. {m_['name']}" + (f" S{m_['skill']}" if m_['skill'] else '') + (' (ENEMY)' if m_['side'] == 'E' else '') for m_ in to['moves'])
                          + '. Not modelled: Violent procs, enemy skills, attack bar reduction, later waves.')
@@ -2786,6 +2860,7 @@ def optimise(team, acc, data, log=print):
                     if not grade: continue
                     lo_, hi_ = GRIND_RANGE[pool_][grade][stat]; mid = (lo_ + hi_) // 2
                     if mid <= cur: continue
+                    if stat == 8 and len(acc.uses('r', r_['id'])) > 1: continue   # never grind SPD on a rune several saved decks share (Mozes, project rule)
                     add_(i_, r_, [(IDX[stat], mid - cur)], kind='grind', line=li_, stat=ST[stat], grade=grade, grind_now=cur, grind_to=mid, changes_speed=stat == 8)
                 # gems: one gemmed line per rune (an existing gem is the only line that can be regemmed); the new stat may
                 # not be the main stat, the innate or another line; slot 1 takes no DEF line and slot 3 no ATK line.
@@ -2799,6 +2874,7 @@ def optimise(team, acc, data, log=print):
                         if new_ in taken or (new_ != old and any(x_[0] == new_ for x_ in secs)): continue
                         if (r_['slot'] == 1 and new_ in (5, 6)) or (r_['slot'] == 3 and new_ in (3, 4)): continue
                         if old == 8 and new_ != 8: continue           # never gem a SPD line away: it would break the tune
+                        if new_ == 8 and len(acc.uses('r', r_['id'])) > 1: continue   # no new SPD on a rune several decks share
                         grade = best_(gems, pool_, raw['set_id'], new_)
                         if not grade: continue
                         lo_, hi_ = GEM_RANGE[pool_][grade][new_]; mid = (lo_ + hi_) // 2
@@ -2921,8 +2997,12 @@ def atb_simulate(plan, data=None, log=None):
         U.append(dict(name=e.get('name', f'Enemy{j + 1}'), side='E', spd=e['spd'], eff=0, bar=0.0, buff=0, buff_self_new=False,
                       skills=[], cdleft={}, ai=None, order=100 + j, every_spd=0))
     allies = [u for u in U if u['side'] == 'A']
+    # Necropolis boss 'The Time of the Dead': every unit's attack speed is capped ("spd_cap") and skill effects that move the
+    # attack bar don't activate ("atb_effects": false). The cap's value has no hard data.
+    cap_ = plan.get('spd_cap') or 0; atb_on = plan.get('atb_effects', True) is not False
     def eff_spd(u):
-        return u['spd'] * (1 + atb_buff_pct(30, u['eff'], team_eff) / 100) if u['buff'] > 0 else u['spd']
+        v = u['spd'] * (1 + atb_buff_pct(30, u['eff'], team_eff) / 100) if u['buff'] > 0 else u['spd']
+        return min(v, cap_) if cap_ else v
     def pick(u):
         ready = [s for s in u['skills'] if u['cdleft'][s['slot']] <= 0]
         if not ready: return None
@@ -2950,13 +3030,13 @@ def atb_simulate(plan, data=None, log=None):
                 note = []
                 if s:
                     if s['cd']: mover['cdleft'][s['slot']] = s['cd']
-                    if s['fill']:
+                    if s['fill'] and atb_on:
                         cand = [a for a in allies if a is not mover]
                         if cand:
                             tgt = min(cand, key=lambda a: (math.trunc(a['bar'] + 1e-9), -a['order']))   # swcalc: whole %, tie -> later slot
                             tgt['bar'] += s['fill']; note.append(f"fills {tgt['name']} +{s['fill']:g}% -> {tgt['bar']:.1f}%")
                             if s['target_spd']: tgt['buff'] = max(tgt['buff'], s['target_spd']); note.append(f"SPD buff on {tgt['name']}")
-                    if s['team_atb']:
+                    if s['team_atb'] and atb_on:
                         for a in allies:
                             if a is not mover: a['bar'] += s['team_atb']
                         note.append(f"team +{s['team_atb']:g}% ATB")
@@ -2966,7 +3046,7 @@ def atb_simulate(plan, data=None, log=None):
                         mover['buff_self_new'] = True; note.append('team SPD buff')
                     if s['self_spd']:
                         mover['buff'] = max(mover['buff'], s['self_spd']); mover['buff_self_new'] = True
-                    if s['self_atb']: mover['bar'] += s['self_atb']; note.append(f"self +{s['self_atb']:g}% ATB")
+                    if s['self_atb'] and atb_on: mover['bar'] += s['self_atb']; note.append(f"self +{s['self_atb']:g}% ATB")
                     extra = s['extra_turn']
                 if mover.get('every_spd'):
                     mover['buff'] = max(mover['buff'], mover['every_spd']); mover['buff_self_new'] = True; note.append('self SPD buff (passive)')
@@ -3039,7 +3119,7 @@ def turn_sim(units, ctx, plan):
     # same-speed teammates move in team slot order (Zan 2026-12-22): leader first, then the move order, then the list
     to_ = [str(n).lower() for n in plan.get('_order') or []]; ld_ = str(plan.get('_leader') or '').lower()
     us.sort(key=lambda u: (u.name.lower() != ld_, to_.index(u.name.lower()) if u.name.lower() in to_ else len(to_)))
-    pl = dict(tick=ctx.tick, turns=int(plan.get('turns') or TURN_SIM_TURNS), enemies=[dict(name=str(e.get('name') or f'Enemy {i + 1}'), spd=float(e['spd'])) for i, e in enumerate(plan.get('enemies') or []) if e.get('spd')],
+    pl = dict(tick=ctx.tick, turns=int(plan.get('turns') or TURN_SIM_TURNS), spd_cap=plan.get('spd_cap'), atb_effects=plan.get('atb_effects', True), enemies=[dict(name=str(e.get('name') or f'Enemy {i + 1}'), spd=float(e['spd'])) for i, e in enumerate(plan.get('enemies') or []) if e.get('spd')],
               units=[dict(name=u.name, spd=u.result['spd'], spd_up_effect=art_flat(u.result['arts'])[1].get(206, 0), ai=u.spec.get('ai') or (plan.get('_ai') or {}).get(u.name.lower()),
                           cd_start=(plan.get('_cd') or {}).get(u.name.lower()), skills=[atb_skill_effects(s) for s in u.skills]) for u in us])
     if not pl['units']: return None
@@ -3050,7 +3130,8 @@ def turn_sim(units, ctx, plan):
     for m in moves:
         if fe and m['n'] >= fe['n']: break
         if m['name'] not in moved: moved.append(m['name'])
-    return dict(moves=moves, first_enemy=fe, before_enemy=moved, late=[u.name for u in us if fe and u.name not in moved], fails=bool(plan.get('enemy_turn_fails')))
+    return dict(moves=moves, first_enemy=fe, before_enemy=moved, late=[u.name for u in us if fe and u.name not in moved], fails=bool(plan.get('enemy_turn_fails')),
+                atb_off=plan.get('atb_effects', True) is False, spd_cap=plan.get('spd_cap'))
 
 # ---------------------------------------------------------------- report
 def rdesc(r):
@@ -3259,7 +3340,7 @@ def write_report(units, ctx, check, notes, acc, data, out, team):
             ud[u.name]['runes'].append((x['raw'], owner(x['owner']), ', '.join(where)))
         if r.get('relic'):
             x = r['relic']; k = x['kind']
-            what = {'dmg': 'damage dealt', 'red': 'damage taken -', 'atk': 'ATK', 'def': 'DEF', 'hp': 'HP', 'shield': 'shield/recovery (not modelled)'}
+            what = {'dmg': 'damage dealt', 'red': 'damage taken -', 'atk': 'ATK', 'def': 'DEF', 'hp': 'HP', 'shield': 'shield/recovery (scored as 10/13 of the same damage taken -)'}
             desc = (f"+{x['pct']}% {what[k[0]]} per {x['thr']:,} {k[1].upper()}" + (' (code guessed)' if k[2] == 'guess' else '')) if k else f"unknown code {x['code']} (ignored)"
             L.append(f"- Relic (+{x['level']}): main {x['main'].upper() if x['main'] else '?'} +{x['mainval']}% | {desc}; shared relic, id {x['id']}")
             rows.append([u.name, 'relic', x['id'], desc, '', ''])

@@ -127,8 +127,13 @@ compared against the slot 2 SPD runes in use at their max grind potential.
 - Enemies should never move in a good speed team. A crystal turn in Giants is a failed run.
 - Content bonuses on top of max buildings: 41% ATK and 20% HP/DEF base, 46/25 in Cairos, 46/40 in guild content.
 - Boss passives the optimizer models: Giants golems' damage reduction under 50% HP (checked between hits of a
-  multi-hit skill) and Fend Off counters; Necropolis reflect and Soul Barrier; Spiritual Realm halved CR; Steel
-  Fortress Steel Will; and others listed in `team_optimizer.py` (`target` keys).
+  multi-hit skill) and Fend Off counters; Necropolis reflect, Soul Barrier, the boss's revive (Fallen Immortal) and
+  attack bar effects off on its wave (The Time of the Dead); Spiritual Realm halved CR and debuffs that land only on
+  crits; Steel Fortress Steel Will and its shield; rift beasts' +50% damage from one element; Dimension Hole Guardian
+  phases as separate waves and Sacreon's element switch; and others listed in `team_optimizer.py` (`target` keys).
+- Damage-taken effects add together before the 70% cap: Brand +25%, Mirinae +30%, element damage taken and the
+  target's reductions. Dr. Matteo's x1.2 multiplies on top and leaves artifact additional damage alone. Fixed damage
+  is not raised by the artifact "damage dealt on [element]" line.
 
 ## 9. Artifacts and relics
 

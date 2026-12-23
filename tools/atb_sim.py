@@ -87,8 +87,12 @@ def simulate_plan(plan, data=None, log=None):
         U.append(dict(name=e.get('name', f'Enemy{j + 1}'), side='E', spd=e['spd'], eff=0, bar=0.0, buff=0, buff_self_new=False,
                       skills=[], cdleft={}, ai=None, order=100 + j, every_spd=0))
     allies = [u for u in U if u['side'] == 'A']
+    # Necropolis boss 'The Time of the Dead': every unit's attack speed is capped ("spd_cap") and skill effects that move the
+    # attack bar don't activate ("atb_effects": false). The cap's value has no hard data.
+    cap_ = plan.get('spd_cap') or 0; atb_on = plan.get('atb_effects', True) is not False
     def eff_spd(u):
-        return u['spd'] * (1 + buff_pct(30, u['eff'], team_eff) / 100) if u['buff'] > 0 else u['spd']
+        v = u['spd'] * (1 + buff_pct(30, u['eff'], team_eff) / 100) if u['buff'] > 0 else u['spd']
+        return min(v, cap_) if cap_ else v
     def pick(u):
         ready = [s for s in u['skills'] if u['cdleft'][s['slot']] <= 0]
         if not ready: return None
@@ -116,13 +120,13 @@ def simulate_plan(plan, data=None, log=None):
                 note = []
                 if s:
                     if s['cd']: mover['cdleft'][s['slot']] = s['cd']
-                    if s['fill']:
+                    if s['fill'] and atb_on:
                         cand = [a for a in allies if a is not mover]
                         if cand:
                             tgt = min(cand, key=lambda a: (math.trunc(a['bar'] + 1e-9), -a['order']))   # swcalc: whole %, tie -> later slot
                             tgt['bar'] += s['fill']; note.append(f"fills {tgt['name']} +{s['fill']:g}% -> {tgt['bar']:.1f}%")
                             if s['target_spd']: tgt['buff'] = max(tgt['buff'], s['target_spd']); note.append(f"SPD buff on {tgt['name']}")
-                    if s['team_atb']:
+                    if s['team_atb'] and atb_on:
                         for a in allies:
                             if a is not mover: a['bar'] += s['team_atb']
                         note.append(f"team +{s['team_atb']:g}% ATB")
@@ -132,7 +136,7 @@ def simulate_plan(plan, data=None, log=None):
                         mover['buff_self_new'] = True; note.append('team SPD buff')
                     if s['self_spd']:
                         mover['buff'] = max(mover['buff'], s['self_spd']); mover['buff_self_new'] = True
-                    if s['self_atb']: mover['bar'] += s['self_atb']; note.append(f"self +{s['self_atb']:g}% ATB")
+                    if s['self_atb'] and atb_on: mover['bar'] += s['self_atb']; note.append(f"self +{s['self_atb']:g}% ATB")
                     extra = s['extra_turn']
                 if mover.get('every_spd'):
                     mover['buff'] = max(mover['buff'], mover['every_spd']); mover['buff_self_new'] = True; note.append('self SPD buff (passive)')
