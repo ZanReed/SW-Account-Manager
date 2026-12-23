@@ -64,6 +64,11 @@ ROUND(((HP% + ATK% + DEF% + ACC% + RES%) / 40 + (SPD + CR) / 30 + CD / 35
 - Stat-granting passives and HP-scaling skills use the unit's base stats, not its runed totals.
 - In RTA, DEF counts at 38.5% when scoring bulk (a DEF% roll is worth about 0.9 of an HP% roll). Units whose skills
   scale on DEF keep full DEF value.
+- Sonia's skill 2 (Guard Crush) ignores DEF only when the target's DEF is 60% of her ATK or less. A unit is
+  Sonia-proof when its combat DEF is above 60% of the enemy Sonia's unbuffed combat ATK (unit option `sonia_proof`,
+  default 3,000 ATK). It is an RTA option: once she has an ATK buff nothing stays out of range, and siege traps are
+  other units. A DEF break on the target still lets her through. Idea from Mark Nachazel's
+  [Sonia proof calculator](https://github.com/marknach/sonia-proof-calculator).
 
 ## 4. Sets
 

@@ -82,6 +82,27 @@ check('ATK buff, 8% artifact line + Miriam: floor(54) + floor(17.5) = 71%', T.bu
 check('Miriam listed as a team passive', T.TEAM_PASSIVES['Miriam']['buff_effect'], {'atk': 35, 'def': 35, 'spd': 35})
 check('Liam S3 DEF ignore scales with lost HP', T.IGNORE_DEF_RULES['Unlimited Power'][0], 'lost_hp')
 check('Agrius passive DEF ignore needs a boss battle and 375 buffed SPD', T.IGNORE_DEF_RULES['Spear of Penetration (Passive)'], ('boss_spd', 375))
+# Sonia-proof builds (2026-12-21): Guard Crush ignores DEF when target DEF <= 60% of Sonia's ATK
+check('Sonia S2 Guard Crush is a 60% DEF-ratio ignore (was scored as always)', T.IGNORE_DEF_RULES['Guard Crush'], ('def_ratio', 0.6))
+check('Sonia-proof default: enemy Sonia 3,000 combat ATK -> 1,801 combat DEF', T.sonia_proof_def(ctx(), True), 1801)
+_cr = ctx(); _cr.content_bonus = {}
+# RTA, enemy Sonia +2,000 on screen, max towers (20% ATK + 21% Wind ATK): 867 x 1.41 + 2,000 = 3,222.47 ATK.
+# Mark Nachazel's calculator (non-guild) asks for ceil(DEF / 0.6) total ATK, so 1,934 DEF needs 3,224 > 3,222.47: proof; 1,933 needs 3,222: not.
+check('Sonia-proof from her screen +ATK (RTA): 1,934 DEF', T.sonia_proof_def(_cr, {'atk_plus': 2000}), 1934)
+check('Sonia side: ignore DEF up to 1,800 needs 3,000 combat ATK', T.ignore_def_atk(1800), 3000)
+_crt = ctx(); _crt.content = 'rta'
+_sp = T.make_fn(unit(julie, goal='tank', sonia_proof=3000), _crt, {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
+check('Sonia-proof floor rejects 1,800 combat DEF', bool(_sp(*line(DEF=1800 - julie['def_']), None)[1][0]), False)
+check('Sonia-proof floor accepts 1,801 combat DEF', bool(_sp(*line(DEF=1801 - julie['def_']), None)[1][0]), True)
+_sps = T.make_fn(unit(julie, goal='tank', sonia_proof=3000), ctx(), {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
+check('Sonia-proof is RTA only: siege ignores it (1,800 DEF accepted)', bool(_sps(*line(DEF=1800 - julie['def_']), None)[1][0]), True)
+_son = mon('Sonia')
+def _gc(atk_total, tdef):
+    f = T.make_fn(unit(_son, goal='damage', skill=2), ctx(defense=tdef), {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000)
+    s_ = f.stats(*line(ATK=atk_total - _son['atk']))[0]
+    return float(f.damage(s_, f.skills, 'noncrit')[0]) / (3.5 * atk_total * (1 + T.skill_ups(sk(_son, 2))[0]))
+check('Guard Crush at 1,700 ATK vs 1,020 DEF ignores DEF (1000/1140)', _gc(1700, 1020), 1000 / 1140, 1e-6)
+check('Guard Crush at 1,700 ATK vs 1,021 DEF does not', _gc(1700, 1021), 1000 / (1140 + 3.5 * 1021), 1e-6)
 check('Julie S3 damage skill-ups add: 5 + 10', T.skill_ups(sk(julie, 3))[0], 0.15, 1e-9)
 check('Julie S1 damage skill-ups add: 5 + 5 + 5 + 15', T.skill_ups(sk(julie, 1))[0], 0.30, 1e-9)
 check('Galleon S3 effect rate skill-ups add: 75 + 10 + 15 = 100', 75 + T.skill_ups(sk(mon('Galleon'), 3))[1], 100, 1e-9)
@@ -414,8 +435,9 @@ if len(sys.argv) > 1:
               "units": [{"name": "Galleon", "goal": "tank", "floors": {"ACC": 35}, "acc_skill": 3}, {"name": "Julie", "goal": "damage", "skill": 2}],
               "kill_checks": [{"name": "break", "target": dtg, "attackers": [{"unit": "Julie", "skill": 2}], "debuffs": [{"unit": "Galleon", "skill": 3, "effect": "def_break"}]},
                               {"name": "given", "target": dict(dtg, def_break=True), "attackers": [{"unit": "Julie", "skill": 2}]},
-                              {"name": "none", "target": dict(dtg, def_break=False), "attackers": [{"unit": "Julie", "skill": 2}]}]}
-        du, dc_, _, _ = T.optimise(dt, T.Account(D), DATA, log=quiet)
+                              {"name": "none", "target": dict(dtg, def_break=False), "attackers": [{"unit": "Julie", "skill": 2}]},
+                              {"name": "auto", "target": dtg, "attackers": [{"unit": "Julie", "skill": 2}]}]}
+        du, dc_, _, dn_ = T.optimise(dt, T.Account(D), DATA, log=quiet)
         dres = dc_.kill_results[0]; db = dres[0]['debuffs'][0]
         check('Galleon S3 DEF break: 100% rate with skill-ups', db['rate'], 100.0)
         check('at 35+ ACC against 50 RES the resist chance is the 15% floor', db['resist'], 0.15, 1e-9)
@@ -423,6 +445,28 @@ if len(sys.argv) > 1:
         check('damage with a rolled break sits between no break and a sure break', dres[2]['expected'] < dres[0]['expected'] < dres[1]['expected'], True)
         mix = 0.85 * dres[1]['expected'] + 0.15 * dres[2]['expected']
         check('and matches 85% break + 15% no break', dres[0]['expected'], mix, mix * 0.01)
+        # ---- a kill that names no DEF break source gets it from the team (Zan 2026-12-22)
+        da = dres[3]['debuffs']
+        check('auto DEF break: Galleon S3 is filled in (S1 has no rate in the data)', [(d_['unit'], d_['skill'], d_['auto']) for d_ in da], [('Galleon', 3, True)])
+        check('auto DEF break: it lands as often as a named source', da[0]['chance'], db['chance'], 1e-9)
+        check('auto DEF break: damage matches the named source', dres[3]['expected'], dres[0]['expected'], dres[0]['expected'] * 0.01)
+        check('auto DEF break: the report says it was filled in', any('Kill check auto: no DEF break source was named' in x_ for x_ in dn_), True)
+        check('auto DEF break: a break set on the kill is flagged as assumed', dres[1].get('def_break_assumed'), 'set on this kill')
+        check('auto DEF break: no break is not flagged', dres[2].get('def_break_assumed'), None)
+        check('auto DEF break: the report warns about the assumed break', any('Kill check given: DEF break is ASSUMED' in x_ for x_ in dn_), True)
+        # ---- build scores: full DEF unless a break is planned (Zan 2026-12-22)
+        bp0 = T.optimise(dict(dt, kill_checks=[dt['kill_checks'][3]]), T.Account(D), DATA, log=quiet)[0]
+        bp1 = T.optimise(dict(dt, kill_checks=[dt['kill_checks'][0]]), T.Account(D), DATA, log=quiet)[0]
+        jb0 = [u_ for u_ in bp0 if u_.name == 'Julie'][0]; jb1 = [u_ for u_ in bp1 if u_.name == 'Julie'][0]
+        check('build scores: no planned break means full DEF', getattr(jb0, 'brk_p', None), None)
+        check('build scores: a planned Galleon S3 counts at its landing chance (100% rate, 15% resisted at 35 ACC)', jb1.brk_p, 0.85, 1e-9)
+        check('build scores: the planned break raises the score', jb1.result['score'] > 1.5 * jb0.result['score'], True)
+        # units in auto pick skills at random (Zan 2026-12-22): a break skill no planned kill names is not counted
+        du2, dc2_, _, dn2_ = T.optimise(dict(dt, kill_checks=[dt['kill_checks'][3]]), T.Account(D), DATA, log=quiet)
+        dr2 = dc2_.kill_results[0][0]
+        check('auto DEF break: an unplanned break skill is not counted', (dr2['debuffs'], dr2.get('def_break_unplanned')), ([], ['Galleon S3']))
+        check('auto DEF break: the kill then uses full DEF', dr2['expected'], dres[2]['expected'], dres[2]['expected'] * 0.03)
+        check('auto DEF break: the report names the skill left out', any('not counted as DEF break sources: Galleon S3' in x_ for x_ in dn2_), True)
         # ---- debuff odds move by move, with Will on the enemy (Zan 2026-12-20)
         ot = {"content": "siege", "units": [{"name": "Galleon", "goal": "tank", "floors": {"ACC": 45}, "acc_skill": 3}, {"name": "Julie", "goal": "tank"}],
               "debuff_plan": {"enemy": {"res": 40, "immunity": True}, "moves": [{"unit": "Galleon", "skill": 3}, {"unit": "Julie", "skill": 1}, {"unit": "Galleon", "skill": 3}]}}
@@ -561,6 +605,15 @@ if len(sys.argv) > 1:
             check('debuff sources: the report gives the combined chance', any('3 sources of DEF break' in x_ for x_ in n3), True)
             k4, _ = chak([{"unit": "Shaina", "skill": 1, "effect": "def_break"}])
             check('debuff sources: a per-hit passive source on the last hit still helps its own later hits', bool(k4['debuffs'][0]['late']), False)
+            ka, _ = chak([])
+            check('auto DEF break: listed hits that break DEF become sources (Sabrina actives, Shaina through the passive)', sorted((d_['unit'], d_['skill']) for d_ in ka['debuffs']), [('Sabrina', 1), ('Sabrina', 2), ('Shaina', 1), ('Shaina', 2)])
+            check('auto DEF break: each counts from the hit after it', sorted(d_['from_hit'] for d_ in ka['debuffs']), [2, 3, 5, 6])
+            # a unit whose every skill breaks DEF counts even when no plan names its skill (Zan 2026-12-22)
+            ct_ = {"content": "dungeon", "target": {"def": 1500, "max_hp": 120000, "element": "Wind", "res": 50},
+                   "units": [{"name": "Sabrina", "goal": "damage"}, {"name": "Shaina", "goal": "damage"}, {"name": "Talia", "goal": "damage"}],
+                   "turn_sim": {"enemies": [{"name": "E", "spd": 90}]}, "kill_checks": [{"name": "K", "attackers": [{"unit": "Talia", "skill": 3}]}]}
+            kx = T.optimise(ct_, T.Account(D), DATA, log=quiet)[1].kill_results[0][0]
+            check('auto DEF break: units whose every skill breaks DEF count without a planned skill', sorted((d_['unit'], d_['any_skill']) for d_ in kx['debuffs']), [('Sabrina', True), ('Shaina', True)])
             # ---- team-up partners in a planned kill (2026-12-20)
             def tup(at_):
                 ct = {"content": "dungeon", "target": {"def": 1500, "max_hp": 60000, "element": "Wind", "res": 50, "def_break": False},
@@ -779,6 +832,23 @@ if len(sys.argv) > 1:
                 tw = T.optimise({"content": "dungeon", "units": [{"name": "Shaina", "goal": "damage"}, {"name": "Sabrina", "goal": "damage"}]}, T.Account(D), DATA, log=quiet)[0]
                 tw0 = T.optimise({"content": "dungeon", "passive_stats": False, "units": [{"name": "Shaina", "goal": "damage", "use_runes": [r_['id'] for r_ in tw[0].result['runes']]}, {"name": "Sabrina", "goal": "damage", "use_runes": [r_['id'] for r_ in tw[1].result['runes']]}]}, T.Account(D), DATA, log=quiet)[0]
                 check('passive stats: Shaina gives a Boomerang Warrior teammate 25 Accuracy', round(tw[1].result['stats']['acc'] - tw0[1].result['stats']['acc']), 25)
+                # ---- Female Warrior (2026-12-23): Sabrina and a Chakram Dancer teammate deal +20% on unbuffed enemies
+                fwl = [{"name": "Shaina", "goal": "damage", "use_runes": [r_['id'] for r_ in tw[0].result['runes']], "use_arts": [a_['id'] for a_ in tw[0].result['arts']]}, {"name": "Sabrina", "goal": "damage", "use_runes": [r_['id'] for r_ in tw[1].result['runes']], "use_arts": [a_['id'] for a_ in tw[1].result['arts']]}]
+                fw1 = T.optimise({"content": "dungeon", "units": json.loads(json.dumps(fwl))}, T.Account(D), DATA, log=quiet)
+                fw0 = T.optimise({"content": "dungeon", "team_passives": False, "units": json.loads(json.dumps(fwl))}, T.Account(D), DATA, log=quiet)
+                fwb = T.optimise({"content": "dungeon", "target": {"buffed": True}, "units": json.loads(json.dumps(fwl))}, T.Account(D), DATA, log=quiet)
+                check('Female Warrior: Sabrina and Shaina score x1.2 on an unbuffed enemy', [round(a_.result['score'] / b_.result['score'], 2) for a_, b_ in zip(fw1[0], fw0[0])], [1.2, 1.2])
+                check('Female Warrior: not on a buffed enemy', [round(a_.result['score'] / b_.result['score'], 2) for a_, b_ in zip(fwb[0], fw0[0])], [1.0, 1.0])
+                check('Female Warrior: the notes say so', any(n_.startswith('Female Warrior counted') for n_ in fw1[1].passive_notes), True)
+        if 'Liam' in _ownn:
+            # ---- measured Liam S3 (2026-12-23): no DEF ignore, hit-by-hit factors from real boss hits
+            lb = {"content": "dungeon", "target": {"def": 2776, "max_hp": 318810, "boss": True, "hp": 0.46}, "units": [{"name": "Liam", "goal": "damage", "skill": 3}]}
+            lr = T.optimise(json.loads(json.dumps(lb)), T.Account(D), DATA, log=quiet)
+            lb2 = json.loads(json.dumps(lb)); lb2['measured_hits'] = False; lb2['units'][0]['use_runes'] = [r_['id'] for r_ in lr[0][0].result['runes']]; lb2['units'][0]['use_arts'] = [a_['id'] for a_ in lr[0][0].result['arts']]
+            lb3 = json.loads(json.dumps(lb2)); lb3.pop('measured_hits')
+            r_on, r_off = T.optimise(lb3, T.Account(D), DATA, log=quiet), T.optimise(lb2, T.Account(D), DATA, log=quiet)
+            check('measured Liam S3: scored well under the raw formula on a boss at 46% HP', 0.35 < r_on[0][0].result['score'] / r_off[0][0].result['score'] < 0.75, True)
+            check('measured Liam S3: the notes say so', (any('measured Dragons boss hits' in n_ for n_ in r_on[1].passive_notes), any('measured Dragons boss hits' in n_ for n_ in r_off[1].passive_notes)), (True, False))
         T.beam.__defaults__ = _beam_full
 else:
     print('(team regression skipped: pass the export path to run it)')

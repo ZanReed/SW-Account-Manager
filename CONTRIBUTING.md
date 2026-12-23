@@ -15,4 +15,7 @@ Thanks for helping. A few things keep the tools trustworthy for everyone:
    they drift apart. Change both.
 6. **Rebuild the page after changing the tools.** The browser app inlines `team_optimizer.py`, `sw_review.py`,
    `sw_html.py` and the data: `python tools/team-builder/build.py`.
-7. Judgment numbers (cut-offs, weights) belong in the `SETTINGS` tables, not hard-coded, so users can change them.
+7. **Fetch data lightly.** Network code must stay as gentle as `swarfarm_update.py` (throttled, capped per run, cached,
+   official APIs first). This tool complements community sites; it must never scrape one to replace it. See
+   "For site owners" in the README.
+8. Judgment numbers (cut-offs, weights) belong in the `SETTINGS` tables, not hard-coded, so users can change them.
