@@ -36,6 +36,27 @@ plan.json:
 """
 import argparse, gzip, json, math, os, re, sys
 
+# ---- extra turns and full attack bars, sorted by skill text (the data's effect tags leave out the condition). Skill id -> when:
+#   sure      using the skill is enough                 kill   an enemy dies from it (counted where a planned kill ends on that move)
+#   crit      every hit crits (counted at 100% CR)      full   the monster is at full HP (counted until the first enemy turn)
+#   attack    a passive: once per turn, after attacking death  a passive: whenever anyone dies (counted like "kill")
+#   maybe     random, or up to the enemy (stun lands, buff stripped, dice, "X% chance"): NOT counted
+# An extra turn tag on a skill that is not listed counts only when the data gives it a 100% chance.
+EXTRA_TURN = {**{i: 'sure' for i in (10313, 2207, 2210, 2214, 8306, 8310, 4207, 4210, 7108, 7110, 10708, 10710, 11815, 12316, 12317, 12318, 12319, 12320,
+                                    12416, 12417, 12418, 12419, 12420, 12514, 12606, 12610, 12708, 12709, 6522, 13707, 13709, 13715, 6260, 6275, 16206, 16210,
+                                    18136, 18137, 18138, 18139, 18140, 18216, 18217, 18218, 18219, 18220, 18415, 18435, 21511, 22111, 23907, 23908, 23910,
+                                    24015, 24407, 24408, 24410, 24515, 26011, 8016, 8017, 8018, 8019, 8020, 8036, 8037, 8038, 8039, 8040)},
+              **{i: 'kill' for i in (1813, 1863, 1878, 6201, 6202, 6203, 6204, 6205, 6251, 6252, 6253, 6254, 6255, 6266, 6267, 6268, 6269, 6270, 2013, 2063, 2078,
+                                     2820, 10715, 3217, 13914, 14414, 2915, 9711, 2012, 2062, 2077)},
+              **{i: 'crit' for i in (3314, 14012, 14512)},
+              **{i: 'attack' for i in (14211, 14711, 14726)},   # Dhalsim, Poison Master, Kyle (Water)
+              **{i: 'maybe' for i in (10222, 8813, 6814, 6911, 7201, 7202, 7203, 7204, 7205, 10806, 10808, 10809, 10813, 11007, 11008, 11009, 11706, 11709, 13115, 6913, 7512)}}
+FULL_BAR = {**{i: 'sure' for i in (9114, 14907, 14908, 14910, 15708, 15709, 17406, 17409, 17906, 17909, 24006, 24008, 24010, 24506, 24508, 24510)},
+            **{i: 'kill' for i in (17214, 17714)}, **{i: 'full' for i in (5508, 5509, 5515)}, **{i: 'death' for i in (15512, 21015)}}
+ALLY_TURN = {2615, 9714, 18815}   # gives a teammate a turn at once (taken as the one with the lowest attack bar)
+KILL_CD = {2062: 1, 2077: 1}      # Raoq 2A: a kill also takes 1 turn off his cooldowns
+CHARGED = {8016, 8017, 8018, 8019, 8020, 8036, 8037, 8038, 8039, 8040}   # Samurai skill 4 needs charging up: used only when "ai" names it
+
 def buff_pct(base, effect_pct=0, team_pct=0):
     return math.floor(base * (1 + effect_pct / 100) + 1e-9) + math.floor(base * team_pct / 100 + 1e-9)
 
@@ -46,6 +67,7 @@ def skill_effects(s):
     if cd: cd = cd - sum(1 for u in s.get('ups', []) if 'Cooltime Turn -1' in u)
     e = dict(slot=s['slot'], name=s.get('name', ''), cd=cd or 0, fill=0, team_atb=0, self_atb=0, team_spd=0, target_spd=0,
              self_spd=0, extra_turn=False, passive='(Passive)' in s.get('name', ''))
+    sid = s.get('c2u'); e.update(turn_if=EXTRA_TURN.get(sid), bar_if='sure', attack=bool(s.get('mult', 1)), ally_turn=sid in ALLY_TURN, kill_cd=KILL_CD.get(sid, 0), charged=sid in CHARGED)
     for nm, ch, qty, aoe, selfe in s.get('eff', []):
         if nm == 'Increase ATB':
             if selfe: e['self_atb'] = max(e['self_atb'], qty * (1 + mult))
@@ -56,7 +78,10 @@ def skill_effects(s):
             elif selfe: e['self_spd'] = qty or 1
             else: e['target_spd'] = qty or 2
         elif nm == 'Additional Turn' and selfe:
-            e['extra_turn'] = True
+            e['extra_turn'] = True; e['turn_if'] = e['turn_if'] or ('sure' if ch == 100 else 'maybe')
+    if sid in EXTRA_TURN: e['extra_turn'] = True
+    if sid in FULL_BAR: e['self_atb'] = 100; e['bar_if'] = FULL_BAR[sid]
+    if sid in ALLY_TURN or sid == 9114: e['fill'] = 100   # 9114: Yeonhong fills an ally's bar and her own
     return e
 
 def find_monster(data, name, element=None, awaken=None):
@@ -79,13 +104,16 @@ def simulate_plan(plan, data=None, log=None):
             m = find_monster(data, u['name'], u.get('element'), u.get('awaken'))
             sk = [skill_effects(s) for s in m['skills']]
         every = [s for s in sk if s['passive'] and s['self_spd']]   # e.g. Agrius: speed buff on himself every turn
+        pas = [s for s in sk if s['passive']]; key = str(u.get('label', u['name'])).lower()
         sk = [s for s in sk if not s['passive']]
         U.append(dict(name=u.get('label', u['name']), side='A', spd=u['spd'], eff=u.get('spd_up_effect', 0), bar=float(u.get('bar', 0)), buff=0,
                       buff_self_new=False, skills=sk, cdleft={s['slot']: int((u.get('cd_start') or {}).get(s['slot'], 0)) for s in sk}, ai=u.get('ai'), order=i,
-                      every_spd=max([s['self_spd'] for s in every] + [u.get('self_spd_every_turn', 0)]), joined_by=u.get('joined_by')))
+                      every_spd=max([s['self_spd'] for s in every] + [u.get('self_spd_every_turn', 0)]), joined_by=u.get('joined_by'),
+                      pas=pas, extra=u.get('extra_turns'), sure_crit=bool(u.get('sure_crit')), kills=set((plan.get('kill_turns') or {}).get(key, ())),
+                      nturn=0, foe=False, acted=bool(u.get('first_turn_bonus')) or key in (plan.get('acted') or ())))
     for j, e in enumerate(plan.get('enemies', [])):
         U.append(dict(name=e.get('name', f'Enemy{j + 1}'), side='E', spd=e['spd'], eff=0, bar=0.0, buff=0, buff_self_new=False,
-                      skills=[], cdleft={}, ai=None, order=100 + j, every_spd=0))
+                      skills=[], cdleft={}, ai=None, order=100 + j, every_spd=0, pas=[], extra=None, sure_crit=False, kills=set(), nturn=0, foe=False, acted=False))
     allies = [u for u in U if u['side'] == 'A']
     # Necropolis boss 'The Time of the Dead': every unit's attack speed is capped ("spd_cap") and skill effects that move the
     # attack bar don't activate ("atb_effects": false). The cap's value has no hard data.
@@ -94,7 +122,7 @@ def simulate_plan(plan, data=None, log=None):
         v = u['spd'] * (1 + buff_pct(30, u['eff'], team_eff) / 100) if u['buff'] > 0 else u['spd']
         return min(v, cap_) if cap_ else v
     def pick(u):
-        ready = [s for s in u['skills'] if u['cdleft'][s['slot']] <= 0]
+        ready = [s for s in u['skills'] if u['cdleft'][s['slot']] <= 0 and (not s.get('charged') or s['slot'] in (u['ai'] or ()))]
         if not ready: return None
         if u['ai']:
             for sl in u['ai']:
@@ -103,6 +131,10 @@ def simulate_plan(plan, data=None, log=None):
         atb = [s for s in ready if s['fill'] or s['team_atb']]
         if atb: return max(atb, key=lambda s: s['slot'])
         return max(ready, key=lambda s: s['slot'])
+    foe_moved = False
+    def happens(when, u, killed, bonus):   # does this extra turn or full bar really come? unit "extra_turns": "always" / "never" overrides
+        if u['extra'] == 'never': return when == 'sure'
+        return when in (None, 'sure') or (u['extra'] == 'always' and not bonus) or (when in ('kill', 'death') and killed) or (when == 'crit' and u['sure_crit']) or (when == 'full' and not foe_moved)
     seq = []; turns = plan.get('turns', 12); ticks = 0
     while len(seq) < turns and ticks < 100000:
         ticks += 1
@@ -111,11 +143,15 @@ def simulate_plan(plan, data=None, log=None):
             ready = [u for u in U if u['bar'] >= 100]
             if not ready or len(seq) >= turns: break
             mover = max(ready, key=lambda u: (round(u['bar'], 9), u['side'] == 'A', u['spd'], -u['order']))
-            extra = True
+            extra = True; again = bonus = False   # again: this turn was itself given by an "attack" passive, which works once per turn
             while extra and len(seq) < turns:
                 extra = False
                 bars_before = {u['name']: round(u['bar'], 2) for u in U}
-                mover['bar'] = 0.0
+                mover['bar'] = 0.0; mover['nturn'] += 1; killed = mover['nturn'] in mover['kills']; cd_cut = 0
+                unhit = mover['side'] == 'A' and mover['acted'] and not mover['foe']; mover['acted'] = True; mover['foe'] = False
+                if mover['side'] == 'E':
+                    foe_moved = True
+                    for a in allies: a['foe'] = True   # it may have been hit
                 s = pick(mover) if mover['side'] == 'A' else None
                 note = []
                 if s:
@@ -124,7 +160,9 @@ def simulate_plan(plan, data=None, log=None):
                         cand = [a for a in allies if a is not mover]
                         if cand:
                             tgt = min(cand, key=lambda a: (math.trunc(a['bar'] + 1e-9), -a['order']))   # swcalc: whole %, tie -> later slot
-                            tgt['bar'] += s['fill']; note.append(f"fills {tgt['name']} +{s['fill']:g}% -> {tgt['bar']:.1f}%")
+                            if s.get('ally_turn'): tgt['bar'] = max(x['bar'] for x in U) + 100   # moves next, whoever else is ready
+                            else: tgt['bar'] += s['fill']
+                            note.append(f"fills {tgt['name']} +{s['fill']:g}% -> {tgt['bar']:.1f}%")
                             if s['target_spd']: tgt['buff'] = max(tgt['buff'], s['target_spd']); note.append(f"SPD buff on {tgt['name']}")
                     if s['team_atb'] and atb_on:
                         for a in allies:
@@ -136,12 +174,19 @@ def simulate_plan(plan, data=None, log=None):
                         mover['buff_self_new'] = True; note.append('team SPD buff')
                     if s['self_spd']:
                         mover['buff'] = max(mover['buff'], s['self_spd']); mover['buff_self_new'] = True
-                    if s['self_atb'] and atb_on: mover['bar'] += s['self_atb']; note.append(f"self +{s['self_atb']:g}% ATB")
-                    extra = s['extra_turn']
+                    if s['self_atb'] and atb_on and happens(s.get('bar_if'), mover, killed, bonus): mover['bar'] += s['self_atb']; note.append(f"self +{s['self_atb']:g}% ATB")
+                    extra = s['extra_turn'] and happens(s.get('turn_if'), mover, killed, bonus)
+                    for p in mover['pas']:
+                        if p.get('turn_if') == 'attack' and s.get('attack', True) and not again and mover['extra'] != 'never': extra = again = True; note.append(f"extra turn ({p['name']})"); break
+                        if p.get('turn_if') not in (None, 'attack', 'sure') and happens(p['turn_if'], mover, killed, bonus): extra = True; cd_cut = p.get('kill_cd', 0); note.append(f"extra turn ({p['name']})")
+                    else: again = False
+                if killed and atb_on:
+                    for a in allies:
+                        if any(p.get('bar_if') == 'death' for p in a['pas']): a['bar'] += 100; note.append(f"{a['name']} +100% ATB (a death)")
                 if mover.get('every_spd'):
                     mover['buff'] = max(mover['buff'], mover['every_spd']); mover['buff_self_new'] = True; note.append('self SPD buff (passive)')
                 seq.append(dict(n=len(seq) + 1, name=mover['name'], side=mover['side'], skill=s['slot'] if s else None,
-                                skill_name=s['name'] if s else '', notes='; '.join(note), bars=bars_before))
+                                skill_name=s['name'] if s else '', notes='; '.join(note), bars=bars_before, unhit=unhit, cd_cut=cd_cut))
                 # a teammate that joins this attack (Boomerang Warrior + Chakram Dancer) has its cooldowns drop by 1 (Zan 2026-12-24)
                 for a in allies:
                     if a is not mover and a['name'] == mover.get('joined_by'): a['cdleft'] = {k: max(0, v - 1) for k, v in a['cdleft'].items()}
@@ -152,6 +197,8 @@ def simulate_plan(plan, data=None, log=None):
                     if s and k == s['slot']: continue
                     if mover['cdleft'][k] > 0: mover['cdleft'][k] -= 1
                 if s and s['cd']: mover['cdleft'][s['slot']] = s['cd'] - 1
+                bonus = True
+                if cd_cut: mover['cdleft'] = {k: max(0, v - cd_cut) for k, v in mover['cdleft'].items()}
                 if extra and log: log(f"  {mover['name']} takes an additional turn")
     return seq
 

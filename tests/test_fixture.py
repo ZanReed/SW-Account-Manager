@@ -281,5 +281,40 @@ check('sure openers: Julie S3 is not called random', not any('relies on Julie us
 sk_ = lambda **k_: one_([{"name": "Julie", "goal": "damage", "skill": 3}], kill_checks=[{"name": "wave", "target": {"def": 900, "max_hp": 12000, "element": None}, "attackers": [{"unit": "Julie", "skill": 3}]}], **k_)[1].kill_results[0][0]['chance']
 check('safe kills: the kill is at least as sure as with average damage', sk_() >= sk_(safe_kills=False) - 0.002, str((sk_(), sk_(safe_kills=False))))
 
+# ---- extra turns and full attack bars (Kyle and every other skill that gives one)
+import atb_sim as A
+check('extra turns: the skill tables are the same in atb_sim.py', all(getattr(A, k_) == getattr(T, k_) for k_ in ('EXTRA_TURN', 'FULL_BAR', 'ALLY_TURN', 'KILL_CD', 'CHARGED')))
+SK_ = {s_['c2u']: s_ for m_ in DATA.values() for s_ in m_['skills']}
+check('extra turns: every listed skill id is in the data', all(i_ in SK_ for t_ in (T.EXTRA_TURN, T.FULL_BAR) for i_ in t_))
+ef_ = lambda *ids: [T.atb_skill_effects(SK_[i_]) for i_ in ids]
+bas_ = dict(slot=1); run_ = lambda sk, n=4, foes=(), **k_: T.atb_simulate(dict({"tick": 0.07, "turns": n, "units": [dict(dict(name="A", spd=200, skills=sk), **k_.pop('unit', {})), dict(name="B", spd=190, skills=[bas_])], "enemies": list(foes)}, **k_))
+nm_ = lambda sq: ' '.join(f"{m_['name']}{m_['skill'] or ''}" for m_ in sq)
+kyle_ = [i_ for i_, s_ in SK_.items() if i_ in (14726, 14721, 14716)]
+check('extra turns: Kyle moves twice, once per turn, and does not use skill 2 twice in a row', nm_(run_(ef_(*kyle_), 5)) == 'A2 A1 B1 A2 A1', nm_(run_(ef_(*kyle_), 5)))
+check('extra turns: Kyle\'s first turn of the battle has no +100%, his second has', [m_['unhit'] for m_ in run_(ef_(*kyle_), 2)] == [False, True])
+fo_ = run_(ef_(*kyle_), 6, [dict(name="E", spd=195)])
+check('extra turns: an enemy turn in between takes the +100% off', [m_['unhit'] for m_ in fo_ if m_['name'] == 'A'][:3] == [False, True, False], str([(m_['name'], m_['unhit']) for m_ in fo_]))
+check('extra turns: a 20% chance does not count', nm_(run_(ef_(8802), 2)) == 'A1 B1')
+check('extra turns: unless the player asks for it, then once per turn', nm_(run_(ef_(8802), 3, unit=dict(extra_turns='always'))) == 'A1 A1 B1')
+check('extra turns: "if the enemy dies" counts on a planned kill only', (nm_(run_(ef_(6202), 2)), nm_(run_(ef_(6202), 3, kill_turns={'a': [1]}))) == ('A1 B1', 'A1 A1 B1'))
+check('extra turns: a critical hit condition needs a sure crit', (nm_(run_([bas_] + ef_(3314), 2)), nm_(run_([bas_] + ef_(3314), 3, unit=dict(sure_crit=True)))) == ('A3 B1', 'A3 A1 B1'))
+check('extra turns: Luna refills her attack bar at full HP', [m_['notes'] for m_ in run_([bas_] + ef_(5515), 1)] == ['self +100% ATB'])
+lu_ = [m_ for m_ in run_([bas_] + ef_(5515), 6, [dict(name="E", spd=210)]) if m_['skill'] == 3]
+check('extra turns: but not once an enemy has moved', lu_[0]['notes'] == '', str(lu_))
+check('extra turns: a Samurai does not use an uncharged skill 4', nm_(run_([bas_] + ef_(8017), 2)) == 'A1 B1')
+def twice_(plan, n_hp=60000, **unit):
+    Dx = json.loads(json.dumps(D)); fr_ = next(u_ for u_ in Dx['unit_list'] if len(u_['runes']) == 6 and all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in u_['runes']))
+    fr_['unit_master_id'] = 24811
+    t_ = {"content": "dungeon", "pool": "all", "units": [dict({"name": "Kyle", "unit_id": fr_['unit_id'], "goal": "damage", "use_runes": [r_['rune_id'] for r_ in fr_['runes']]}, **unit)],
+          "kill_checks": [{"name": "boss", "target": {"def": 900, "max_hp": n_hp, "element": None, "boss": True, "def_break": False}, "attackers": plan}]}
+    return T.optimise(t_, T.Account(Dx), DATA, log=lambda *a: None)[1].kill_results[0][0]
+k2_ = twice_([{"unit": "Kyle", "skill": 2}]); ks_ = {x_['skills']: x_ for x_ in k2_['mixes']}
+check('moves twice: one planned hit gets its second one', len(k2_['parts']) == 2)
+check('moves twice: every mix of skills is tried, skill 2 only once', sorted(ks_) == ['Kyle S1 then S1', 'Kyle S1 then S2', 'Kyle S2 then S1'], str(sorted(ks_)))
+check('moves twice: the second hit does double damage', abs(k2_['parts'][1]['expected'] / k2_['parts'][0]['expected'] - 2) < 0.1, str([p_['expected'] for p_ in k2_['parts']]))
+mid_ = (ks_['Kyle S1 then S1']['expected'] + ks_['Kyle S1 then S2']['expected']) / 2; km_ = twice_([{"unit": "Kyle", "skill": 2}], mid_)
+check('moves twice: the weakest mix is the one that counts', km_['chance'] == min(x_['chance'] for x_ in km_['mixes']) < max(x_['chance'] for x_ in km_['mixes']), str(km_['mixes']))
+check('moves twice: a plan that lists both hits gets no third', len(twice_([{"unit": "Kyle", "skill": 2}, {"unit": "Kyle", "skill": 1}])['parts']) == 2)
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)
