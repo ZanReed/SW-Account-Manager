@@ -3254,6 +3254,37 @@ def optimise(team, acc, data, log=print):
                     w_ = min(alts_, key=lambda x: x[1])
                     if w_[1] < r['chance'] - 0.01: rel_.append(dict(unit=au_.name, skill=a_['skill'], alt=w_[0], chance=w_[1]))
             if rel_: r['relies_on'] = rel_
+        # a kill that reads short: would it pass if a listed unit used another of its damage skills there? (Zan 2026-12-24:
+        # a tester's Zaiross read 0% while it never failed; units in auto pick skills at random, and Julie favours S2 there.)
+        # Reported, not counted in the rate: the other skill may be on cooldown, and auto may not pick it.
+        for r, c_ in zip(res, kc_):
+            if r.get('error') or r.get('chance', 1) >= 0.99: continue
+            if c_.get('_auto_atk') and r['target'].get('boss'): continue
+            bw_ = []
+            for j_, a_ in enumerate(c_.get('attackers') or []):
+                au_ = byname.get(str(a_.get('unit', '')).lower())
+                if not au_ or not a_.get('skill') or SURE_SKILL.get(au_.name) == a_['skill']: continue
+                best_ = None
+                # a skill still on cooldown when this wave starts (used in an earlier wave) is not an option here
+                cd0_ = (((getattr(ctx, 'wave_results', None) or {}).get(int(c_.get('wave') or 1)) or {}).get('cd_start') or {}).get(au_.name.lower(), {})
+                for s_ in au_.dmg_skills:
+                    if s_['slot'] == a_['skill'] or (cd0_.get(s_['slot']) or 0) > 0: continue
+                    c2_ = json.loads(json.dumps(c_)); c2_['attackers'][j_]['skill'] = s_['slot']; c2_.pop('_worst_pass', None)
+                    try: r2_ = kill_checks(units, ctx, [c2_], max(2000, KILL_SAMPLES // 4))[0][0]
+                    except Exception: continue
+                    if not r2_.get('error') and (best_ is None or r2_['chance'] > best_[1]): best_ = (s_['slot'], r2_['chance'], r2_['expected'])
+                if best_ and best_[1] > r['chance'] + 0.01:
+                    bw_.append(dict(unit=au_.name, skill=a_['skill'], alt=best_[0], chance=best_[1], expected=best_[2]))
+            if bw_: r['better_with'] = sorted(bw_, key=lambda x: -x['chance'])
+            # what this check takes as given that real runs often beat (Zan 2026-12-24: tell players the prediction is
+            # cautious). Damage per hit is not one of them: on a tester's recorded Zaiross run it came out about 2% HIGH in total
+            # (each hit within about 5%, either way), so the caution is in the plan, listed here only where it applies.
+            why_ = []
+            if r.get('worst'): why_.append('a random team-up is counted with the weakest partner joining every time')
+            if r.get('moves_again'): why_.append('a unit that moves again before the enemy (' + ', '.join(g_['unit'] for g_ in r['moves_again']) + ') is not counted')
+            if r.get('also_move'): why_.append('teammates that also move before the enemy (' + ', '.join(r['also_move']) + ') are not counted')
+            if r.get('better_with'): why_.append('each unit is taken to use the skill the plan names, and a stronger one would change the result')
+            if why_: r['cautious'] = why_
         ctx.kill_results = (res, tot)
         for r in res:
             if r.get('error'): notes.append(f"Kill check {r['name']}: could not be worked out ({r['error']})"); continue
@@ -3303,6 +3334,10 @@ def optimise(team, acc, data, log=print):
                              + " before the enemy's first turn, which this kill does not list. If that move hits the target in the game, add it to the kill.")
             if r.get('also_move') and r.get('chance', 1) < 0.99:
                 notes.append(f"Kill check {r['name']}: {', '.join(r['also_move'])} also {'moves' if len(r['also_move']) == 1 else 'move'} before the enemy's first turn but {'is' if len(r['also_move']) == 1 else 'are'} not in this kill. If they hit it in the game, add them; a skill used here may still be on cooldown in a later wave.")
+            for q_ in r.get('better_with') or []:
+                notes.append(f"Kill check {r['name']}: with {q_['unit']} using S{q_['alt']} instead of S{q_['skill']} it would happen {q_['chance']:.1%} of the time (about {q_['expected']:,.0f} damage). Units in auto pick skills at random, so in your runs it may already pass when S{q_['alt']} is ready.")
+            if r.get('cautious'):
+                notes.append(f"Kill check {r['name']}: this reading is cautious: " + '; '.join(r['cautious']) + ". Damage per hit has matched real runs within about 5% either way, so if this kill works in your runs, these are the likely reasons.")
             for q_ in r.get('relies_on') or []:
                 notes.append(f"Kill check {r['name']}: relies on {q_['unit']} using S{q_['skill']}. Units in auto pick skills at random; with S{q_['alt']} there instead it happens {q_['chance']:.1%} of the time.")
             for p_ in r['parts']:
