@@ -879,6 +879,7 @@ class Ctx:
         # Boomerang Warriors and Chakram Dancers whose partner family is on the team: every attack of theirs is a joint one
         fams_ = {int(u.u['unit_master_id']) // 100 for u in units}
         self.team_up_leads = {u.m['name'] for u in units if TEAM_UP_FAMILY.get(int(u.u['unit_master_id']) // 100) in fams_}
+        self.has_allies = len(units) > 1 or bool(team.get('allies'))
         # +X% damage on enemies with no buffs from a teammate's or own passive (Female Warrior)
         self.unbuffed_dmg = {}; self.measured_on = team.get('measured_hits', True) is not False
         if team.get('team_passives', True):
@@ -1104,9 +1105,9 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         tg: target override (dict like ctx.target). coop: the hit is a co-op attack (pulled by an ally's Team Up), so the
         artifact line 225 'Co-op/counter DMG +X%' applies, added to damage dealt like the element damage line (Zan 2026-12-11).
         lead: the unit's own attack that a teammate joins, which gets line 225 too (Zan's 1x Dragons clip 2026-12-24).
-        None = yes when its Boomerang Warrior / Chakram Dancer partner is on the team."""
+        None = yes when its Boomerang Warrior / Chakram Dancer partner is on the team, or when the skill itself calls allies."""
         tgt = utg_ if tg is None else tg
-        if lead is None: lead = m['name'] in getattr(ctx, 'team_up_leads', ())
+        if lead is None: lead = m['name'] in getattr(ctx, 'team_up_leads', ()) or (getattr(ctx, 'has_allies', False) and bool(skills) and all(s_.get('c2u') in TEAM_UP_SKILLS for s_ in skills))
         # damage boosters (Zan 2026-12-20): unit "damage_boost": 30 = a teammate raises this monster's damage by 30% (Support
         # Drone, Mirinae's Cursed Music, Dr. Matteo); Euldong's ally CRIT DMG applies to everyone but its owner
         dboost_ = 1 + float(spec.get('damage_boost') or 0) / 100
@@ -1780,6 +1781,18 @@ def plan_def_break(units, ctx, team):
 # Boomerang Warriors and Chakram Dancers attack together: when one attacks on its turn, one monster of the other family on the
 # team joins in with its skill 1 (skill texts of Returning Boomerang and Crescent Moon Slash). Keyed by unit_master_id // 100.
 TEAM_UP_FAMILY = {220: 219, 219: 220}
+# Skills that call allies to attack together, by skill id: how many join (skill texts; the lower number of "2 to 3"). They join
+# with skill 1, picked at random, so a planned kill is judged on the weakest ones. 'def' = Icaru's second awakening: up to 3 by
+# his Defense, 3 from 3,301 in battle (Mozes: +2,381 in Cairos). The steps below that are not known, so only one is counted.
+TEAM_UP_SKILLS = {2006: 1, 2007: 1, 2010: 1, 2056: 'def', 2057: 2, 2060: 1, 2071: 'def', 2072: 2, 2075: 1, 1511: 2, 1561: 2, 1576: 2,
+                  9812: 1, 3113: 1, 3465: 2}
+TEAM_UP_DEF = 3301
+def team_up_pulls(u, s):
+    """How many allies join this skill, 0 when it calls nobody."""
+    n = TEAM_UP_SKILLS.get(s.get('c2u'), 0) if s else 0
+    if n != 'def': return n
+    df = float(np.ravel(u.result['stats']['df'])[0]) if u.result and u.result.get('stats') else TEAM_UP_DEF
+    return 3 if round(df) >= TEAM_UP_DEF else 1
 def team_up_pair(a, b):
     """Whether b joins a's attacks (Boomerang Warrior and Chakram Dancer)."""
     return TEAM_UP_FAMILY.get(int(a.u['unit_master_id']) // 100) == int(b.u['unit_master_id']) // 100
@@ -1844,7 +1857,9 @@ def fill_team_ups(units, ctx, checks):
     """Planned hits by a Boomerang Warrior or Chakram Dancer that say nothing about a team-up ("with" left out) get the
     teammates of the other family as partners (Zan 2026-12-23), one of them pulled at random when there are several.
     "with": [] = no partner; a "with" list is taken as given. The partner's skill 1 hits one enemy, so after a skill that hits
-    all enemies it is filled in only against a boss. Filled-in partners carry "_auto". Returns a new list."""
+    all enemies it is filled in only against a boss. Filled-in partners carry "_auto". Returns a new list.
+    A skill that calls allies (TEAM_UP_SKILLS, Icaru's and Raoq's Team Up) gets every teammate that can hit, with as many of
+    them pulled as the skill calls (Zan 2026-12-24: Icaru teams up whenever it is ready, so those hits belong in the kill)."""
     byn = {u.name.lower(): u for u in units}; fam = lambda u: int(u.u['unit_master_id']) // 100; out = []
     for c in checks or []:
         c = dict(c); boss_ = dict(ctx.target, **(c.get('target') or {})).get('boss'); at_ = []
@@ -1853,6 +1868,9 @@ def fill_team_ups(units, ctx, checks):
             if a.get('with') is None and s and s['mult'] and fam(u) in TEAM_UP_FAMILY and (boss_ or not s.get('aoe')):
                 w_ = [{"unit": x.name, "skill": 1, "_auto": True} for x in units if fam(x) == TEAM_UP_FAMILY[fam(u)]]
                 if w_: a = dict(a, **{'with': w_}); a.setdefault('pulls', 1)
+            elif a.get('with') is None and s and s['mult'] and team_up_pulls(u, s):
+                w_ = [{"unit": x.name, "skill": 1, "_auto": True} for x in units if x is not u and x.skill(1) and x.skill(1)['mult']]
+                if w_: a = dict(a, **{'with': w_, '_calls': True})
             at_.append(a)
         if at_: c['attackers'] = at_
         out.append(c)
@@ -2055,6 +2073,7 @@ def time_debuffs(units, checks, moves_of):
             if not at_ or all(h_ is None for h_ in hm_): continue
             # a source that swings as a team-up partner of a listed hit lands its debuff at that hit's move
             for j_, a_ in enumerate(c_.get('attackers') or []):
+                if a_.get('_calls'): continue   # allies called at random: nobody is sure to join, so their debuffs are not counted
                 if hm_[j_] is not None and any(str(w_.get('unit', '')).lower() == str(d_.get('unit', '')).lower() and w_.get('skill', 1) == d_.get('skill') for w_ in a_.get('with') or []):
                     dn_ = hm_[j_] if dn_ is None else min(dn_, hm_[j_])
             for_ = [] if dn_ is None else [j_ for j_, h_ in enumerate(hm_) if h_ is None or h_ > dn_]
@@ -2132,7 +2151,7 @@ def fill_def_break(units, ctx, checks, plan=None):
         inkill_ = {}; tup_ = {}   # tup_: only swings here as a filled-in team-up partner, so its own move is not planned in this kill
         for a_ in c.get('attackers') or []:
             inkill_.setdefault(str(a_.get('unit', '')).lower(), []).append(a_.get('skill'))
-            for w_ in a_.get('with') or []: (tup_ if w_.get('_auto') else inkill_).setdefault(str(w_.get('unit', '')).lower(), []).append(w_.get('skill', 1))
+            for w_ in ([] if a_.get('_calls') else a_.get('with') or []): (tup_ if w_.get('_auto') else inkill_).setdefault(str(w_.get('unit', '')).lower(), []).append(w_.get('skill', 1))
         add_ = []
         for u in units:
             if not u.result or not u.result.get('runes'): continue
@@ -2369,7 +2388,9 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                     if not ws or not ws['mult']: err = f"{wu.name} skill {w.get('skill', 1)} deals no damage"; break
                     sw_.append((wu, wfn, ws))
                 if err: break
-                n_ = len(sw_); k_ = int(min(n_, max(0, a.get('pulls', n_) if a.get('pulls') is not None else n_)))
+                n_ = len(sw_)
+                if a.get('_calls') and a.get('pulls') is None: a['pulls'] = team_up_pulls(u, s)   # by the finished build's DEF
+                k_ = int(min(n_, max(0, a.get('pulls', n_) if a.get('pulls') is not None else n_)))
                 if k_ >= n_: pres = np.ones((samples, n_), bool)
                 elif a.get('_weakest') is not None: pres = np.zeros((samples, n_), bool); pres[:, list(a['_weakest'])] = True
                 else: pres = np.argsort(np.argsort(rng.random((samples, n_)), 1), 1) < k_
@@ -3397,6 +3418,13 @@ def optimise(team, acc, data, log=print):
                 notes.append(f"Kill check {r['name']}: nobody was named, so the hits come from the simulated turn order (each monster using its highest ready skill). In auto most monsters pick skills at random, so real runs vary.")
                 if r.get('one_enemy'): notes.append(f"Kill check {r['name']}: this counts single-target hits, all on this one enemy. The other enemies on that wave need hits of their own, and in auto the team may split its hits.")
             tu_ = [f"{p_['unit']} with {p_['team_up_of']}" for p_ in r['parts'] if p_.get('team_up_auto')]
+            fam_ = {u.name for u in units if any(team_up_pair(u, x) for x in units)}
+            tc_ = []; lead_ = None
+            for p_ in r['parts']:
+                if not p_.get('team_up_of'): lead_ = f"{p_['unit']} S{p_['skill']}"
+                elif p_.get('team_up_auto') and p_['team_up_of'] not in fam_ and lead_ not in tc_: tc_.append(lead_)
+            if tc_: notes.append(f"Kill check {r['name']}: {', '.join(tc_)} calls allies to attack together, so their skill 1 hits were added. Who joins is random.")
+            tu_ = [x_ for x_, p_ in zip(tu_, [p_ for p_ in r['parts'] if p_.get('team_up_auto')]) if p_['team_up_of'] in fam_]
             if tu_:
                 notes.append(f"Kill check {r['name']}: Boomerang Warriors and Chakram Dancers attack together, so these skill 1 hits were added: {', '.join(tu_)}.")
             au_ = [d_ for d_ in r.get('debuffs') or [] if d_.get('auto')]
