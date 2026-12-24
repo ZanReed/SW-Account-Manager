@@ -316,5 +316,13 @@ mid_ = (ks_['Kyle S1 then S1']['expected'] + ks_['Kyle S1 then S2']['expected'])
 check('moves twice: the weakest mix is the one that counts', km_['chance'] == min(x_['chance'] for x_ in km_['mixes']) < max(x_['chance'] for x_ in km_['mixes']), str(km_['mixes']))
 check('moves twice: a plan that lists both hits gets no third', len(twice_([{"unit": "Kyle", "skill": 2}, {"unit": "Kyle", "skill": 1}])['parts']) == 2)
 
+# a move order that the finished builds break (kept or tested runes) is said out loud
+def order_note_(names):
+    t_ = {"content": "dungeon", "pool": "all", "turn_order": names, "units": [{"name": u_.name, "goal": u_.goal, "use_runes": [r_['id'] for r_ in u_.result['runes']]} for u_ in pa_]}
+    return [x_ for x_ in T.optimise(t_, T.Account(D), DATA, log=lambda *a: None)[3] if x_.startswith('MOVE ORDER BROKEN')]
+by_spd_ = [u_.name for u_ in sorted(pa_, key=lambda u_: -u_.result['spd'])]
+check('move order: builds in the planned order get no warning', not order_note_(by_spd_), str(order_note_(by_spd_)))
+check('move order: builds that break it are flagged with the real order', len(order_note_(by_spd_[::-1])) == 1, str(by_spd_))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)

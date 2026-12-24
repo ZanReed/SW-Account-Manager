@@ -3114,6 +3114,13 @@ def optimise(team, acc, data, log=print):
                 gap = (u.result['spd'] - o.result['spd']) * (1 if key == 'faster_than' else -1)
                 need_ = gap_for(u, o) if key == 'faster_than' else gap_for(o, u)
                 if gap < need_: notes.append(f"SPEED RULE BROKEN: {u.name} ({u.result['spd']}) must be {word} {o.name} ({o.result['spd']}) by {need_}")
+    # the move order, checked on the finished builds: kept or tested runes can break it, and the kill odds then describe
+    # another plan (2026-12-24: a Dragons team read 99.98% with the boss killer opening wave 1)
+    done_ = [o for o in order if o.result]
+    if any(a_.result['spd'] < b_.result['spd'] for a_, b_ in zip(done_, done_[1:])):
+        notes.append('MOVE ORDER BROKEN: the plan is ' + ', '.join(o.name for o in done_) + ', but these builds move '
+                     + ', '.join(f"{o.name} ({o.result['spd']})" for o in sorted(done_, key=lambda o: -o.result['spd']))
+                     + '. The kill odds are for the order the builds really move in, not for the plan.')
     if ctx.content != 'rta':   # ties the player settles with the slot order (Zan 2026-12-22)
         tied = [(a_, b_) for a_, b_, g_ in SPD_PAIRS if a_.result and b_.result and a_.result['spd'] == b_.result['spd'] and b_ is not lead_u]
         if tied: notes.append('Same speed: put ' + '; '.join(f"{a_.name} in an earlier team slot than {b_.name} (both {a_.result['spd']})" for a_, b_ in dict.fromkeys(tied))
