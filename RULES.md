@@ -133,6 +133,12 @@ compared against the slot 2 SPD runes in use at their max grind potential.
   phases as separate waves and Sacreon's element switch; and others listed in `team_optimizer.py` (`target` keys).
 - Julie's skill 3 hits 6 times, and her AI is sure to use it, only at full HP. Reflect damage from Necropolis golems has to be
   healed back before the next wave she opens: clearing a wave heals 20% of max HP (team key `wave_heal`), and the tool counts Shield sets at 15% of the wearer's base HP.
+- Extra turns and full attack bars follow the skill's text. Sure ones always count. "If the enemy dies" counts where a planned
+  kill ends on that move, "if it crits" at 100% crit rate, "at full HP" until the first enemy turn. Chance-based ones and ones
+  that depend on the enemy are left out unless the player switches them on (unit key `extra_turns`).
+- Kyle and Dhalsim (Water) attack twice per turn and deal +100% on a turn they get without having been attacked since the last.
+  Either skill can come out on auto, so every mix is tried and the weakest one counts. Whether the +100% also applies on their
+  first turn of a battle is not settled, so it is left out there (unit key `first_turn_bonus`).
 - Damage-taken effects add together before the 70% cap: Brand +25%, Mirinae +30%, element damage taken and the
   target's reductions. Dr. Matteo's x1.2 multiplies on top and leaves artifact additional damage alone. Fixed damage
   is not raised by the artifact "damage dealt on [element]" line.

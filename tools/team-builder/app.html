@@ -358,7 +358,7 @@ const onTeam = n => state.units.some(u => u.name === n) || (state.allies || []).
 // does this monster's damage grow per buff on itself or per debuff on the enemy? (skill ids from the optimizer)
 function growsWith(u) {
   const m = DATA && DATA[String(u.mid)], ids = ((m && m.skills) || []).map(s => s.c2u);
-  return { buff: ids.some(i => (STYLEDEF.per_buff || []).includes(i)), debuff: ids.some(i => (STYLEDEF.per_debuff || []).includes(i)) };
+  return { buff: ids.some(i => (STYLEDEF.per_buff || []).includes(i)), debuff: ids.some(i => (STYLEDEF.per_debuff || []).includes(i)), extra: ids.some(i => (STYLEDEF.extra_turn || []).includes(i)) };
 }
 function boostFor(u) {
   const B = state.boost || {}; let pct = Math.max(0, +u.boost || 0);
@@ -397,7 +397,7 @@ function unitSpec(u, view) {
     if (u.awaken) s.awaken = u.awaken;
     if (u.notBox) s.unit_master_id = +u.mid;   // in monster storage or a base 2-3 star unit: built as a fresh copy
     if (u.locked) s.locked = true;
-    { const g = growsWith(u); if (g.buff && +u.ownBuffs > 0) s.own_buffs = +u.ownBuffs; if (g.debuff && +u.enemyDebuffs > 0) s.enemy_debuffs = +u.enemyDebuffs; }
+    { const g = growsWith(u); if (g.extra && u.extraTurns) s.extra_turns = 'always'; if (g.buff && +u.ownBuffs > 0) s.own_buffs = +u.ownBuffs; if (g.debuff && +u.enemyDebuffs > 0) s.enemy_debuffs = +u.enemyDebuffs; }
     { const db = boostFor(u); if (db > 0) s.damage_boost = db; const da = ampFor(u); if (da > 0) s.damage_amp = da; const dm = multFor(u); if (dm > 0) s.damage_mult = dm; }
     { const pin = LOCKS[u.name] || (HOLD && HOLD[u.name]) || PICKS[u.name]; if (pin) { s.use_runes = pin.runes; if (pin.arts) s.use_arts = pin.arts; } }
     if (+u.prio > 1 && !u.locked) s.priority = +u.prio;
@@ -476,7 +476,7 @@ function warnings() {
 const TEAMS_KEY = 'sw-team-builder-teams-v1';
 // standing calls: the settings a monster always gets, saved on this device and applied when the monster is added
 const CALLS_KEY = 'sw-standing-calls-v1';
-const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost', 'style', 'styleT', 'styleS', 'sonia', 'soniaAtk', 'gcDef', 'ownBuffs', 'enemyDebuffs'];
+const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost', 'style', 'styleT', 'styleS', 'sonia', 'soniaAtk', 'gcDef', 'ownBuffs', 'enemyDebuffs', 'extraTurns'];
 function calls() { try { return JSON.parse(localStorage.getItem(CALLS_KEY)) || {}; } catch (e) { return {}; } }
 function saveCalls(c) { try { localStorage.setItem(CALLS_KEY, JSON.stringify(c)); } catch (e) {} }
 const callKey = u => u.name + '|' + (u.element || '');
@@ -991,6 +991,7 @@ function drawRate() {
     if (c.also_move && c.also_move.length && c.chance < REL) dl.push({ cls: 'down', t: `${c.name}: ${c.also_move.join(' and ')} also ${c.also_move.length === 1 ? 'moves' : 'move'} before its first turn but ${c.also_move.length === 1 ? 'is' : 'are'} not in this kill. If ${c.also_move.length === 1 ? 'that monster hits' : 'they hit'} it in the game, add ${c.also_move.length === 1 ? 'it' : 'them'} to the kill: a skill used here may then be on cooldown in a later wave, which the result checks.` });
     for (const q of c.better_with || []) dl.push({ cls: 'down', t: `${c.name}: with ${q.unit} using S${q.alt} instead of S${q.skill}, the kill would happen ${pct(q.chance)} of the time (about ${Math.round(q.expected).toLocaleString()} damage). On auto, monsters pick skills at random, so your runs may already pass whenever S${q.alt} is ready.` });
     if (c.cautious && c.cautious.length) dl.push({ cls: 'mut', t: `${c.name}: this reading is cautious. ${c.cautious.map(x => x[0].toUpperCase() + x.slice(1)).join('. ')}. Damage per hit has matched real runs within about 5% either way, so if this kill works in your runs, these are the likely reasons.` });
+    if (c.mix_note) dl.push(`${c.name}: ${c.mix_note}`);
     for (const q of c.relies_on || []) dl.push(`${c.name}: relies on ${q.unit} using S${q.skill}. On auto, monsters pick skills at random; with S${q.alt} there instead the kill happens ${pct(q.chance)} of the time.`); }
   box.append(el('div', { class: 'chg' }, el('article', {}, tb, ...dl.map(x => typeof x === 'string' ? el('span', { class: 'mut', text: x }) : el('span', { class: x.cls, text: x.t })))), el('span', { class: 'mut', text: 'Typical = average damage. Unlucky = the damage that 99 runs in 100 beat.' }));
   // measured hits: tune a skill to what it really does in the game
@@ -1189,6 +1190,7 @@ function unitCard(u, i) {
       el('summary', { text: 'Sets and main stats: ' + ([u.four.length ? u.four.join(' or ') : '', ...[2, 4, 6].map(s => (u.mains[s] || []).length ? `slot ${s} ${u.mains[s].join('/')}` : '')].filter(Boolean).join(', ') || 'any') }), el('div', {},
       el('div', { class: 'grp' }, el('span', { text: 'Allowed 4-sets (none picked = any)' }), chipSet(FOUR, u.four, render)),
       el('div', { class: 'row' }, ...[2, 4, 6].map(s => el('div', { class: 'grp', style: 'flex:1 1 200px' }, el('span', { text: `Slot ${s} main stat` }), chipSet(MAINS[s], u.mains[s], render)))))),
+    growsWith(u).extra ? el('label', { class: 'mut' }, el('input', { type: 'checkbox', ...(u.extraTurns ? { checked: true } : {}), on: { change: e => { u.extraTurns = e.target.checked; render(); } } }), ' Count its chance-based extra turn in the turn order (normally left out, because it does not always happen)') : null,
     (() => { const g = growsWith(u); return !g.buff && !g.debuff ? null : el('div', { class: 'row' },
       g.buff ? field('Buffs on it when it hits', num(k + 'ownbuffs', u.ownBuffs, v => u.ownBuffs = v, 'from its plan'), 's') : null,
       g.debuff ? field('Debuffs on the enemy when it hits', num(k + 'enemydebuffs', u.enemyDebuffs, v => u.enemyDebuffs = v, 'from the plan'), 's') : null,
@@ -1495,7 +1497,7 @@ def run(team_text, quick):
         kr = getattr(ctx, 'kill_results', None)
         if kr:
             r['kills'] = {'total': kr[1], 'checks': [{'name': c.get('name'), 'need': c.get('need'), 'chance': c.get('chance'), 'expected': c.get('expected'), 'low': c.get('low'), 'error': c.get('error'), 'turn_note': c.get('turn_note'), 'buffs_missing': [w for p_ in (c.get('parts') or []) for w in (p_.get('buffs_missing') or [])], 'enemy_first': c.get('enemy_first'), 'chance_no_turns': c.get('chance_no_turns'),
-                                                    'chance_avg': c.get('chance_avg'), 'worst': c.get('worst'), 'skill_note': c.get('skill_note'), 'full_hp_note': T.full_hp_text(c['full_hp']) if c.get('full_hp') else None, 'full_hp_ok': not (c.get('full_hp') or {}).get('missing'), 'hits': c.get('hits'), 'counter_after_hits': c.get('counter_after_hits'), 'counter_chance': c.get('counter_chance'), 'revive_pct': c.get('revive_pct'), 'revived': c.get('revived'), 'shield_pct': c.get('shield_pct'), 'counter_element': c.get('counter_element'), 'buff_block': any(d.get('effect') == 'buff_block' for d in (c.get('debuffs') or [])), 'needs_crit': bool((c.get('target') or {}).get('debuff_needs_crit')), 'chance_damage_only': c.get('chance_damage_only'), 'need_pct': c.get('need_pct'), 'enemy_turn': c.get('enemy_turn'), 'left_when_alive': c.get('left_when_alive'), 'first_break': c.get('first_break'), 'also_move': c.get('also_move'), 'moves_again': c.get('moves_again'), 'relies_on': c.get('relies_on'), 'better_with': c.get('better_with'), 'cautious': c.get('cautious'), 'def_break_assumed': c.get('def_break_assumed'), 'def_break_unplanned': c.get('def_break_unplanned'), 'share': c.get('share'), 'share_low': c.get('share_low'), 'effects': (c.get('target') or {}).get('_effects'),
+                                                    'chance_avg': c.get('chance_avg'), 'worst': c.get('worst'), 'skill_note': c.get('skill_note'), 'mix_note': c.get('mix_note'), 'full_hp_note': T.full_hp_text(c['full_hp']) if c.get('full_hp') else None, 'full_hp_ok': not (c.get('full_hp') or {}).get('missing'), 'hits': c.get('hits'), 'counter_after_hits': c.get('counter_after_hits'), 'counter_chance': c.get('counter_chance'), 'revive_pct': c.get('revive_pct'), 'revived': c.get('revived'), 'shield_pct': c.get('shield_pct'), 'counter_element': c.get('counter_element'), 'buff_block': any(d.get('effect') == 'buff_block' for d in (c.get('debuffs') or [])), 'needs_crit': bool((c.get('target') or {}).get('debuff_needs_crit')), 'chance_damage_only': c.get('chance_damage_only'), 'need_pct': c.get('need_pct'), 'enemy_turn': c.get('enemy_turn'), 'left_when_alive': c.get('left_when_alive'), 'first_break': c.get('first_break'), 'also_move': c.get('also_move'), 'moves_again': c.get('moves_again'), 'relies_on': c.get('relies_on'), 'better_with': c.get('better_with'), 'cautious': c.get('cautious'), 'def_break_assumed': c.get('def_break_assumed'), 'def_break_unplanned': c.get('def_break_unplanned'), 'share': c.get('share'), 'share_low': c.get('share_low'), 'effects': (c.get('target') or {}).get('_effects'),
                                                     'parts': [{k: p.get(k) for k in ('unit', 'skill', 'skill_name', 'crit_chance', 'expected', 'team_up_of', 'pull_chance', 'crit', 'noncrit', 'leave_under', 'leave_chance', 'left_share', 'left_share_unlucky', 'leave_needs', 'effects_bonus')} for p in c.get('parts', [])],
                                                     'debuffs': [{k: (bool(v) if isinstance(v, (bool, np.bool_)) else v) for k, v in d.items()} for d in c.get('debuffs', [])]} for c in kr[0]]}
         try: r['compare'] = compare(units, ctx, acc, team)
