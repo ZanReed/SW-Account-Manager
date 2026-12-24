@@ -164,9 +164,9 @@ el_ = [swapped(19214, 'Elsharion', 1, [{}], own_buffs=n_)[1][0] for n_ in (0, 2,
 check('Elsharion: +30% ATK per buff, added up', abs((el_[2] - el_[0]) / (el_[1] - el_[0]) - 2) < 0.02 and 1.6 < el_[2] / el_[0] < 2.21, str(el_))
 ab_ = swapped(19214, 'Elsharion', 1, [{}], buffs=['atk_up'])[1][0]
 check('Elsharion: buffs in her plan count without typing them, and add to the ATK buff', 1.45 < ab_ / el_[0] < 1.81, str(ab_ / el_[0]))
-dbf_ = swapped(next(int(k_) for k_, m_ in DATA.items() if m_['name'] == 'Argen'), 'Argen', 3, [{}, {"brand": True}, {"brand": True, "slow": True}])[1]
+dbf_ = swapped(next(int(k_) for k_, m_ in DATA.items() if m_['name'] == 'Argen'), 'Argen', 3, [{"brand": False}, {"brand": True}, {"brand": True, "slow": True}])[1]
 check('Argen S3: +25% per debuff on the enemy', dbf_[0] < dbf_[1] < dbf_[2] and 1.1 < dbf_[2] / dbf_[1] < 1.26, str(dbf_))
-dbn_ = swapped(next(int(k_) for k_, m_ in DATA.items() if m_['name'] == 'Argen'), 'Argen', 3, [{}], enemy_debuffs=4)[1][0]
+dbn_ = swapped(next(int(k_) for k_, m_ in DATA.items() if m_['name'] == 'Argen'), 'Argen', 3, [{"brand": False}], enemy_debuffs=4)[1][0]
 check('Argen S3: a typed debuff count is used', 1.5 < dbn_ / dbf_[0] < 2.01, str(dbn_ / dbf_[0]))
 
 # ---- guild content adds the Flag of Rage (+25% CRIT DMG) on top of the towers
@@ -344,6 +344,77 @@ co_ = lambda L_, sl_: float(np.ravel(T.make_fn(rq_, cx2_, L_, T.art_flat([])[0],
 check('team-up: co-op artifact damage counts on the skill that calls allies, not on skill 1', co_({225: 15}, 2) > co_({}, 2) * 1.05 and co_({225: 15}, 1) == co_({}, 1), str([co_(L_, x_) for L_ in ({}, {225: 15}) for x_ in (1, 2)]))
 ic_ = lambda df_: T.team_up_pulls(type('U', (), {'result': {'stats': {'df': np.array([df_])}}})(), {'c2u': 2056})
 check('team-up: Icaru calls three allies only from 3,301 DEF', (ic_(3301), ic_(3200)) == (3, 1))
+
+# a wave that waits for teammates it does not need before its finisher moves (an order copied from a team whose opener one-shots it)
+class LU_:
+    def __init__(s_, n_, spd_, sk_): s_.name = n_; s_.result = {'spd': spd_}; s_.spec = {}; s_._k = sk_
+    def skill(s_, sl_): return s_._k
+plain_ = {'slot': 1, 'name': 'Hit', 'mult': '1.0*{ATK}', 'eff': []}; push_ = {'slot': 1, 'name': 'Push', 'mult': '', 'eff': [['Increase ATB', 100, 30, True, False]]}
+def late_(chance_=1.0, sk_=plain_, auto_=True, still_=1.0, spd3_=170):
+    us_ = [LU_('Opener', 180, plain_), LU_('Third', 175, sk_), LU_('Finisher', spd3_, plain_)]
+    mv_ = [dict(n=i_ + 1, name=u_.name, side='A', skill=1) for i_, u_ in enumerate(us_)]
+    keep_ = T.kill_checks, T.time_debuffs, T.time_buffs
+    T.kill_checks = lambda *a_: ([{'chance': still_}], still_); T.time_debuffs = T.time_buffs = lambda *a_: None
+    try: return T.late_finisher(us_, None, {'_auto_atk': auto_, 'attackers': [{'unit': 'Opener', 'skill': 1, '_n': 1}, {'unit': 'Finisher', 'skill': 1, '_n': 3}]}, {'chance': chance_}, mv_)
+    finally: T.kill_checks, T.time_debuffs, T.time_buffs = keep_
+check('late finisher: named, with who it waits for', late_() == dict(unit='Finisher', skill=1, move=3, after='Opener', idle=['Third'], could=2), str(late_()))
+check('late finisher: silent when the one between is needed, speeds the team up, or the kill is not sure', [late_(still_=0.5), late_(sk_=push_), late_(chance_=0.9), late_(auto_=False), late_(spd3_=178)] == [None] * 5)
+
+# a skill left one skill-up short, a buff that goes to the one ally whose bar is filled, and a kill that starts after another one
+# (Zan 2026-12-24, Steel Fortress: Teon's late S2 fills Agrius after he has killed the side crystal, then he hits the untouched boss)
+def crystal_first_(after_=True, lv_={"2": 2}):
+    base_ = json.loads(json.dumps(next(c_ for c_ in D['unit_list'] if len(c_['runes']) == 6 and all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in c_['runes'])))); Dx = json.loads(json.dumps(D)); four_ = []
+    for i_, m_ in enumerate((14513, 10914, 11533, 34112)):   # Teshar, Teon, Bernard, Agrius
+        c_ = json.loads(json.dumps(base_)); c_['unit_id'] += 10**6 * (i_ + 1); c_['unit_master_id'] = m_; c_['artifacts'] = []
+        for r_ in c_['runes']: r_['rune_id'] += 10**9 * (i_ + 1); r_['occupied_id'] = c_['unit_id']
+        four_.append(c_)
+    Dx['unit_list'] += four_; names_ = [DATA[str(c_['unit_master_id'])]['name'] for c_ in four_]
+    foe_ = {"def": 1500, "max_hp": 1, "element": "Wind", "boss": True, "def_break": False}
+    t_ = {"content": "dungeon", "pool": "all", "units": [{"name": n_, "awaken": DATA[str(c_['unit_master_id'])]['awaken'], "unit_id": c_['unit_id'], "goal": "damage", "use_runes": [r_['rune_id'] for r_ in c_['runes']]} for n_, c_ in zip(names_, four_)],
+          "turn_sim": {"enemies": [{"name": "Boss", "spd": 20}]},
+          "kill_checks": [{"name": "crystal", "target": foe_, "attackers": [{"unit": names_[3], "skill": 2}]}, {"name": "boss", "target": foe_, "attackers": [{"unit": names_[3], "skill": 1}], "after_previous": after_}]}
+    if lv_: t_["units"][1]["skill_levels"] = lv_
+    us_, cx_, _, _ = T.optimise(t_, T.Account(Dx), DATA, log=lambda *a: None)
+    return us_, cx_.kill_results[0]
+us_, kr_ = crystal_first_(); _, k0_ = crystal_first_(after_=False)
+check('skill levels: one skill can be left short of max', (us_[1].skill_note, T.atb_skill_effects(us_[1].skill(2))['cd'], T.atb_skill_effects(us_[1].skill(3))['cd']) == ('max except S2 2/3', 3, 5), us_[1].skill_note)
+check('kills in order: a kill set after another one uses the later moves only', kr_[1]['kill_move'] > kr_[0]['kill_move'] and k0_[1]['kill_move'] == k0_[0]['kill_move'], str([(r_['name'], r_['kill_move']) for r_ in kr_ + k0_]))
+sk_ = lambda sl_, **k_: dict(dict(slot=sl_, name='', attack=True), **k_)
+def given_(lv_):   # a filler whose S2 also gives an ATK buff
+    return [m_['given'] for m_ in T.atb_simulate({'units': [{'name': 'Filler', 'spd': 300, 'skills': [sk_(1), sk_(2, cd=lv_, fill=100, gives={'atk_up': 1})]}, {'name': 'Near', 'spd': 200, 'skills': [sk_(1)]}, {'name': 'Far', 'spd': 120, 'skills': [sk_(1)]}], 'enemies': [], 'turns': 2})]
+check('one-ally buff: goes to the ally whose bar is filled', given_(3)[0] == {'to': 'Far', 'buffs': {'atk_up': 1}} and T.atb_skill_effects(us_[1].skill(2))['gives'] == {'atk_up': 1}, str(given_(3)))
+class BU_:
+    def __init__(s_, n_): s_.name = n_; s_.result = {'buffs': set()}; s_.spec = {}; s_.skills = []; s_.passives = []
+def buffed_(own_):   # is the ATK buff counted on Far's hit after own_ more of its turns?
+    mv_ = [dict(n=1, name='Filler', side='A', skill=2, given=dict(to='Far', buffs={'atk_up': 1}))] + [dict(n=2 + i_, name='Far', side='A', skill=1) for i_ in range(own_ + 1)]
+    c_ = {'attackers': [{'unit': 'Far', 'skill': 1, '_n': 2 + own_}, {'unit': 'Near', 'skill': 1, '_n': 9}]}; mv_.append(dict(n=9, name='Near', side='A', skill=1))
+    T.time_buffs([BU_('Filler'), BU_('Near'), BU_('Far')], [c_], lambda _: mv_); return [a_.get('_add') for a_ in c_['attackers']]
+check('one-ally buff: counts on that ally only, and only while it lasts', (buffed_(0), buffed_(1)) == ([['atk_up'], None], [None, None]), str((buffed_(0), buffed_(1))))
+
+# a kill that works with one skill and not the other (Zan 2026-12-24, Agrius on the Steel Fortress boss): the skill's own Brand
+# counts on the hits after the one that lands it, and the runes are picked again for the skill that fails
+def agrius_(checks_, **k_):
+    base_ = json.loads(json.dumps(next(c_ for c_ in D['unit_list'] if len(c_['runes']) == 6 and all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in c_['runes'])))); Dx = json.loads(json.dumps(D))
+    base_['unit_id'] += 5 * 10**6; base_['unit_master_id'] = 34112; base_['artifacts'] = []; ids_ = []
+    for r_ in base_['runes']: r_['rune_id'] += 5 * 10**9; r_['occupied_id'] = base_['unit_id']; ids_.append(r_['rune_id'])
+    Dx['unit_list'].append(base_); u_ = {"name": DATA['34112']['name'], "awaken": DATA['34112']['awaken'], "unit_id": base_['unit_id'], "goal": "damage", "skill": k_.pop('main', 1)}
+    if k_.pop('fixed', True): u_['use_runes'] = ids_
+    return T.optimise({"content": "dungeon", "pool": "all", "units": [u_], "kill_checks": checks_, **k_}, T.Account(Dx), DATA, log=lambda *a: None)
+def boss_(sk_, hp_, **k_): return {"name": f"boss S{sk_}", "target": {"def": 500, "max_hp": hp_, "element": "Wind", "boss": True, "spd": 100, "res": 0, "def_break": False, **k_}, "attackers": [{"unit": DATA['34112']['name'], "skill": sk_}]}
+kb_ = agrius_([boss_(2, 1e7), boss_(2, 1e7, res=100), boss_(2, 1e7, brand=True), boss_(1, 1e7)])[1].kill_results[0]
+check('own Brand: filled in for a skill that rolls it on every hit, not on a hit that has none or when the plan sets it', [[(d_['effect'], d_['own']) for d_ in r_['debuffs']] for r_ in kb_] == [[('brand', True)], [('brand', True)], [], []], str([r_['debuffs'] for r_ in kb_]))
+p_ = kb_[0]['debuffs'][0]; one_ = p_['rate'] / 100 * (1 - p_['resist']) * (1 - p_['glance_chance'])
+check('own Brand: rolls on each of the 3 hits', abs(p_['chance'] - (1 - (1 - one_) ** 3)) < 0.02, f"{p_['chance']:.3f} vs {1 - (1 - one_) ** 3:.3f}")
+check('own Brand: helps only the hits after it, so less than a Brand already on the target', kb_[1]['expected'] < kb_[0]['expected'] < kb_[2]['expected'], str([round(r_['expected']) for r_ in kb_[:3]]))
+f1_, f2_ = [r_['low'] for r_ in agrius_([boss_(1, 1e7), boss_(2, 1e7)], fixed=False, main=2)[1].kill_results[0]]
+got_ = agrius_([boss_(2, 0.97 * f2_)], fixed=False, main=2); off_ = agrius_([boss_(2, 0.97 * f2_)], fixed=False, main=2, weaker_skill=False)
+w_ = getattr(got_[1], 'weaker_skill', None) or [{}]
+check('weaker skill: the team is built again for the skill that fails', f1_ < 0.97 * f2_ and w_[0].get('alt') == 1 and any('Built for the weaker skill' in n_ for n_ in got_[3]), str((round(f1_), round(f2_), w_)))
+check('weaker skill: the planned kill still works, and the other skill is never worse for it', got_[1].kill_results[0][0]['chance'] >= 0.99 and (w_[0].get('after') is None or not w_[0]['kept'] or w_[0]['chance'] >= w_[0]['chance_before'] - 0.005), str(w_))
+check('weaker skill: can be turned off', getattr(off_[1], 'weaker_skill', None) is None)
+spd_ = agrius_([boss_(1, 1e7)])[0][0].result['spd']   # full DEF ignore needs a lead of 200 over the boss
+lead_ = [r_.get('def_ignored') for r_ in agrius_([boss_(1, 1e7, spd=spd_ - x_) for x_ in (200, 190)])[1].kill_results[0]]
+check('DEF ignored by speed: warns when just short, silent when the lead is enough', lead_[0] is None and (lead_[1] or [{}])[0].get('more') == 10, str((spd_, lead_)))
 
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)

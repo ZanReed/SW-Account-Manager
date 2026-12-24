@@ -60,13 +60,16 @@ CHARGED = {8016, 8017, 8018, 8019, 8020, 8036, 8037, 8038, 8039, 8040}   # Samur
 def buff_pct(base, effect_pct=0, team_pct=0):
     return math.floor(base * (1 + effect_pct / 100) + 1e-9) + math.floor(base * team_pct / 100 + 1e-9)
 
+# buffs a skill gives to one ally: when it also fills a bar, the ally it fills gets them (Teon, Zan 2026-12-24)
+ONE_ALLY_BUFF = {'Increase ATK': 'atk_up', 'Increase CRI Rate': 'cr_up', 'Increase CRIT Rate': 'cr_up'}
+
 def skill_effects(s):
     """Attack-bar-relevant effects of one skill, from SWARFARM effects [name, chance, qty, aoe, self]."""
     mult = sum(float(x) for u in s.get('ups', []) for x in re.findall(r'Attack Bar Recovery[^+]*\+(\d+)%', u)) / 100
     cd = s.get('cd')
     if cd: cd = cd - sum(1 for u in s.get('ups', []) if 'Cooltime Turn -1' in u)
     e = dict(slot=s['slot'], name=s.get('name', ''), cd=cd or 0, fill=0, team_atb=0, self_atb=0, team_spd=0, target_spd=0,
-             self_spd=0, extra_turn=False, passive='(Passive)' in s.get('name', ''))
+             self_spd=0, extra_turn=False, passive='(Passive)' in s.get('name', ''), gives={})
     sid = s.get('c2u'); e.update(turn_if=EXTRA_TURN.get(sid), bar_if='sure', attack=bool(s.get('mult', 1)), ally_turn=sid in ALLY_TURN, kill_cd=KILL_CD.get(sid, 0), charged=sid in CHARGED)
     for nm, ch, qty, aoe, selfe in s.get('eff', []):
         if nm == 'Increase ATB':
@@ -77,6 +80,7 @@ def skill_effects(s):
             if aoe: e['team_spd'] = qty or 2
             elif selfe: e['self_spd'] = qty or 1
             else: e['target_spd'] = qty or 2
+        elif nm in ONE_ALLY_BUFF and not aoe and not selfe: e['gives'][ONE_ALLY_BUFF[nm]] = qty or 1
         elif nm == 'Additional Turn' and selfe:
             e['extra_turn'] = True; e['turn_if'] = e['turn_if'] or ('sure' if ch == 100 else 'maybe')
     if sid in EXTRA_TURN: e['extra_turn'] = True
@@ -153,7 +157,7 @@ def simulate_plan(plan, data=None, log=None):
                     foe_moved = True
                     for a in allies: a['foe'] = True   # it may have been hit
                 s = pick(mover) if mover['side'] == 'A' else None
-                note = []
+                note = []; given = None
                 if s:
                     if s['cd']: mover['cdleft'][s['slot']] = s['cd']
                     if s['fill'] and atb_on:
@@ -163,6 +167,7 @@ def simulate_plan(plan, data=None, log=None):
                             if s.get('ally_turn'): tgt['bar'] = max(x['bar'] for x in U) + 100   # moves next, whoever else is ready
                             else: tgt['bar'] += s['fill']
                             note.append(f"fills {tgt['name']} +{s['fill']:g}% -> {tgt['bar']:.1f}%")
+                            if s.get('gives'): given = dict(to=tgt['name'], buffs=s['gives'])
                             if s['target_spd']: tgt['buff'] = max(tgt['buff'], s['target_spd']); note.append(f"SPD buff on {tgt['name']}")
                     if s['team_atb'] and atb_on:
                         for a in allies:
@@ -186,7 +191,7 @@ def simulate_plan(plan, data=None, log=None):
                 if mover.get('every_spd'):
                     mover['buff'] = max(mover['buff'], mover['every_spd']); mover['buff_self_new'] = True; note.append('self SPD buff (passive)')
                 seq.append(dict(n=len(seq) + 1, name=mover['name'], side=mover['side'], skill=s['slot'] if s else None,
-                                skill_name=s['name'] if s else '', notes='; '.join(note), bars=bars_before, unhit=unhit, cd_cut=cd_cut))
+                                skill_name=s['name'] if s else '', notes='; '.join(note), bars=bars_before, unhit=unhit, cd_cut=cd_cut, given=given))
                 # a teammate that joins this attack (Boomerang Warrior + Chakram Dancer) has its cooldowns drop by 1 (Zan 2026-12-24)
                 for a in allies:
                     if a is not mover and a['name'] == mover.get('joined_by'): a['cdleft'] = {k: max(0, v - 1) for k, v in a['cdleft'].items()}
