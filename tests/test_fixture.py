@@ -324,5 +324,26 @@ by_spd_ = [u_.name for u_ in sorted(pa_, key=lambda u_: -u_.result['spd'])]
 check('move order: builds in the planned order get no warning', not order_note_(by_spd_), str(order_note_(by_spd_)))
 check('move order: builds that break it are flagged with the real order', len(order_note_(by_spd_[::-1])) == 1, str(by_spd_))
 
+# skills that call allies (Icaru's and Raoq's Team Up): the allies' hits belong in the kill, and co-op damage counts for the caller
+def called_(**atk):
+    Dx = json.loads(json.dumps(D)); base_ = next(u_ for u_ in Dx['unit_list'] if len(u_['runes']) == 6 and all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in u_['runes']))
+    four_ = []
+    for i_, m_ in enumerate((11032, 13911, 24811, 14415)):   # Raoq and three allies, each in a copy of the same runes
+        c_ = json.loads(json.dumps(base_)); c_['unit_id'] += 10**6 * (i_ + 1); c_['unit_master_id'] = m_; c_['artifacts'] = []
+        for r_ in c_['runes']: r_['rune_id'] += 10**9 * (i_ + 1); r_['occupied_id'] = c_['unit_id']
+        four_.append(c_)
+    Dx['unit_list'] += four_; names_ = [DATA[str(c_['unit_master_id'])]['name'] for c_ in four_]
+    t_ = {"content": "dungeon", "pool": "all", "units": [{"name": n_, "awaken": DATA[str(c_['unit_master_id'])]['awaken'], "unit_id": c_['unit_id'], "goal": "damage", "use_runes": [r_['rune_id'] for r_ in c_['runes']]} for n_, c_ in zip(names_, four_)],
+          "kill_checks": [{"name": "boss", "target": {"def": 900, "max_hp": 900000, "element": None, "boss": True, "def_break": False}, "attackers": [dict({"unit": names_[0], "skill": 2}, **atk)]}]}
+    us_, cx_, _, _ = T.optimise(t_, T.Account(Dx), DATA, log=lambda *a: None)
+    return us_[0], cx_, cx_.kill_results[0][0]
+rq_, cx2_, rr_ = called_()
+check('team-up: allies called by the skill are added, as many as it calls, judged on the weakest', T.team_up_pulls(rq_, rq_.skill(2)) == 2 and len(rr_['worst']['pulled']) == 2 and len(rr_['parts']) == 4, str(rr_))
+check('team-up: an empty list means nobody joins the skill', len(called_(**{'with': []})[2]['parts']) == 1)
+co_ = lambda L_, sl_: float(np.ravel(T.make_fn(rq_, cx2_, L_, T.art_flat([])[0], rq_.result.get('ts') or {}, set(), 0, 10_000).damage(rq_.result['stats'], [rq_.skill(sl_)]))[0])
+check('team-up: co-op artifact damage counts on the skill that calls allies, not on skill 1', co_({225: 15}, 2) > co_({}, 2) * 1.05 and co_({225: 15}, 1) == co_({}, 1), str([co_(L_, x_) for L_ in ({}, {225: 15}) for x_ in (1, 2)]))
+ic_ = lambda df_: T.team_up_pulls(type('U', (), {'result': {'stats': {'df': np.array([df_])}}})(), {'c2u': 2056})
+check('team-up: Icaru calls three allies only from 3,301 DEF', (ic_(3301), ic_(3200)) == (3, 1))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)
