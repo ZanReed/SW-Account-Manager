@@ -130,6 +130,13 @@ COND_CRIT = {'Deadly Swing', 'Crush Iceberg', 'Nightmare', 'Killing Wave', 'Squa
 # monster screen's green bonus (runes, rune sets and artifacts; before towers, buildings, leader and content bonuses).
 # Monsters whose AI always uses its AoE when it is ready (Zan 2026-12-24); everyone else in auto picks a skill at random.
 SURE_SKILL = {'Julie': 3, 'Clara': 3, 'Zerath': 3}
+# Skills that need their user at full HP (Zan 2026-12-24): Julie S3 hits 6 times, and her AI is only sure to use it, at full HP.
+# A reflect passive (Necropolis Dark Golems) takes HP off her on one wave, so she has to be healed back up for the next.
+FULL_HP_SKILL = {'Julie': 3}
+# The team is healed by 20% of max HP each time a wave is cleared (confirmed by Zan 2026-12-24; it also fits 20 logged
+# Necropolis builds). Team key "wave_heal" changes it.
+WAVE_HEAL = 20.0
+SHIELD_SET = 0.15   # a Shield set gives every ally a shield of 15% of the wearer's base HP at the start of battle
 UNIT_FLOORS = {'Icaru': {'DEF+': 2381}}   # Mozes runs Icaru at +2381 DEF on every team
 # Sonia-proof builds (2026-12-21, Zan's ask, idea from Mark Nachazel's Sonia proof calculator,
 # https://github.com/marknach/sonia-proof-calculator). Sonia's S2 Guard Crush ignores DEF when the target's DEF is 60% or
@@ -372,12 +379,15 @@ TEAM_HELP = """Team file keys (JSON):
   pool         all (default) | rta | siege-def | {"deck_types": [24, 25]} for other shared pools saved as decks
   buildings    "max" (default) or {"atk":20,"element_atk":21,"hp":20,"def_":20,"spd":15,"cd":25}
   content_bonus true (default): add the content's own ATK/HP/DEF bonus (dungeon +5/5/5, siege and wgb +5/20/20); false to leave it out
+  wave_heal    share of MAX HP (in %) every ally gets back when a wave is cleared (default 20). Used
+                for monsters that need full HP (Julie S3) after hitting enemies with a reflect passive
   tower        SPD % from towers/totem in combat SPD (default by content)
   target       {"def": 1000, "element": "Fire"|null, "def_break": true/false (default: unset = full DEF unless a break is planned: each unit's score counts the chance a planned source lands it before its hits),
                 "low_hp_reduction": [0.5, 40] (target passive: damage taken -40% while its HP is under 50%,
                 read before each hit, so it kicks in between the hits of a multi-hit skill (Zan): Water Golem "Barrier",
                 Giant's Keep golems), "reflect": 15 (reflect passive: the target takes 15% less and the attacker takes
-                the 15%: Dark Golem "Reflection of Pain", Necropolis golems), "dmg_reduction": 30 (any other damage-taken
+                the 15%: Dark Golem "Reflection of Pain", Necropolis golems), "count": 2 (how many of this enemy the wave has;
+                an AoE takes the reflect of each, default 1), "dmg_reduction": 30 (any other damage-taken
                 reduction on the target, passive or buff; adds to low_hp_reduction and Brand, net reduction capped at 70%),
                 "def_buff": true (DEF +70%; cancels a DEF break), "max_hit_pct": 10 (no hit can exceed 10% of max HP), "hp": 1.0 (target's HP share before the skill), "max_hp": 35000 (target max HP; the
                 'CRIT DMG+ as enemy HP is good/bad' lines and skill formulas with "Target Current HP %" are read before each hit,
@@ -938,6 +948,12 @@ def two_set_counts(counts, int_free, prio):
         left = left - use
     return out
 
+def two_shield(counts, nint):
+    """Completed Shield sets, an Intangible rune included when Shield is the only broken set."""
+    sid = SETID['shield']
+    if sid not in counts: return 0
+    return counts[sid] // 2 + ((counts[sid] % 2 == 1) & (intangible_usable(counts, nint) > 0))
+
 def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode=None, relic=None, spd0_lo=0, spd0_hi=10_000):
     # the build score's DEF break for this unit: the chance a planned break is up before its hits (see plan_def_break)
     # and the enemy it is scored against: its own "target", else the planned kill that leans on it most (see plan_targets)
@@ -1318,6 +1334,10 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         if fight_w_ and goal != 'speed':   # what its Fight sets add to the teammates; never at the cost of its own planned kill
             fm_ = (1 + fight_w_) ** st['fight']
             sc = sc * (np.where(sc > sole_ * (1 + DAMAGE_ROLL), fm_, 1.0) if sole_ and dsk and not getattr(fn, 'partial', False) else fm_)
+        if getattr(unit, 'full_hp', None) and not getattr(fn, 'partial', False):
+            # must be back at full HP when it uses its full-HP skill again: a build that isn't loses clearly to any that is
+            sh_ = full_hp_walk(st['hp'], reflect_steps(unit.full_hp, damage, st, ctx.target), unit.full_hp['shield'] + SHIELD_SET * m['hp'] * two_shield(counts, nint), unit.full_hp['heal'])
+            sc = sc * np.where(sh_ > 1e-9, np.clip(0.6 - 2 * sh_, 0.05, 1), 1.0)
         if soft_:   # build style soft targets: lose score in proportion to each shortfall
             mult = 1.0
             for k_, (sk_, v_, *w1_) in soft_.items():
@@ -1345,6 +1365,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     for k_ in soft_:
         fn.dims = fn.dims + {'CR': [CR], 'CD': [CD], 'RES': [IDX[STID['RES']]], 'ACC': [IDX[STID['ACC']]], 'HP+': [HP, HPP], 'SPD+': [SPD], 'HP': [HP, HPP],
                               'DEF': [DEF, DEFP], 'DEF+': [DEF, DEFP], 'ATK': [ATK, ATKP], 'ATK+': [ATK, ATKP], 'SPD': [SPD]}[k_]
+    if getattr(unit, 'full_hp', None): fn.dims = fn.dims + [HP, HPP]
     fn.dims = list(dict.fromkeys(fn.dims))
     fn.soft = soft_
     if floors:
@@ -1810,6 +1831,74 @@ def plan_targets(units, team):
         if not u.spec.get('skill') and a.get('skill'): u.spec = dict(u.spec, skill=a['skill'])
         notes.append(f"{u.name} S{a.get('skill')} vs {c.get('name') or 'the planned kill'}")
     return notes
+
+def full_hp_walk(hp, steps, shield, heal):
+    """HP share a monster is missing at the worst moment it needs full HP. steps: one (loss, needs) per wave in order; loss =
+    reflect damage it takes on that wave, needs = it uses its full-HP skill there. The shield soaks damage first; every
+    cleared wave heals `heal` % of max HP."""
+    hp = np.asarray(hp, float); cur = hp.copy(); left = np.zeros_like(hp) + shield; short = np.zeros_like(hp)
+    for loss, needs in steps:
+        if needs: short = np.maximum(short, 1 - cur / hp)
+        soak = np.minimum(left, loss); left = left - soak
+        cur = np.minimum(hp, np.maximum(0, cur - (loss - soak)) + heal / 100 * hp)
+    return short
+
+def full_hp_text(i):
+    """The report line on a monster that must be at full HP for a planned hit."""
+    base = (f"{i['unit']} has {i['hp']:,.0f} HP and takes about {i['reflect']:,.0f} reflect damage on the waves before"
+            + (f" ({min(i['shield'], i['reflect']):,.0f} of it soaked by Shield sets)" if i['shield'] else '')
+            + f". At {i['heal']:g}% healed per cleared wave ")
+    if i['missing'] <= 1e-9: return base + f"it is back at full HP for S{i['skill']}."
+    return base + (f"it is still missing {i['missing']:.0%} of its HP, so S{i['skill']} would hit fewer times and its AI may pick another skill: this kill counts as failed. "
+                   "Fix it with a Shield set on a teammate with high base HP, or more HP on " + i['unit'] + ".")
+
+def shield_sets(runes):
+    """Completed Shield sets of a finished build (an Intangible rune completes one only when it is the sole broken set)."""
+    c = Counter(r['set'] for r in runes); sid = SETID['shield']
+    n = np.array([c.get(INTANG, 0)]); cnt = {k: np.array([v]) for k, v in c.items()}
+    return c.get(sid, 0) // 2 + int(c.get(sid, 0) % 2 == 1 and int(intangible_usable(cnt, n)[0]) > 0)
+
+def full_hp_plan(units, team):
+    """Sets unit.full_hp for monsters whose skill needs full HP: per wave, the enemies with a reflect passive they hit and
+    whether they need full HP there. A wave whose kill names nobody counts as theirs when their AI is sure to open with it."""
+    notes = []; waves = {}
+    for i, c in enumerate(team.get('kill_checks') or []): waves.setdefault(int(c.get('wave') or 1), []).append((i, c))
+    for u in units:
+        u.full_hp = None; sl = FULL_HP_SKILL.get(u.name); sk = u.skill(sl) if sl else None
+        if not sk or len(waves) < 2: continue
+        steps = []
+        for w in range(min(waves), max(waves) + 1):
+            hits = []; needs = False
+            for i, c in waves.get(w, []):
+                if c.get('_auto_atk') and (c.get('target') or {}).get('boss'): continue   # a list of simulated moves, not a plan on S3
+                at = c.get('attackers') or []; tg = {('defense' if k == 'def' else k): v for k, v in (c.get('target') or {}).items()}
+                mine = [a for a in at if str(a.get('unit', '')).lower() == u.name.lower()]
+                if not [a for a in at if a.get('unit')] and SURE_SKILL.get(u.name) == sl and not tg.get('boss'): mine = [{'skill': sl}]
+                for a in mine:
+                    s = u.skill(a.get('skill'))
+                    if not s or not s['mult']: continue
+                    needs = needs or s['slot'] == sl
+                    if tg.get('reflect') and tg.get('max_hp'):
+                        hits.append((s, dict(tg, def_break=bool(tg.get('def_break'))), float(tg['reflect']) / 100, (int(tg.get('count') or 1) if s.get('aoe') else 1)))
+            steps.append((w, hits, needs))
+        last = max((j for j, x in enumerate(steps) if x[2]), default=-1)
+        if not any(x[1] for x in steps[:last]): continue
+        u.full_hp = dict(skill=sl, steps=steps[:last + 1], heal=float(team.get('wave_heal', WAVE_HEAL)),
+                         shield=sum(SHIELD_SET * v.m['hp'] * int(n) for v in units if v is not u for k, n in (v.spec.get('min_sets') or {}).items() if k.lower() == 'shield')
+                                + sum(SHIELD_SET * v.m['hp'] for v in units if v is not u and [x.lower() for x in v.spec.get('two_sets') or []] == ['shield']))
+        notes.append(f"{u.name} needs full HP for S{sl} (its hit count and its AI depend on it), so its build has to win back the reflect damage: {u.full_hp['heal']:g}% of its max HP is healed per cleared wave"
+                     + (f", with {u.full_hp['shield']:,.0f} soaked by teammates' Shield sets" if u.full_hp['shield'] else ''))
+    return notes
+
+def reflect_steps(fh, damage, st, base):
+    """[(reflect loss, needs full HP)] per wave: an enemy can't reflect more than its own HP's worth of damage."""
+    out = []
+    for _, hits, needs in fh['steps']:
+        loss = 0.0
+        for s, tg, rf, n in hits:
+            loss = loss + n * np.minimum(damage(st, [s], tg=dict(base, **tg)) * (1 + DAMAGE_ROLL), float(tg['max_hp'])) * rf / (1 - rf)
+        out.append((loss, needs))
+    return out
 
 def attack_skill(u, aoe=False):
     """The skill a unit is taken to hit with when no plan names one: its sure AoE, else its strongest damaging skill."""
@@ -2470,7 +2559,8 @@ def optimise(team, acc, data, log=print):
     used_r, used_a = set(), set()
     team_sets = Counter()
     notes = []
-    pt_ = plan_targets(units, team)
+    pt_ = plan_targets(units, team); fh_ = full_hp_plan(units, team)
+    notes.extend(fh_)
     if pt_: notes.append('Damage is scored against the enemy each monster is planned to kill: ' + '; '.join(pt_) + '. Everyone else is scored against the enemy picked for the team.')
     _nib = [u.name for u in units if u.spec.get('_not_in_box')]
     if _nib: notes.append('Not in the box, built as a fresh level 40 copy with max skill-ups (monster storage, advanced storage or a base 2-3 star monster): ' + ', '.join(_nib) + '.')
@@ -3123,9 +3213,27 @@ def optimise(team, acc, data, log=print):
                         r['skill_note'] = '; '.join(bad_)
                         if r.get('chance_no_turns') is None: r['chance_no_turns'] = r['chance']
                         r['chance'] = 0.0
-            if tot is not None:
-                tot = 1.0
-                for r in res: tot *= r.get('chance', 0.0)
+        # back at full HP for the next use? (reflect damage from the final build, every finished Shield set counted)
+        for u in units:
+            fh2_ = getattr(u, 'full_hp', None); ru_ = u.result
+            if not fh2_ or not ru_ or not ru_.get('runes'): continue
+            f_, L_ = art_flat(ru_['arts']); fn_ = make_fn(u, ctx, L_, f_, ru_.get('ts') or {}, set(ru_['buffs']), 0, 10_000, relic=ru_.get('relic'))
+            st_ = ru_['stats']; H_ = float(np.ravel(st_['hp'])[0]); shl_ = sum(SHIELD_SET * v.m['hp'] * shield_sets(v.result['runes']) for v in units if v.result and v.result.get('runes'))
+            steps_ = [(float(np.ravel(l_)[0]), n_) for l_, n_ in reflect_steps(fh2_, fn_.damage, st_, ctx.target)]
+            for j_, (w_, _, needs_) in enumerate(fh2_['steps']):
+                if not needs_ or not any(l_ for l_, _ in steps_[:j_]): continue
+                miss_ = float(full_hp_walk(H_, [(l_, i_ == j_) for i_, (l_, _) in enumerate(steps_[:j_ + 1])], shl_, fh2_['heal']))
+                lost_ = sum(l_ for l_, _ in steps_[:j_])
+                info_ = dict(unit=u.name, skill=fh2_['skill'], hp=H_, reflect=lost_, shield=shl_, heal=fh2_['heal'], waves=j_, missing=miss_)
+                for r, c_ in zip(res, kc_):
+                    if int(c_.get('wave') or 1) != w_ or r.get('error') or not any(p_['unit'] == u.name and p_['skill'] == fh2_['skill'] for p_ in r['parts']): continue
+                    r['full_hp'] = info_
+                    if miss_ > 1e-9:
+                        if r.get('chance_no_turns') is None: r['chance_no_turns'] = r['chance']
+                        r['chance'] = 0.0
+        if tot is not None:
+            tot = 1.0
+            for r in res: tot *= r.get('chance', 0.0)
         # kills that rely on one skill of a unit in auto (Zan 2026-12-22: units in auto pick skills at random): the chance
         # if that unit uses each of its other damage skills there instead; reported, not counted in the rate
         for r, c_ in zip(res, kc_):
@@ -3206,6 +3314,7 @@ def optimise(team, acc, data, log=print):
                 notes.append(f"Kill check {r['name']}: the goal is {r['need_pct']:g}% of the target's max HP ({r['need']:,.0f}), not a kill. The listed hits take about {r['share']:.0%} of its HP (unlucky 1 in 100: {r['share_low']:.0%}).")
             if r.get('skill_note'):
                 notes.append(f"Kill check {r['name']}: {r['skill_note']}. The planned hit does not happen, so this kill counts as failed.")
+            if r.get('full_hp'): notes.append(f"Kill check {r['name']}: " + full_hp_text(r['full_hp']))
             if r.get('counter_after_hits'):
                 notes.append(f"Kill check {r['name']}: the target counterattacks after hit {r['counter_after_hits']} (Fend Off). This plan lands {r['hits']} hits" + (f", and the target is still alive after hit {r['counter_after_hits']} in {r['counter_chance']:.0%} of runs: expect the counterattack. Use fewer, bigger hits." if r['counter_chance'] > 0.005 else ', and it is dead before the counterattack.'))
             if r.get('worst'):
