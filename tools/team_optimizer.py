@@ -433,6 +433,9 @@ TEAM_HELP = """Team file keys (JSON):
                "wave": n, and "after_previous": true on a kill that starts when the one before it on the same wave is
                finished (a side crystal first, then the boss it left untouched). Attack bars reset each wave; a skill used in one wave is still on cooldown in the next (one tick
                less). A wave ends when its last planned kill is finished
+  weaker_skill false: turn off the second build. By default, when one monster makes a planned kill alone with the planned
+               skill but not with its other one, the team is built once more with its runes and artifacts picked for the
+               skill that fails (its own Brand counted), and kept only if every planned kill still works
   upgrade_hunt true: after the build, try every held grindstone and enchanted gem on the picked runes and list the ones that help most
                      ("grinds" = grindstones only)
                (by success rate when the team has kill_checks, else by goal score). Gems are not tried
@@ -1029,6 +1032,9 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             if v > 0: soft_[K] = ({**STYLE_KEYS, **SOFT_KEYS}[K], float(v), STYLE_LEAN if K in lean_ else STYLE_FIRM)
     fight_w_ = 0.0 if mode or getattr(unit, 'plain', False) else getattr(unit, 'fight_w', 0.0)
     sole_ = None if mode or getattr(unit, 'plain', False) or spec.get('cap') is not None else getattr(unit, 'sole_kill', None)
+    # "both" (set by weaker_skill_pass): the planned kill must also work with the monster's other skill
+    both_ = None if mode or getattr(unit, 'plain', False) else getattr(unit, 'both', None)
+    if both_: buffs = set(buffs) | set(both_['buffs']); sole_ = None
     elem_atk = b['element_atk'] / 100
     ps_ = passive_stats(m) if spec.get('passive_stats', True) and getattr(ctx, 'passive_stats_on', True) else passive_stats({})
     ps_['acc'] += getattr(ctx, 'ally_acc', {}).get(m['name'], 0)
@@ -1308,6 +1314,28 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         cr = (st['cr'] / 2 if utg_.get('cr_halved') else st['cr']) + (utg_.get('cr_bonus') or 0) + 30 * ('cr_up' in buffs) + SKILL_CRIT.get(s.get('c2u'), {}).get('cr', 0) + adv
         return np.clip(cr / 100, 0, 1) * (0.5 if adv < 0 else 1.0)
 
+    def kill_value(st, sk, need, avg):
+        """Score of a hit that has to kill alone: average damage until a full-crit hit reaches `need`, then the chance that it does."""
+        co_ = bool(spec.get('coop_main'))
+        pk_ = np.where(damage(st, sk, tg=stg_, hit='noncrit', coop=co_) >= need, 1.0, crit_p(st, sk[0]) ** max(1, sk[0].get('hits') or 1))
+        return np.where(damage(st, sk, tg=stg_, hit='crit', coop=co_) >= need, need * (1 + pk_) + 0.01 * avg, np.minimum(avg, need))
+
+    def own_brand_p(st, s):
+        """Chance that the first hit of this skill leaves its own Brand (0 for skills that don't roll it on every hit)."""
+        if s.get('c2u') not in PER_HIT_BRAND or max(1, s.get('hits') or 1) < 2 or stg_.get('brand'): return 0.0
+        rate = min(100.0, max([e[1] for e in s['eff'] if e[0] == DEBUFF_EFFECT['brand']] or [0]) + skill_ups(s)[1]) / 100
+        acc_ = st['acc'] + arts_L.get({1: 407, 2: 408, 3: 409}.get(s['slot'], 0), 0)
+        return rate * (1 - np.maximum(0.15, (float(stg_.get('res', KILL_DEFAULT_RES)) - acc_) / 100))
+
+    def own_brand_value(st, s, need, avg):
+        """kill_value for a skill that can leave Brand with its first hit: the hits after it then deal the Brand damage."""
+        v = kill_value(st, [s], need, avg); nh = max(1, s.get('hits') or 1); p_ = own_brand_p(st, s)
+        if not np.any(p_): return v
+        hc_ = damage(st, [s], tg=stg_, hit='crit'); hb_ = (hc_ + (nh - 1) * damage(st, [s], tg=dict(stg_, brand=True), hit='crit')) / nh
+        pk_ = crit_p(st, s) ** nh
+        vb_ = np.where(hb_ >= need, need * (1 + pk_) + 0.01 * avg, np.minimum(avg * hb_ / np.maximum(1, hc_), need))
+        return (1 - p_) * v + p_ * np.maximum(v, vb_)
+
     def fn(V, counts, nint, S, detail=False):
         st, ok = stats(V, counts, nint)
         if detail: return st
@@ -1327,13 +1355,16 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             sc = st['spd'] * 1e7 + ehp(st) / 10 * (1 + fight_w_) ** st['fight']
         elif goal == 'damage':
             sc = damage(st, dsk, tg=stg_, coop=bool(spec.get('coop_main')))
+            if both_:
+                # the planned skill has to kill and counts double, so it is never given up for the other one; past its kill only
+                # the other skill's damage is worth anything
+                need_ = both_['hp'] * (1 + DAMAGE_ROLL); alt_ = [unit.skill(both_['skill'])]
+                if getattr(fn, 'partial', False): sc = 2 * sc + damage(st, alt_, tg=stg_) * (1 + own_brand_p(st, alt_[0]))   # a Brand that lands is worth up to a whole kill
+                else: sc = 2 * kill_value(st, dsk, need_, sc) + own_brand_value(st, alt_[0], need_, damage(st, alt_, tg=stg_))
             if sole_ and dsk and not getattr(fn, 'partial', False):
                 # the only monster on its planned kill: once a full-crit hit kills even on a low roll, the chance that it does
                 # counts, not extra average damage (it gave up Julie's CRIT Rate for CRIT DMG she did not need)
-                s_ = dsk[0]; need_ = sole_ * (1 + DAMAGE_ROLL)
-                hc_ = damage(st, dsk, tg=stg_, hit='crit', coop=bool(spec.get('coop_main')))
-                pk_ = np.where(damage(st, dsk, tg=stg_, hit='noncrit', coop=bool(spec.get('coop_main'))) >= need_, 1.0, crit_p(st, s_) ** max(1, s_.get('hits') or 1))
-                sc = np.where(hc_ >= need_, need_ * (1 + pk_) + 0.01 * sc, np.minimum(sc, need_))
+                sc = kill_value(st, dsk, sole_ * (1 + DAMAGE_ROLL), sc)
             if cap is not None: sc = np.minimum(sc, cap) + 0.01 * np.maximum(0, sc - cap)
             for sk_, w_, tg_, co_ in extras: sc = sc + w_ * damage(st, [sk_], tg=tg_, coop=co_)
         elif goal == 'bruiser':
@@ -1364,13 +1395,13 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
                'bruiser': [HP, HPP, ATK, ATKP, DEF, DEFP, SPD, CR, CD], 'tank': [HP, HPP, DEF, DEFP, SPD]}[goal]
     if goal == 'damage':
         scal = set()
-        for s in dsk + [e[0] for e in extras]: scal |= set(re.findall(r'\{([^}]+)\}', s['mult']))
+        for s in dsk + [e[0] for e in extras] + ([unit.skill(both_['skill'])] if both_ else []): scal |= set(re.findall(r'\{([^}]+)\}', s['mult']))
         d = [ATK, ATKP, CR, CD, SPD]
         if 'MAX HP' in scal: d += [HP, HPP]
         if 'DEF' in scal: d += [DEF, DEFP]
         fn.dims = d
     if goal in ('damage', 'bruiser'):   # crit stats count only where they do something
-        scored = dsk + [e[0] for e in extras]
+        scored = dsk + [e[0] for e in extras] + ([unit.skill(both_['skill'])] if both_ else [])
         drop = set()
         if scored and not unit.needs_cr(scored): drop.add(CR)
         if unit.crit == 'never' or (scored and not unit.uses_cd(scored)): drop |= {CR, CD}
@@ -1381,6 +1412,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         fn.dims = fn.dims + {'CR': [CR], 'CD': [CD], 'RES': [IDX[STID['RES']]], 'ACC': [IDX[STID['ACC']]], 'HP+': [HP, HPP], 'SPD+': [SPD], 'HP': [HP, HPP],
                               'DEF': [DEF, DEFP], 'DEF+': [DEF, DEFP], 'ATK': [ATK, ATKP], 'ATK+': [ATK, ATKP], 'SPD': [SPD]}[k_]
     if getattr(unit, 'full_hp', None): fn.dims = fn.dims + [HP, HPP]
+    if both_ and unit.skill(both_['skill']).get('c2u') in PER_HIT_BRAND: fn.dims = fn.dims + [ACC]   # its Brand has to land
     fn.dims = list(dict.fromkeys(fn.dims))
     fn.soft = soft_
     if floors:
@@ -1896,6 +1928,8 @@ def plan_targets(units, team):
                 and bool(tg.get('max_hp')) and not any(tg.get(k) for k in ('revive_pct', 'shield_pct', 'steel_will_buffs', 'barrier_hits')))
     notes = []
     for u in units:
+        if u.spec.get('_both'):   # second build of weaker_skill_pass
+            u.both = u.spec['_both']; u.own_target = dict(u.both['target']); u.spec = dict(u.spec, skill=u.both['main']); continue
         own = u.spec.get('target')
         if own:
             u.own_target = {('defense' if k == 'def' else k): v for k, v in own.items() if v is not None or k == 'element'}
@@ -2157,6 +2191,24 @@ def time_buffs(units, checks, moves_of):
                     a_.setdefault('_drop', []).append(b_)
                     a_.setdefault('_drop_why', []).append(f"{BUFF_NAME[b_]} is not up for {au_.name}'s hit at move {hit_}: " + (f"it is first given at move {first_}" + (', and has run out by then' if first_ < hit_ else '') if first_ else f"{' / '.join(sorted({g_.name for g_, _, _ in givers_}))} does not give it within the simulated moves"))
 
+# Skills whose Brand rolls on every hit by the skill text ("each hit ... Branding"), with the number of hits that can leave it:
+# the hits after the one that lands it deal the Brand damage, so such a skill can kill on its own Brand (Zan 2026-12-24: Agrius S2)
+PER_HIT_BRAND = {**dict.fromkeys((2201, 2202, 2203, 2204, 2205, 2216, 2217, 2218, 2219, 2220, 6513, 11206, 11208, 11209, 11222, 15107, 15109,
+                                  17411, 17911, 3457, 14012, 14512, 23407, 23408, 23409, 18301, 18302, 18303, 18304, 18305,
+                                  20106, 20109, 20706, 20709), 3),
+                 **dict.fromkeys((10706, 10707, 10709, 6158), 2), 2212: 5, 7215: 4}
+
+def fill_own_brand(byname, ctx, c):
+    """A planned hit whose skill rolls Brand on each of its hits gets that Brand as a debuff, unless the plan sets Brand itself (true or false)."""
+    tg = c.get('target') or {}
+    if tg.get('brand') is not None or ctx.target.get('brand') or any(d.get('effect') == 'brand' for d in c.get('debuffs') or []): return c
+    add = []
+    for a in c.get('attackers') or []:
+        u = byname.get(str(a.get('unit', '')).lower()); s = u.skill(a.get('skill')) if u else None
+        if s and s.get('c2u') in PER_HIT_BRAND and (u.name, s['slot']) not in [(x['unit'], x['skill']) for x in add]:
+            add.append({"unit": u.name, "skill": s['slot'], "effect": "brand", "_own": True})
+    return dict(c, debuffs=list(c.get('debuffs') or []) + add) if add else c
+
 def fill_def_break(units, ctx, checks, plan=None):
     """Planned kills that name no DEF break source (Zan 2026-12-22). With "DEF break on enemy" left automatic (target
     def_break unset), every built teammate that can break DEF is filled in as a source, so the break counts only as often
@@ -2239,6 +2291,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             w_ = min(rs_, key=lambda x: x[1]['chance'])[1]
             if not w_.get('error'): w_['mixes'] = [dict(skills=t_, chance=r_['chance'], expected=r_.get('expected', 0)) for t_, r_ in rs_]
             out.append(w_); total *= w_['chance']; continue
+        c = fill_own_brand(byname, ctx, c)
         tg = dict(ctx.target, **{('defense' if k == 'def' else k): v for k, v in (c.get('target') or {}).items()})
         if tg.get('def_break') is None: tg['def_break'] = ctx.target.get('def_break')
         # Sacreon phases 2 and 3 (Unity of Sacreon): the Guardian turns to the element that beats our top damage dealer. The
@@ -2321,15 +2374,16 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             # damage; applied to every multi-hit skill's own debuff, my generalisation). perhit maps the attacker position
             # of each swing of the source to its per-hit landing matrix, so every swing (the first, a team-up) gets it mid-swing.
             nh_ = max(1, s.get('hits') or 1); pk_ = (u.name.lower(), s['slot'], eff)
-            per_hit_ = nh_ > 1 and not late and not any(e[0] == DEBUFF_EFFECT[eff] for e in s['eff']) and d.get('rate') is None
+            each_ = min(nh_, PER_HIT_BRAND.get(s.get('c2u'), 0)) if eff == 'brand' else 0   # its text rolls on each of these hits
+            per_hit_ = nh_ > 1 and not late and (each_ > 0 or not any(e[0] == DEBUFF_EFFECT[eff] for e in s['eff'])) and d.get('rate') is None
             once_ = nh_ > 1 and not late and not per_hit_
             p_hit_ = p
             def mat_():
-                if per_hit_: return rng.random((samples, nh_)) < p_hit_
+                if per_hit_: return (rng.random((samples, nh_)) < p_hit_) & (np.arange(nh_) < (each_ or nh_))
                 M_ = np.zeros((samples, nh_), bool); M_[:, 0] = rng.random(samples) < p_hit_; return M_
             if per_hit_ or once_:
                 D_ = mat_(); dr0_ = D_.any(1)
-                if per_hit_: p = 1 - (1 - p) ** nh_
+                if per_hit_: p = 1 - (1 - p) ** (each_ or nh_)
             else: dr0_ = rng.random(samples) < p
             draws.append((eff, set(d['_hits']) if d.get('_hits') is not None else frm or 0, dr0_))
             # every LATER swing of the same source in this kill rolls again (Zan 2026-12-23: Shaina breaks on her own S1 and
@@ -2357,7 +2411,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                 dr0_ = dr0_ | drx_
             p_each = p; p = float(dr0_.mean()) if extra_ else p
             debs.append(dict(unit=u.name, skill=s['slot'], skill_name=s['name'], effect=eff, rate=rate, rate_known=known, acc=acc,
-                             resist=resist, glance_chance=pg, needs_crit=pcr_ if tg.get('debuff_needs_crit') and s['mult'] else None, chance=p, chance_each=p_each, swings=1 + len(extra_), late=late, from_hit=(frm or 0) + 1, auto=bool(d.get('_auto')), any_skill=bool(d.get('_any')),
+                             resist=resist, glance_chance=pg, needs_crit=pcr_ if tg.get('debuff_needs_crit') and s['mult'] else None, chance=p, chance_each=p_each, swings=1 + len(extra_), late=late, from_hit=(frm or 0) + 1, auto=bool(d.get('_auto')), own=bool(d.get('_own')), any_skill=bool(d.get('_any')),
                              order_assumed=bool(d.get('_from') is None and not d.get('_late') and d.get('_hits') is None and (u.name.lower(), s['slot']) not in atl_ and (u.name.lower(), s['slot']) not in wl_)))
         for ai_, a in enumerate([] if err else c.get('attackers') or []):
             for eff_ in seen:
@@ -2625,7 +2679,58 @@ def with_standing(team):
     team['_standing'] = got
     return team
 
+def weaker_skill_pass(team, first, acc, data, log=print):
+    """Second build for a monster whose own planned kill works with one skill and fails with the other (Zan 2026-12-24, Agrius on
+    the Steel Fortress boss: auto may use either, so runes and artifacts belong to the skill that fails). The team is built again
+    with that monster scored on both skills: the planned one must still kill, and the other one takes everything beyond that.
+    Kept only when every planned kill is as sure as before (or 99%+), nobody loses their build and the weaker skill kills more
+    often, or as often with at least 1% more damage. Returns the result to use, with what happened in ctx.weaker_skill. Team "weaker_skill": false turns it off."""
+    units, ctx, check, notes = first
+    kr = getattr(ctx, 'kill_results', None)
+    if not kr or team.get('weaker_skill', True) is False or team.get('_build_only'): return first
+    todo = {}
+    for r in kr[0]:
+        for q in r.get('relies_on') or []:
+            i = next((i for i, u in enumerate(units) if u.name == q['unit']), None)
+            if i is None or not q['alone'] or r['chance'] < 0.99 or q['chance'] >= 0.99: continue
+            sp = team['units'][i]; u = units[i]
+            if u.goal != 'damage' or u.locked or any(sp.get(k) is not None for k in ('use_runes', 'cap', 'extra_skills')): continue
+            if i not in todo or q['low'] / q['need'] < todo[i][1]['low'] / todo[i][1]['need']: todo[i] = (r, q)
+    if not todo: return first
+    t2 = dict(team, units=[dict(s) for s in team['units']])
+    for i, (r, q) in todo.items():
+        # its first hit lands before the boss passives that answer an attack (Steel Will's shield and buffs)
+        tg = {('defense' if k == 'def' else k): v for k, v in r['target'].items() if not str(k).startswith('_') and k not in ('steel_will_buffs', 'shield_pct')}
+        t2['units'][i]['_both'] = dict(main=q['skill'], skill=q['alt'], hp=float(q['need']), buffs=q['buffs'], target=tg)
+        log(f"{q['unit']}: S{q['skill']} makes {r['name']}, S{q['alt']} does not: building again for S{q['alt']}")
+    try: second = _optimise(t2, acc, data, log=log)
+    except SystemExit: return first
+    res2 = {r['name']: r for r in (getattr(second[1], 'kill_results', None) or ([], None))[0]}
+    ok = all(u2.result for u, u2 in zip(units, second[0]) if u.result) and all(
+        r['name'] in res2 and not res2[r['name']].get('error') and res2[r['name']]['chance'] >= min(0.99, r['chance'] - 0.002) for r in kr[0] if not r.get('error'))
+    info = []
+    for i, (r, q) in todo.items():
+        q2 = next((x for x in res2.get(r['name'], {}).get('relies_on') or [] if x['unit'] == q['unit']), None)
+        info.append(dict(unit=q['unit'], check=r['name'], skill=q['skill'], alt=q['alt'], need=q['need'], before=q['low'], after=q2['low'] if q2 else None, chance_before=q['chance'], chance=q2['chance'] if q2 else 1.0))
+    better = lambda x: x['after'] is None or x['chance'] > x['chance_before'] + 0.01 or (x['chance'] >= x['chance_before'] - 0.005 and x['after'] > x['before'] * 1.01)
+    ok = ok and any(better(x) for x in info) and all(better(x) or (x['after'] >= x['before'] and x['chance'] >= x['chance_before'] - 0.005) for x in info)
+    out = second if ok else first
+    for x in info:
+        x['kept'] = ok
+        head = f"Built for the weaker skill: {x['unit']} makes {x['check']} with S{x['skill']} but not with S{x['alt']}, and auto may use either. "
+        if not ok: x['text'] = head + f"No build from your runes does better with S{x['alt']} ({x['chance_before']:.0%} of the time, unlucky 1 in 100: {x['before']:,.0f} against {x['need']:,.0f} HP) while every planned kill still works, so the first build stands."
+        elif x['after'] is None: x['text'] = head + f"The runes and artifacts were picked again for S{x['alt']}, and now both skills kill."
+        else: x['text'] = head + f"The runes and artifacts were picked again for S{x['alt']}, with S{x['skill']} still killing: S{x['alt']} went from {x['chance_before']:.0%} to {x['chance']:.0%} (unlucky 1 in 100: {x['before']:,.0f} to {x['after']:,.0f} against {x['need']:,.0f} HP)."
+        out[3].append(x['text'])
+    out[1].weaker_skill = info
+    return out
+
 def optimise(team, acc, data, log=print):
+    """Builds the team (see _optimise), then once more when a planned kill hangs on which skill a monster uses."""
+    team = json.loads(json.dumps(team))
+    return weaker_skill_pass(team, _optimise(json.loads(json.dumps(team)), acc, data, log=log), acc, data, log=log)
+
+def _optimise(team, acc, data, log=print):
     apply_settings(team.get('settings'))
     team = with_standing(team)
     tiers_ = {str(x.get('name', '')).lower(): x for x in team.get('speed_tiers') or []}
@@ -3122,7 +3227,7 @@ def optimise(team, acc, data, log=print):
     # The Fight bonus and the safe-kill score only choose the runes. From here on a score is the build's own damage or bulk.
     for u in units if only is None else ():
         r = u.result
-        if not r or not r.get('runes') or not (getattr(u, 'fight_w', 0) or getattr(u, 'sole_kill', None)): continue
+        if not r or not r.get('runes') or not (getattr(u, 'fight_w', 0) or getattr(u, 'sole_kill', None) or getattr(u, 'both', None)): continue
         u.plain = True
         r['score'] = build_stats(u, r['runes'], r['arts'], r.get('relic'), set(r['buffs']), ts=r.get('ts'))[4]
         for a_ in r.get('alts') or []: a_['score'] = build_stats(u, a_['runes'], r['arts'], r.get('relic'), set(r['buffs']), ts=r.get('ts'))[4]
@@ -3410,18 +3515,30 @@ def optimise(team, acc, data, log=print):
             rel_ = []
             for j_, a_ in enumerate(c_.get('attackers') or []):
                 au_ = byname.get(str(a_.get('unit', '')).lower())
-                if not au_ or not a_.get('skill') or (a_['skill'] == 1 and not seq_) or SURE_SKILL.get(au_.name) == a_['skill'] or moves_twice(au_): continue
+                if not au_ or not a_.get('skill') or (a_['skill'] == 1 and not seq_ and len(c_['attackers']) > 1) or SURE_SKILL.get(au_.name) == a_['skill'] or moves_twice(au_): continue
                 alts_ = []
                 for s_ in au_.dmg_skills:
                     if s_['slot'] == a_['skill']: continue
                     c2_ = json.loads(json.dumps(c_)); c2_['attackers'][j_]['skill'] = s_['slot']; c2_.pop('_worst_pass', None)
                     try: r2_ = kill_checks(units, ctx, [c2_], max(2000, KILL_SAMPLES // 4))[0][0]
                     except Exception: continue
-                    if not r2_.get('error'): alts_.append((s_['slot'], r2_['chance']))
+                    if not r2_.get('error'): alts_.append((s_['slot'], r2_['chance'], r2_['low'], r2_['need']))
                 if alts_:
                     w_ = min(alts_, key=lambda x: x[1])
-                    if w_[1] < r['chance'] - 0.01: rel_.append(dict(unit=au_.name, skill=a_['skill'], alt=w_[0], chance=w_[1]))
+                    if w_[1] < r['chance'] - 0.01: rel_.append(dict(unit=au_.name, skill=a_['skill'], alt=w_[0], chance=w_[1], low=w_[2], need=w_[3], alone=len(c_['attackers']) == 1, buffs=sorted((set(au_.result['buffs']) | set(a_.get('_add') or ())) - set(a_.get('_drop') or ()))))
             if rel_: r['relies_on'] = rel_
+        # a passive that ignores DEF by the speed lead over a boss (Agrius): say so when the build falls just short of all of it
+        for r, c_ in zip(res, kc_):
+            if r.get('error') or not r['target'].get('boss'): continue
+            for a_ in c_.get('attackers') or []:
+                au_ = byname.get(str(a_.get('unit', '')).lower())
+                rule_ = next((IGNORE_DEF_RULES[p_['name']] for p_ in au_.passives if IGNORE_DEF_RULES.get(p_['name'], ('',))[0] == 'boss_spd'), None) if au_ and au_.result and au_.result.get('arts') is not None else None
+                if not rule_ or any(q_['unit'] == au_.name for q_ in r.get('def_ignored') or []): continue
+                bf_ = (set(au_.result['buffs']) | set(a_.get('_add') or ())) - set(a_.get('_drop') or ())
+                m_ = buff_mult(30, art_flat(au_.result['arts'])[1].get(206, 0), ctx.buff_effect.get('spd', 0)) if 'spd_up' in bf_ else 1
+                want_ = float(r['target'].get('spd') or 175) * (0.7 if r['target'].get('slow') else 1) + rule_[1]
+                sh_ = 1 - (want_ - au_.result['spd'] * m_) / rule_[1]
+                if 0.5 < sh_ < 1 - 1e-9: r.setdefault('def_ignored', []).append(dict(unit=au_.name, share=sh_, more=math.ceil(want_ / m_ - 1e-9) - au_.result['spd']))
         # a kill that reads short: would it pass if a listed unit used another of its damage skills there? (Zan 2026-12-24:
         # a tester's Zaiross read 0% while it never failed; units in auto pick skills at random, and Julie favours S2 there.)
         # Reported, not counted in the rate: the other skill may be on cooldown, and auto may not pick it.
@@ -3520,7 +3637,9 @@ def optimise(team, acc, data, log=print):
             if r.get('mixes'):
                 r['mix_note'] = mix_text(r); notes.append(f"Kill check {r['name']}: {r['mix_note']}")
             for q_ in r.get('relies_on') or []:
-                notes.append(f"Kill check {r['name']}: relies on {q_['unit']} using S{q_['skill']}. Units in auto pick skills at random; with S{q_['alt']} there instead it happens {q_['chance']:.1%} of the time.")
+                notes.append(f"Kill check {r['name']}: relies on {q_['unit']} using S{q_['skill']}. Units in auto pick skills at random; with S{q_['alt']} there instead it happens {q_['chance']:.1%} of the time (unlucky 1 in 100: {q_['low']:,.0f} against {q_['need']:,.0f} HP).")
+            for q_ in r.get('def_ignored') or []:
+                notes.append(f"Kill check {r['name']}: TOO SLOW TO IGNORE ALL DEF: {q_['unit']} ignores {q_['share']:.1%} of this boss's DEF. The rest needs about {q_['more']} more combat speed (or a higher SPD increasing effect), and the last few percent matter a lot for damage.")
             for p_ in r['parts']:
                 for w_ in p_.get('buffs_missing') or []: notes.append(f"Kill check {r['name']}: {w_}, so it is NOT counted.")
             notes.append(f"Kill check {r['name']}: {who} deal about {r['expected']:,.0f} (unlucky 1 in 100: {r['low']:,.0f}) against {r['need']:,.0f} HP: happens {r['chance']:.1%} of the time" + (f". Turn order: {r['turn_note']}" + (' (counted as a failed run)' if r.get('chance_no_turns') is not None else '') if r.get('turn_note') else ''))
@@ -3972,7 +4091,7 @@ def optimise_decks(team, acc, data, log=print):
     for name, dt in decks:
         oth_r = set().union(*[v[0] for k, v in held.items() if k != name]) if held else set()
         oth_a = set().union(*[v[1] for k, v in held.items() if k != name]) if held else set()
-        dt = dict(dt); dt['exclude_runes'] = sorted(used_r | oth_r); dt['exclude_artifacts'] = sorted(used_a | oth_a)
+        dt = dict(dt, weaker_skill=False); dt['exclude_runes'] = sorted(used_r | oth_r); dt['exclude_artifacts'] = sorted(used_a | oth_a)
         log(f'--- {name} ---')
         units, ctx, check, notes = optimise(dt, acc, data, log=log)
         for u in units:
