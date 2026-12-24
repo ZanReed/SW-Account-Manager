@@ -87,6 +87,21 @@ const late = await page.evaluate(() => { const keep = JSON.stringify(state); con
   Object.assign(state, JSON.parse(keep)); render(); return out; });
 check('page: a skill left short of max and a kill in order reach the team file', !late.first && !late.was[1] && !late.now[0] && late.now[1] && late.lv[0] && late.lv[0][2] === 2 && late.lv[1] === null && late.txt[0] === 'Skill levels: S2 at level 2', JSON.stringify(late));
 
+// a logged team whose monster has another awakening than the player's: warn, and offer the same team logged with theirs (made-up logs)
+const awk = await page.evaluate(() => { const keep = JSON.stringify(state), own = OWNED.slice(), had = LOGGED["Punisher's Crypt"];
+  const box = (...ids) => OWNED.splice(0, OWNED.length, ...ids.map(id => ({ mid: id, name: DATA[id].name, element: DATA[id].element, awaken: DATA[id].awaken, label: DATA[id].name })));
+  const u = (id, spd) => ({ n: DATA[id].name, el: DATA[id].element, id: +id, spd, b: DATA[id].spd, sets: '', cr: 0, cd: 0, acc: 0, res: 0, atk: 0, hp: 0, df: 0 });
+  const t = (...units) => ({ units, runs: 10, ok: 1, secs: 20, by: '', label: '' }), note = () => $('savenote').textContent, btn = () => $('loggedswap');
+  setMode('cairos'); state.dungeon = "Punisher's Crypt"; box('13911', '10632');
+  LOGGED["Punisher's Crypt"] = [t(u('10612', 60), u('13911', 50)), t(u('13911', 80), u('10632', 60))];
+  loadLogged(0); const r = { warned: /^Check the move order: Sieq was logged first-awakened and yours is second-awakened/.test(note()), first: state.order.join(), offer: !!btn() };
+  if (btn()) btn().click(); Object.assign(r, { second: state.order.join(), quiet: !/Check the move order/.test(note()) && !btn() });
+  LOGGED["Punisher's Crypt"].pop(); loadLogged(0); r.alone = /No logged team here has the same monsters/.test(note()) && !btn();
+  box('13911', '10612'); loadLogged(0); r.same = !/Check the move order/.test(note());
+  if (had) LOGGED["Punisher's Crypt"] = had; else delete LOGGED["Punisher's Crypt"];
+  OWNED.splice(0, OWNED.length, ...own); $('savenote').textContent = ''; Object.assign(state, JSON.parse(keep)); render(); return r; });
+check('page: a logged team with another awakening warns about its move order', awk.warned && awk.first === 'Sieq,Julie' && awk.offer && awk.second === 'Julie,Sieq' && awk.quiet && awk.alone && awk.same, JSON.stringify(awk));
+
 await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.click('#run');
 await page.waitForTimeout(500);

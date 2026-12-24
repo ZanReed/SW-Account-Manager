@@ -641,7 +641,20 @@ function loggedFloors(u) {
   if (n('Shield') && !(u.two || []).length && enemies().some(e => (e.p || {}).reflect)) { u.two = ['Shield']; out.push('a Shield set'); }
   return out.join(', ');
 }
-function loadLogged(i) { const t = loggedList()[i]; if (!t) return; const units = [], missing = [];
+// A logged monster with another awakening than the player's (2A Sieq for 1A Sieq, Bernard) starts with other cooldowns, and teams
+// logged with each version use different move orders: with 1A Sieq the buffer goes before Julie, with 2A Sieq after (2026-12-24).
+// The logs don't show skill-ups, and maxed cooldowns can be the same, so this only warns: it does not change the order itself.
+function awakenDiffs(units) {
+  const out = [], tag = m => (m.awaken === 2 ? 'second' : m.awaken === 1 ? 'first' : 'un') + '-awakened';
+  for (const u of units) { const a = DATA[u.logged.id], b = DATA[u.mid]; if (!a || !b || u.twin || a.name !== b.name || a.awaken === b.awaken) continue;
+    const cd = a.skills.filter(k => !k.passive).map(k => [k, b.skills.find(x => x.slot === k.slot && !x.passive)]).filter(([x, y]) => y && (+x.cd || 0) !== (+y.cd || 0)).map(([x, y]) => `skill ${x.slot} cooldown ${+y.cd || 1} instead of ${+x.cd || 1}`);
+    if (cd.length) out.push(`${u.name} was logged ${tag(a)} and yours is ${tag(b)} (${cd.join(', ')} before skill-ups)`); }
+  return out;
+}
+// the best logged team with the same monsters, in the awakenings the player has
+function sameTeamLogged(i, units) { const list = loggedList(), ids = units.map(u => String(u.mid)).sort().join();
+  return list.findIndex((t, j) => j !== i && t.units.length === units.length && t.units.map(x => { const o = ownedFor(x); return o && (o.twin || String(o.mid) === String(x.id)) ? String(o.mid) : '-'; }).sort().join() === ids); }
+function loadLogged(i) { i = +i; const t = loggedList()[i]; if (!t) return; const units = [], missing = [];
   for (const x of t.units) { const o = ownedFor(x); if (!o || (o.twin && (units.some(u => u.name === o.name) || t.units.some(y => y !== x && y.n === o.name)))) { missing.push(x.n); continue; } const m = DATA[o.mid], hasDmg = m.skills.some(k => !k.passive && k.mult);
     units.push({ key: o.name, mid: o.mid, name: o.name, element: o.element, awaken: o.awaken, goal: m.archetype === 'Attack' && hasDmg ? 'damage' : m.archetype === 'Support' ? 'tank' : hasDmg ? 'bruiser' : 'tank', logged: x, ...(o.twin ? { twin: o.twin } : {}), ...(o.notBox ? { notBox: o.notBox } : {}) }); }
   state.units = units; state.order = []; state.example = false; state.view = 'plus'; state.kills = []; state.leader = units.length && units[0].name === t.units[0].n ? units[0].name : '';
@@ -655,6 +668,10 @@ function loadLogged(i) { const t = loggedList()[i]; if (!t) return; const units 
   state.kills = killsPerWave();
   $('savenote').className = missing.length ? 'err' : 'mut';
   $('savenote').textContent = `Loaded the logged team (${t.secs ? t.secs.toFixed(1) + ' seconds on average' : 'no time logged'}, ${t.runs} runs). Each monster's speed minimum is the logged + speed, the move order is the logged one (${state.order.join(', ')})${oldGap > 0 && units.length > 1 ? `, the speed gap is now 0 (was ${oldGap}): teammates with the same speed move in the order of their team slots, which you pick` : ''}, and the stats are shown in the + view. ${copied.length ? `The uploader's stats are copied as minimums where they matter (if your runes can't meet them all, the closest build is used and the result says what is short): ${copied.join('; ')}. ` : ''}${units.some(u => u.twin) ? `Same monster under another name: ${units.filter(u => u.twin).map(u => `${u.name} for ${u.twin}`).join(', ')}. ` : ''}${units.some(u => u.notBox) ? `Built as fresh copies because they are not in your box: ${units.filter(u => u.notBox).map(u => `${u.name} (${u.notBox === 'storage' ? 'in monster storage' : 'base 2-3 star, easy to get'})`).join(', ')}. ` : ''}Goals are first guesses: check them. ${state.kills.length ? `A planned kill is filled in for the toughest enemy of each wave. Leave "Hit by" empty to use the simulated turn order, or pick who hits it.` : 'Add the planned kills.'}` + (missing.length ? ` You do not own: ${missing.join(', ')}. The team will not work as logged without them.` : '');
+  const diff = missing.length ? [] : awakenDiffs(units);
+  if (diff.length) { const j = sameTeamLogged(i, units), o = loggedList()[j]; $('savenote').className = 'err';
+    $('savenote').prepend(el('span', { text: `Check the move order: ${diff.join('; ')}. The logged order was made for that version and may not fit yours. ` + (o ? `The same team was also logged with your version (${o.secs ? o.secs.toFixed(1) + ' seconds, ' : ''}${o.runs} runs). ` : 'No logged team here has the same monsters in your version, so check the simulated turn order in the result. ') }),
+      ...(o ? [el('button', { type: 'button', class: 'chip', id: 'loggedswap', text: 'Load that team instead', on: { click: () => loadLogged(j) } }), ' '] : [])); }
   render(); }
 /* ---------- rune review settings: three layers (strictness, main settings, every number) ---------- */
 const REVSET = /*REVSETTINGS*/{};
