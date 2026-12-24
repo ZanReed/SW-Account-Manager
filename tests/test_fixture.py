@@ -360,5 +360,36 @@ def late_(chance_=1.0, sk_=plain_, auto_=True, still_=1.0, spd3_=170):
 check('late finisher: named, with who it waits for', late_() == dict(unit='Finisher', skill=1, move=3, after='Opener', idle=['Third'], could=2), str(late_()))
 check('late finisher: silent when the one between is needed, speeds the team up, or the kill is not sure', [late_(still_=0.5), late_(sk_=push_), late_(chance_=0.9), late_(auto_=False), late_(spd3_=178)] == [None] * 5)
 
+# a skill left one skill-up short, a buff that goes to the one ally whose bar is filled, and a kill that starts after another one
+# (Zan 2026-12-24, Steel Fortress: Teon's late S2 fills Agrius after he has killed the side crystal, then he hits the untouched boss)
+def crystal_first_(after_=True, lv_={"2": 2}):
+    base_ = json.loads(json.dumps(next(c_ for c_ in D['unit_list'] if len(c_['runes']) == 6 and all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in c_['runes'])))); Dx = json.loads(json.dumps(D)); four_ = []
+    for i_, m_ in enumerate((14513, 10914, 11533, 34112)):   # Teshar, Teon, Bernard, Agrius
+        c_ = json.loads(json.dumps(base_)); c_['unit_id'] += 10**6 * (i_ + 1); c_['unit_master_id'] = m_; c_['artifacts'] = []
+        for r_ in c_['runes']: r_['rune_id'] += 10**9 * (i_ + 1); r_['occupied_id'] = c_['unit_id']
+        four_.append(c_)
+    Dx['unit_list'] += four_; names_ = [DATA[str(c_['unit_master_id'])]['name'] for c_ in four_]
+    foe_ = {"def": 1500, "max_hp": 1, "element": "Wind", "boss": True, "def_break": False}
+    t_ = {"content": "dungeon", "pool": "all", "units": [{"name": n_, "awaken": DATA[str(c_['unit_master_id'])]['awaken'], "unit_id": c_['unit_id'], "goal": "damage", "use_runes": [r_['rune_id'] for r_ in c_['runes']]} for n_, c_ in zip(names_, four_)],
+          "turn_sim": {"enemies": [{"name": "Boss", "spd": 20}]},
+          "kill_checks": [{"name": "crystal", "target": foe_, "attackers": [{"unit": names_[3], "skill": 2}]}, {"name": "boss", "target": foe_, "attackers": [{"unit": names_[3], "skill": 1}], "after_previous": after_}]}
+    if lv_: t_["units"][1]["skill_levels"] = lv_
+    us_, cx_, _, _ = T.optimise(t_, T.Account(Dx), DATA, log=lambda *a: None)
+    return us_, cx_.kill_results[0]
+us_, kr_ = crystal_first_(); _, k0_ = crystal_first_(after_=False)
+check('skill levels: one skill can be left short of max', (us_[1].skill_note, T.atb_skill_effects(us_[1].skill(2))['cd'], T.atb_skill_effects(us_[1].skill(3))['cd']) == ('max except S2 2/3', 3, 5), us_[1].skill_note)
+check('kills in order: a kill set after another one uses the later moves only', kr_[1]['kill_move'] > kr_[0]['kill_move'] and k0_[1]['kill_move'] == k0_[0]['kill_move'], str([(r_['name'], r_['kill_move']) for r_ in kr_ + k0_]))
+sk_ = lambda sl_, **k_: dict(dict(slot=sl_, name='', attack=True), **k_)
+def given_(lv_):   # a filler whose S2 also gives an ATK buff
+    return [m_['given'] for m_ in T.atb_simulate({'units': [{'name': 'Filler', 'spd': 300, 'skills': [sk_(1), sk_(2, cd=lv_, fill=100, gives={'atk_up': 1})]}, {'name': 'Near', 'spd': 200, 'skills': [sk_(1)]}, {'name': 'Far', 'spd': 120, 'skills': [sk_(1)]}], 'enemies': [], 'turns': 2})]
+check('one-ally buff: goes to the ally whose bar is filled', given_(3)[0] == {'to': 'Far', 'buffs': {'atk_up': 1}} and T.atb_skill_effects(us_[1].skill(2))['gives'] == {'atk_up': 1}, str(given_(3)))
+class BU_:
+    def __init__(s_, n_): s_.name = n_; s_.result = {'buffs': set()}; s_.spec = {}; s_.skills = []; s_.passives = []
+def buffed_(own_):   # is the ATK buff counted on Far's hit after own_ more of its turns?
+    mv_ = [dict(n=1, name='Filler', side='A', skill=2, given=dict(to='Far', buffs={'atk_up': 1}))] + [dict(n=2 + i_, name='Far', side='A', skill=1) for i_ in range(own_ + 1)]
+    c_ = {'attackers': [{'unit': 'Far', 'skill': 1, '_n': 2 + own_}, {'unit': 'Near', 'skill': 1, '_n': 9}]}; mv_.append(dict(n=9, name='Near', side='A', skill=1))
+    T.time_buffs([BU_('Filler'), BU_('Near'), BU_('Far')], [c_], lambda _: mv_); return [a_.get('_add') for a_ in c_['attackers']]
+check('one-ally buff: counts on that ally only, and only while it lasts', (buffed_(0), buffed_(1)) == ([['atk_up'], None], [None, None]), str((buffed_(0), buffed_(1))))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)

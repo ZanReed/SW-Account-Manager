@@ -77,6 +77,16 @@ const grow = await page.evaluate(() => { const keep = JSON.stringify(state); con
   Object.assign(state, JSON.parse(keep)); render(); return { g, labels, buffs: (f.match(/"own_buffs":5/g) || []).length, debuffs: (f.match(/"enemy_debuffs":3/g) || []).length }; });
 check('page: per-buff and per-debuff monsters get their count boxes', grow.labels && grow.buffs === 1 && grow.debuffs === 1 && !grow.g[2].buff && !grow.g[2].debuff, JSON.stringify(grow));
 
+// a skill kept short of max, and a boss that starts after the side crystal is dead, both reach the team file
+const late = await page.evaluate(() => { const keep = JSON.stringify(state); const id = n => +Object.keys(DATA).find(i => DATA[i].name === n && DATA[i].awaken);
+  Object.assign(state, { mode: 'cairos', dungeon: 'Steel Fortress', stage: 'Abyss Hard', enemy: '' });
+  state.units = ['Teon', 'Agrius'].map(n => Object.assign({}, state.units[0], { name: n, mid: id(n), locked: false, lv: n === 'Teon' ? { 2: '2' } : {} }));
+  const en = enemies(), ix = f => String(en.findIndex(f)); state.kills = [{ ei: ix(e => /Glancing/.test(e.n)), atk: ['', '', ''] }, { ei: ix(e => e.boss && e.w === 4), atk: ['', '', ''] }]; render();
+  const first = !!document.getElementById('k0after'), box = document.getElementById('k1after'), was = killChecks().map(k => !!k.after_previous); box.click();
+  const t = teamFile(), out = { first, was, now: killChecks().map(k => !!k.after_previous), lv: t.units.map(u => u.skill_levels || null), txt: [...document.querySelectorAll('summary')].map(x => x.textContent).filter(x => /^Skill levels/.test(x)) };
+  Object.assign(state, JSON.parse(keep)); render(); return out; });
+check('page: a skill left short of max and a kill in order reach the team file', !late.first && !late.was[1] && !late.now[0] && late.now[1] && late.lv[0] && late.lv[0][2] === 2 && late.lv[1] === null && late.txt[0] === 'Skill levels: S2 at level 2', JSON.stringify(late));
+
 await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.click('#run');
 await page.waitForTimeout(500);

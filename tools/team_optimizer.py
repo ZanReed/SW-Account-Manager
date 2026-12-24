@@ -430,7 +430,8 @@ TEAM_HELP = """Team file keys (JSON):
   turn_sim     a wave (or the whole turn_sim) may say "atb_effects": false and "spd_cap": 300 (Necropolis boss 'The Time of
                the Dead': attack bar skill effects don't activate and attack speed is capped; the cap's value is not known)
   turn_sim     may also carry "waves": [{"name": "Wave 1", "enemies": [{"name", "spd"}]}, ...] with each kill check's
-               "wave": n. Attack bars reset each wave; a skill used in one wave is still on cooldown in the next (one tick
+               "wave": n, and "after_previous": true on a kill that starts when the one before it on the same wave is
+               finished (a side crystal first, then the boss it left untouched). Attack bars reset each wave; a skill used in one wave is still on cooldown in the next (one tick
                less). A wave ends when its last planned kill is finished
   upgrade_hunt true: after the build, try every held grindstone and enchanted gem on the picked runes and list the ones that help most
                      ("grinds" = grindstones only)
@@ -522,7 +523,8 @@ TEAM_HELP = """Team file keys (JSON):
     sonia_proof  RTA only. true | 3000 | {"atk_plus": 2100, "lead": 0}: keep combat DEF above 60% of an enemy Sonia's
                  unbuffed combat ATK so her Guard Crush (S2) can't ignore it (true = SONIA_PROOF_ATK; dict = her screen +ATK)
     ignore_def_vs  1800 (or {"def": 1800}): Sonia side, an ATK floor so Guard Crush ignores DEF up to that target DEF
-    skill_levels "max" (default: max skill-ups) or "export" (the export's skill levels, e.g. 2A units not skilled up)
+    skill_levels "max" (default: max skill-ups), "export" (the export's skill levels, e.g. 2A units not skilled up) or levels by
+                 skill, e.g. {"2": 2} (skill 2 at level 2, the rest maxed: a cooldown left long on purpose)
     extra_skills damage goal: more skills scored with the main one, e.g. [{"skill": 1, "weight": 1.5, "coop": true,
                  "target": {...}}] = the S1 a unit swings when an ally's Team Up pulls it, weighted by the expected pulls
     crit         "auto" (default: skills that always crit are read from ALWAYS_CRIT) | "always" (every attack crits: CR counts
@@ -737,8 +739,12 @@ class Unit:
                                 self.m['skills'] if not s.get('passive') and s.get('c2u') in lv) + ')'
             self.m = dict(self.m, skills=[dict(s, ups=s['ups'][:max(0, lv[s['c2u']] - 1)]) if s.get('c2u') in lv else s
                                           for s in self.m['skills']])
+        elif isinstance(spec.get('skill_levels'), dict):   # {"2": 2}: these skills at that level, the rest maxed (a Teon left one skill-up short)
+            lv = {int(k): max(1, int(v)) for k, v in spec['skill_levels'].items()}
+            self.skill_note = 'max except ' + ', '.join(f"S{s['slot']} {min(lv[s['slot']], len(s['ups']) + 1)}/{len(s['ups']) + 1}" for s in self.m['skills'] if s['slot'] in lv)
+            self.m = dict(self.m, skills=[dict(s, ups=s['ups'][:lv[s['slot']] - 1]) if s['slot'] in lv else s for s in self.m['skills']])
         elif spec.get('skill_levels', 'max') != 'max':
-            sys.exit(f"{spec['name']}: skill_levels must be \"max\" or \"export\"")
+            sys.exit(f"{spec['name']}: skill_levels must be \"max\", \"export\" or levels by skill number")
         self.skills = [s for s in self.m['skills'] if not s.get('passive')]
         self.dmg_skills = [s for s in self.skills if s['mult']]
         self.passives = [s for s in self.m['skills'] if s.get('passive')]
@@ -2009,6 +2015,7 @@ def auto_attackers(units, ctx, c, moves):
     """Who kills the target of a planned kill that names nobody: the team's simulated moves on that wave, in order, until
     the kill happens in 99% of runs. On a wave skills that hit every enemy are tried first, single-target hits after."""
     byn = {u.name.lower(): u for u in units}; tgt = dict(ctx.target, **(c.get('target') or {})); boss = tgt.get('boss'); rows = []; reset = False
+    if moves is not None and c.get('_after'): moves = [m for m in moves if m['n'] > c['_after']]
     if moves is None:   # no turn order simulated: one move each, fastest first
         us = sorted([u for u in units if u.result and u.result.get('runes')], key=lambda u: -u.result['spd'])
         sk = [(u, attack_skill(u, not boss) or attack_skill(u)) for u in us]
@@ -2053,7 +2060,7 @@ def kills_of(units, checks):
 def attacker_moves(c, moves):
     """The simulated move behind each listed attacker: its own move number when it was filled in, else the unit's 1st, 2nd,
     ... turn in listed order. None when the simulated moves do not reach it."""
-    mine = [m for m in moves if m['side'] == 'A']; nth = Counter(); out = []
+    mine = [m for m in moves if m['side'] == 'A' and m['n'] > (c.get('_after') or 0)]; nth = Counter(); out = []
     for a in c.get('attackers') or []:
         k = str(a.get('unit', '')).lower()
         if a.get('_n') is not None: out.append(next((m for m in mine if m['n'] == a['_n']), None)); continue
@@ -2130,6 +2137,11 @@ def time_buffs(units, checks, moves_of):
             own_ = [m_['n'] for m_ in mv_ if m_['name'].lower() == au_.name.lower()]
             if am_ is None: continue
             hit_ = am_['n']
+            for m_ in mv_:   # a buff that went to the one ally whose bar was filled: only that ally has it, while it lasts
+                g_ = m_.get('given')
+                if not g_ or g_['to'].lower() != au_.name.lower() or m_['n'] >= hit_: continue
+                for b_, dur_ in g_['buffs'].items():
+                    if b_ not in au_.result['buffs'] and b_ not in a_.get('_add', ()) and sum(1 for o_ in own_ if m_['n'] < o_ < hit_) < dur_: a_.setdefault('_add', []).append(b_)
             for b_ in au_.result['buffs']:
                 if b_ == 'spd_up': continue      # speed is already in the simulated order; dropping it here would only add noise
                 givers_ = [(g_, s_, max([e_[2] or 2 for e_ in s_['eff'] if e_[0] in BUFF_EFF.get(b_, ()) and e_[3]] or [0])) for g_ in units if g_.result for s_ in list(g_.skills) + list(g_.passives)]
@@ -2215,11 +2227,11 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
     enemy turns and anything damage() does not model (see TEAM_HELP target)."""
     samples = int(samples or KILL_SAMPLES)
     rng = np.random.default_rng(seed); byname = {u.name.lower(): u for u in units}; out = []; total = 1.0
-    def built(name, drop=()):
+    def built(name, drop=(), add=()):
         u = byname.get(str(name or '').lower()); r = u.result if u else None
         if not r or not r.get('runes'): return None, None, None
         f, L = art_flat(r['arts'])
-        return u, make_fn(u, ctx, L, f, r.get('ts') or {}, set(r['buffs']) - set(drop), 0, 10_000, relic=r.get('relic')), L
+        return u, make_fn(u, ctx, L, f, r.get('ts') or {}, (set(r['buffs']) - set(drop)) | set(add), 0, 10_000, relic=r.get('relic')), L
     for c in checks or []:
         vs_ = skill_mixes(units, c)
         if vs_:   # a monster that moves twice uses either skill in auto: every mix is tried and the weakest one counts
@@ -2355,7 +2367,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             bb_next_[:] = False
             for e2_, f2_, dr_ in draws:
                 if e2_ == 'buff_block' and ((ai_ + 1) in f2_ if isinstance(f2_, set) else f2_ <= ai_ + 1): bb_next_[:] = bb_next_ | dr_
-            u, fn, L = built(a.get('unit'), a.get('_drop') or ())   # "_drop": team buffs not up in time (see optimise)
+            u, fn, L = built(a.get('unit'), a.get('_drop') or (), a.get('_add') or ())   # "_drop": team buffs not up in time, "_add": buffs given to this unit alone (see time_buffs)
             if not u: err = f"{a.get('unit')} has no build"; break
             s = u.skill(a.get('skill'))
             if not s or not s['mult']: err = f"{u.name} skill {a.get('skill')} deals no damage"; break
@@ -3199,6 +3211,18 @@ def optimise(team, acc, data, log=print):
     def set_auto(moves_, wave_=None):
         team['kill_checks'] = [auto_attackers(units, ctx, c_, moves_) if c_.get('_auto_atk') and not c_.get('attackers') and (wave_ is None or int(c_.get('wave') or 1) == wave_) else c_
                                for c_ in team['kill_checks']]
+    def order_kills(moves_, wave_=None):
+        """Fills in the kills that name nobody. A kill marked "after_previous" starts once the planned kill listed before it on
+        the same wave is finished, because the moves up to then went to another enemy: "_after" is the move that finished it."""
+        prev_ = None; out_ = []
+        for c_ in team['kill_checks']:
+            if wave_ is None or int(c_.get('wave') or 1) == wave_:
+                if c_.get('after_previous') and prev_ is not None: c_ = dict(c_, _after=prev_)
+                if c_.get('_auto_atk') and not c_.get('attackers'): c_ = auto_attackers(units, ctx, c_, moves_)
+                at_ = attacker_moves(c_, moves_)
+                prev_ = max(m_['n'] for m_ in at_) if at_ and None not in at_ else 10 ** 6   # never finished: no move is left for the next kill
+            out_.append(c_)
+        team['kill_checks'] = out_
     def trim(t_, end_):   # the longer order was only needed to find who finishes the kill
         if t_ and auto_kills: t_['moves'] = [m_ for m_ in t_['moves'] if m_['n'] <= max(show_, end_ or 0)]
     def ai_of(cks_):
@@ -3230,8 +3254,8 @@ def optimise(team, acc, data, log=print):
                 aiw_ = ai_of(cks_)
                 tw_ = turn_sim(units, ctx, dict(ts_, enemies=wv_.get('enemies') or [], _ai=aiw_, _cd=cds_, _kills=kills_of(units, cks_), _acted=acted_, spd_cap=wv_.get('spd_cap'), atb_effects=wv_.get('atb_effects', True)))
                 if not tw_: break
-                if auto_kills:
-                    set_auto(tw_['moves'], wi_); cks_ = [c_ for c_ in team['kill_checks'] if int(c_.get('wave') or 1) == wi_]
+                if auto_kills or any(c_.get('after_previous') for c_ in cks_):
+                    order_kills(tw_['moves'], wi_); cks_ = [c_ for c_ in team['kill_checks'] if int(c_.get('wave') or 1) == wi_]
                 end_ = None
                 for c_ in cks_:
                     at_ = attacker_moves(c_, tw_['moves'])
@@ -3272,8 +3296,8 @@ def optimise(team, acc, data, log=print):
                                  + (' (no planned kill on this wave, so it is taken as one move each)' if tw_.get('assumed') else '' if tw_['ends_at'] else ' (its planned kills do not finish within the simulated moves)')
                                  + ('. Attack bar skill effects are off on this wave (Necropolis boss: The Time of the Dead)' if tw_.get('atb_off') else '')
                                  + (f". Attack speed capped at {tw_['spd_cap']:g}" if tw_.get('spd_cap') else ''))
-        if to and auto_kills and not getattr(ctx, 'wave_results', None):
-            set_auto(to['moves']); trim(to, max([a_.get('_n') or 0 for c_ in team['kill_checks'] for a_ in c_['attackers']] or [0]))
+        if to and (auto_kills or any(c_.get('after_previous') for c_ in team.get('kill_checks') or [])) and not getattr(ctx, 'wave_results', None):
+            order_kills(to['moves']); trim(to, max([a_.get('_n') or 0 for c_ in team['kill_checks'] for a_ in c_['attackers']] or [0]))
         if to:
             notes.append('Turn order (attack bar simulation, final speeds): ' + ', '.join(f"{m_['n']}. {m_['name']}" + (f" S{m_['skill']}" if m_['skill'] else '') + (' (ENEMY)' if m_['side'] == 'E' else '') for m_ in to['moves'])
                          + '. Not modelled: Violent procs, enemy skills, attack bar reduction, later waves.')
@@ -3334,6 +3358,7 @@ def optimise(team, acc, data, log=print):
                 listed_ = Counter(str(a_.get('unit', '')).lower() for a_ in c_.get('attackers') or [])
                 for m_ in to_of(c_)['moves']:
                     if m_['side'] == 'E': break
+                    if m_['n'] <= (c_.get('_after') or 0): continue   # spent on the enemy before this one
                     k_ = m_['name'].lower(); cnt_[k_] += 1
                     if k_ not in inkill_:
                         if m_['name'] not in free_: free_.append(m_['name'])
@@ -3380,11 +3405,12 @@ def optimise(team, acc, data, log=print):
         # if that unit uses each of its other damage skills there instead; reported, not counted in the rate
         for r, c_ in zip(res, kc_):
             if r.get('error') or r.get('chance', 0) < 0.05: continue
-            if c_.get('_auto_atk') and r['target'].get('boss'): continue   # a list of simulated moves, not a plan on one skill
+            seq_ = bool(c_.get('_after'))   # the boss right after another planned kill: few hits, each one matters
+            if c_.get('_auto_atk') and r['target'].get('boss') and not (seq_ and len(c_.get('attackers') or []) <= 2): continue   # a list of simulated moves, not a plan on one skill
             rel_ = []
             for j_, a_ in enumerate(c_.get('attackers') or []):
                 au_ = byname.get(str(a_.get('unit', '')).lower())
-                if not au_ or not a_.get('skill') or a_['skill'] == 1 or SURE_SKILL.get(au_.name) == a_['skill'] or moves_twice(au_): continue
+                if not au_ or not a_.get('skill') or (a_['skill'] == 1 and not seq_) or SURE_SKILL.get(au_.name) == a_['skill'] or moves_twice(au_): continue
                 alts_ = []
                 for s_ in au_.dmg_skills:
                     if s_['slot'] == a_['skill']: continue
@@ -3664,13 +3690,16 @@ CHARGED = {8016, 8017, 8018, 8019, 8020, 8036, 8037, 8038, 8039, 8040}   # Samur
 def atb_buff_pct(base, effect_pct=0, team_pct=0):
     return math.floor(base * (1 + effect_pct / 100) + 1e-9) + math.floor(base * team_pct / 100 + 1e-9)
 
+# buffs a skill gives to one ally: when it also fills a bar, the ally it fills gets them (Teon, Zan 2026-12-24)
+ONE_ALLY_BUFF = {'Increase ATK': 'atk_up', 'Increase CRI Rate': 'cr_up', 'Increase CRIT Rate': 'cr_up'}
+
 def atb_skill_effects(s):
     """Attack-bar-relevant effects of one skill, from SWARFARM effects [name, chance, qty, aoe, self]."""
     mult = sum(float(x) for u in s.get('ups', []) for x in re.findall(r'Attack Bar Recovery[^+]*\+(\d+)%', u)) / 100
     cd = s.get('cd')
     if cd: cd = cd - sum(1 for u in s.get('ups', []) if 'Cooltime Turn -1' in u)
     e = dict(slot=s['slot'], name=s.get('name', ''), cd=cd or 0, fill=0, team_atb=0, self_atb=0, team_spd=0, target_spd=0,
-             self_spd=0, extra_turn=False, passive='(Passive)' in s.get('name', ''))
+             self_spd=0, extra_turn=False, passive='(Passive)' in s.get('name', ''), gives={})
     sid = s.get('c2u'); e.update(turn_if=EXTRA_TURN.get(sid), bar_if='sure', attack=bool(s.get('mult', 1)), ally_turn=sid in ALLY_TURN, kill_cd=KILL_CD.get(sid, 0), charged=sid in CHARGED)
     for nm, ch, qty, aoe, selfe in s.get('eff', []):
         if nm == 'Increase ATB':
@@ -3681,6 +3710,7 @@ def atb_skill_effects(s):
             if aoe: e['team_spd'] = qty or 2
             elif selfe: e['self_spd'] = qty or 1
             else: e['target_spd'] = qty or 2
+        elif nm in ONE_ALLY_BUFF and not aoe and not selfe: e['gives'][ONE_ALLY_BUFF[nm]] = qty or 1
         elif nm == 'Additional Turn' and selfe:
             e['extra_turn'] = True; e['turn_if'] = e['turn_if'] or ('sure' if ch == 100 else 'maybe')
     if sid in EXTRA_TURN: e['extra_turn'] = True
@@ -3748,7 +3778,7 @@ def atb_simulate(plan, data=None, log=None):
                     foe_moved = True
                     for a in allies: a['foe'] = True   # it may have been hit
                 s = pick(mover) if mover['side'] == 'A' else None
-                note = []
+                note = []; given = None
                 if s:
                     if s['cd']: mover['cdleft'][s['slot']] = s['cd']
                     if s['fill'] and atb_on:
@@ -3758,6 +3788,7 @@ def atb_simulate(plan, data=None, log=None):
                             if s.get('ally_turn'): tgt['bar'] = max(x['bar'] for x in U) + 100   # moves next, whoever else is ready
                             else: tgt['bar'] += s['fill']
                             note.append(f"fills {tgt['name']} +{s['fill']:g}% -> {tgt['bar']:.1f}%")
+                            if s.get('gives'): given = dict(to=tgt['name'], buffs=s['gives'])
                             if s['target_spd']: tgt['buff'] = max(tgt['buff'], s['target_spd']); note.append(f"SPD buff on {tgt['name']}")
                     if s['team_atb'] and atb_on:
                         for a in allies:
@@ -3781,7 +3812,7 @@ def atb_simulate(plan, data=None, log=None):
                 if mover.get('every_spd'):
                     mover['buff'] = max(mover['buff'], mover['every_spd']); mover['buff_self_new'] = True; note.append('self SPD buff (passive)')
                 seq.append(dict(n=len(seq) + 1, name=mover['name'], side=mover['side'], skill=s['slot'] if s else None,
-                                skill_name=s['name'] if s else '', notes='; '.join(note), bars=bars_before, unhit=unhit, cd_cut=cd_cut))
+                                skill_name=s['name'] if s else '', notes='; '.join(note), bars=bars_before, unhit=unhit, cd_cut=cd_cut, given=given))
                 # a teammate that joins this attack (Boomerang Warrior + Chakram Dancer) has its cooldowns drop by 1 (Zan 2026-12-24)
                 for a in allies:
                     if a is not mover and a['name'] == mover.get('joined_by'): a['cdleft'] = {k: max(0, v - 1) for k, v in a['cdleft'].items()}
@@ -3863,7 +3894,7 @@ def turn_sim(units, ctx, plan):
               kill_turns=plan.get('_kills'), acted=sorted(plan.get('_acted') or ()))
     if not pl['units']: return None
     seq = atb_simulate(pl)
-    moves = [dict(n=m['n'], name=m['name'], side=m['side'], skill=m['skill'], skill_name=m['skill_name'], notes=m['notes'], joined=join_.get(m['name']), unhit=m['unhit'], cd_cut=m['cd_cut']) for m in seq]
+    moves = [dict(n=m['n'], name=m['name'], side=m['side'], skill=m['skill'], skill_name=m['skill_name'], notes=m['notes'], joined=join_.get(m['name']), unhit=m['unhit'], cd_cut=m['cd_cut'], given=m['given']) for m in seq]
     fe = next((m for m in moves if m['side'] == 'E'), None)
     moved = []
     for m in moves:
