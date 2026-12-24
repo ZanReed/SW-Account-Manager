@@ -345,5 +345,20 @@ check('team-up: co-op artifact damage counts on the skill that calls allies, not
 ic_ = lambda df_: T.team_up_pulls(type('U', (), {'result': {'stats': {'df': np.array([df_])}}})(), {'c2u': 2056})
 check('team-up: Icaru calls three allies only from 3,301 DEF', (ic_(3301), ic_(3200)) == (3, 1))
 
+# a wave that waits for teammates it does not need before its finisher moves (an order copied from a team whose opener one-shots it)
+class LU_:
+    def __init__(s_, n_, spd_, sk_): s_.name = n_; s_.result = {'spd': spd_}; s_.spec = {}; s_._k = sk_
+    def skill(s_, sl_): return s_._k
+plain_ = {'slot': 1, 'name': 'Hit', 'mult': '1.0*{ATK}', 'eff': []}; push_ = {'slot': 1, 'name': 'Push', 'mult': '', 'eff': [['Increase ATB', 100, 30, True, False]]}
+def late_(chance_=1.0, sk_=plain_, auto_=True, still_=1.0, spd3_=170):
+    us_ = [LU_('Opener', 180, plain_), LU_('Third', 175, sk_), LU_('Finisher', spd3_, plain_)]
+    mv_ = [dict(n=i_ + 1, name=u_.name, side='A', skill=1) for i_, u_ in enumerate(us_)]
+    keep_ = T.kill_checks, T.time_debuffs, T.time_buffs
+    T.kill_checks = lambda *a_: ([{'chance': still_}], still_); T.time_debuffs = T.time_buffs = lambda *a_: None
+    try: return T.late_finisher(us_, None, {'_auto_atk': auto_, 'attackers': [{'unit': 'Opener', 'skill': 1, '_n': 1}, {'unit': 'Finisher', 'skill': 1, '_n': 3}]}, {'chance': chance_}, mv_)
+    finally: T.kill_checks, T.time_debuffs, T.time_buffs = keep_
+check('late finisher: named, with who it waits for', late_() == dict(unit='Finisher', skill=1, move=3, after='Opener', idle=['Third'], could=2), str(late_()))
+check('late finisher: silent when the one between is needed, speeds the team up, or the kill is not sure', [late_(still_=0.5), late_(sk_=push_), late_(chance_=0.9), late_(auto_=False), late_(spd3_=178)] == [None] * 5)
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)

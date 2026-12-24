@@ -2061,6 +2061,28 @@ def attacker_moves(c, moves):
         out.append(own[nth[k]] if nth[k] < len(own) else None); nth[k] += 1
     return out
 
+def late_finisher(units, ctx, c, r, moves):
+    """Teammates a wave waits for without needing them: its opener leaves the enemies alive, a slower monster finishes them,
+    and the ones moving in between add nothing to the kill. An order copied from a team whose opener one-shots the wave does
+    this (Zan 2026-12-24, Necropolis: Shaina finished Julie's golems from fourth place). Only where the kill still passes
+    without those moves, so a buff or DEF break it needs is never called idle. None when nobody is in the way."""
+    if not c.get('_auto_atk') or c.get('_one_enemy') or r.get('chance', 0) < 0.99: return None
+    hit = attacker_moves(c, moves)
+    if len(hit) < 2 or None in hit: return None
+    first, last = min(hit, key=lambda m: m['n']), max(hit, key=lambda m: m['n'])
+    if sum(m['side'] == 'A' and m['name'] == last['name'] and m['n'] <= last['n'] for m in moves) != 1: return None   # not its first move: speed alone does not decide it
+    names = {m['name'] for m in hit}
+    idle = [m for m in moves if m['side'] == 'A' and first['n'] < m['n'] < last['n'] and m['name'] not in names]
+    if not idle: return None
+    by = {u.name: u for u in units}
+    for m in idle:   # a teammate that speeds the others up (attack bar, speed buff, a turn) is part of why the finisher moves when it does
+        e = atb_skill_effects(by[m['name']].skill(m['skill'] or 1)) if m['name'] in by else {}
+        if any(e.get(k) for k in ('fill', 'team_atb', 'team_spd', 'target_spd', 'ally_turn')) or by[m['name']].result['spd'] < by[last['name']].result['spd']: return None
+    try_ = [json.loads(json.dumps(c))]; left = [m for m in moves if m not in idle]
+    time_debuffs(units, try_, lambda c_: left); time_buffs(units, try_, lambda c_: left)
+    if kill_checks(units, ctx, try_)[0][0].get('chance', 0) < 0.99: return None
+    return dict(unit=last['name'], skill=last['skill'], move=last['n'], after=first['name'], idle=list(dict.fromkeys(m['name'] for m in idle)), could=last['n'] - len(idle))
+
 def time_debuffs(units, checks, moves_of):
     """Marks from which planned hit on each debuff counts ("_hits", "_from", "_late"), from the simulated moves."""
     byname = {u.name.lower(): u for u in units}
@@ -3300,6 +3322,8 @@ def optimise(team, acc, data, log=print):
                 elif r['enemy_first']: r['enemy_turn'] = 1.0
                 if (r['enemy_first'] or done_ is None) and to['fails']:
                     r['chance_no_turns'] = r['chance']; r['chance'] = 0.0
+                late_ = late_finisher(units, ctx, c_, r, to_of(c_)['moves'])
+                if late_: r['late_finisher'] = late_
                 # teammates that also move before the enemy's first turn but are not in this kill (Zan 2026-12-23: a
                 # Zaiross plan without Liam read 0% while Liam finishes it in the game). Adding one changes later waves too:
                 # a skill used here can still be on cooldown there.
@@ -3454,6 +3478,10 @@ def optimise(team, acc, data, log=print):
             if r.get('first_break'):
                 fb_ = r['first_break']
                 notes.append(f"Kill check {r['name']}: the first DEF break roll ({fb_['source']}) lands {fb_['lands']:.0%}: the kill happens {fb_['kill_if_lands']:.1%} of the time when it lands and {fb_['kill_if_misses']:.1%} when it misses.")
+            if r.get('late_finisher'):
+                q_ = r['late_finisher']
+                notes.append(f"SLOW FINISHER on {r['name']}: {q_['after']} does not kill it alone and {q_['unit']} finishes it at move {q_['move']}, waiting for {' and '.join(q_['idle'])}, not needed there. "
+                             f"With {q_['unit']} moving right after {q_['after']} it would be done at move {q_['could']}. Change the move order, then check the other waves again.")
             if r.get('moves_again') and r.get('chance', 1) < 0.99:
                 notes.append(f"Kill check {r['name']}: " + '; '.join(f"{g_['unit']} moves again at move {g_['n']}" + (f" (S{g_['skill']})" if g_['skill'] else '') for g_ in r['moves_again'])
                              + " before the enemy's first turn, which this kill does not list. If that move hits the target in the game, add it to the kill.")
