@@ -398,7 +398,7 @@ TEAM_HELP = """Team file keys (JSON):
                 so they change as the target's HP drops; "Target MAX HP" in skill formulas reads max_hp),
                 "brand": false, "buffed": false, "boss": true/false (boss battle: e.g. Agrius's passive DEF ignore), "spd": 175 (the boss's combat SPD) and "slow": true (its SPD x0.7), both read by that passive,
                 boss passives (knowledge/12, Zan 2026-12-11): "cr_halved": true + "cr_bonus": 5 x beneficial effects
-                granted in battle (Spiritual Realm Spiritual Pact; the +15% element bonus is added after halving),
+                granted in battle (Spiritual Realm Spiritual Pact, boss wave only; the +15% element bonus is added after halving),
                 "barrier_hits": 7 (Necropolis Soul Barrier: the first N hits deal nothing), "revive_pct": 50 and "max_hp_cut": 30
                 (Necropolis Fallen Immortal: revives once at 50% HP; hits shrink its max HP by 30% of the damage), "shield_pct": 10
                 (Steel Will's shield after the first swing), "debuff_needs_crit": true (Spiritual Realm Ancient Crystal Orb: a

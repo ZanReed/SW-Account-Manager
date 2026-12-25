@@ -909,12 +909,12 @@ function drawPve() {
   const tp = state.tp ||= {}, pb = $('passbox'); pb.replaceChildren();
   const yn = (id, label, key) => field(label, sel(id, [['', 'No'], ['yes', 'Yes']], tp[key] || '', v => tp[key] = v));
   pb.append(el('span', { class: 'mut', text: 'Enemy passives and states (filled in when you choose a dungeon enemy)' }),
-    el('div', { class: 'row' }, yn('p-low', 'Takes 40% less under half HP (Giants golems)', 'lowred'), yn('p-crh', 'Halves your crit rate (Spiritual Realm)', 'crhalf'), yn('p-boss', 'Boss', 'boss'), yn('p-brand', 'Branded', 'brand'), yn('p-buff', 'Has a buff on it', 'buffed')),
+    el('div', { class: 'row' }, yn('p-low', 'Takes 40% less under half HP (Giants golems)', 'lowred'), yn('p-crh', 'Halves your crit rate (Spiritual Realm boss)', 'crhalf'), yn('p-boss', 'Boss', 'boss'), yn('p-brand', 'Branded', 'brand'), yn('p-buff', 'Has a buff on it', 'buffed')),
     el('div', { class: 'row' }, field('Reflect % (Necropolis golems: 15)', num('p-refl', tp.reflect, v => tp.reflect = v), 's'), field('Barrier hits left (Necropolis boss: 7)', num('p-bar', tp.barrier, v => tp.barrier = v), 's'), field('Counterattacks after hits (Giants boss: 7)', num('p-ctr', tp.counter, v => tp.counter = v), 's'),
       field('Buffs on boss (Steel Fortress: 2)', num('p-steel', tp.steel, v => tp.steel = v), 's'), field('Shield after the first hit, % HP (Steel Fortress: 10)', num('p-shd', tp.shield, v => tp.shield = v), 's'),
       field('Revives at % HP (Necropolis boss: 50)', num('p-rev', tp.revive, v => tp.revive = v), 's'), field('Max HP lost per damage, % (Necropolis boss: 30)', num('p-cut', tp.hpcut, v => tp.hpcut = v), 's'),
       field('Debuffs land only on crits (Spiritual Realm boss)', sel('p-ncr', [['', 'No'], ['yes', 'Yes']], tp.needcrit || '', v => tp.needcrit = v), 's'), field('Other damage reduction %', num('p-red', tp.dmgred, v => tp.dmgred = v), 's'),
-      tp.crhalf === 'yes' ? field('Buffs your team gained (+5% crit each)', num('p-crb', tp.crbuffs, v => tp.crbuffs = v), 's') : null));
+      tp.crhalf === 'yes' ? field('Buffs the attacker gained this fight (+5% crit each)', num('p-crb', tp.crbuffs, v => tp.crbuffs = v), 's') : null));
   // teammates not being built
   const ab = $('alliesbox'); state.allies ||= [];
   ab.replaceChildren(el('span', { class: 'mut', text: 'Teammates not being built here (their passives and leader skill still count: Miriam, Deborah, Euldong, and the damage boosters below)' }),

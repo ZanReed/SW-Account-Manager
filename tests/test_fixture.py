@@ -416,5 +416,10 @@ spd_ = agrius_([boss_(1, 1e7)])[0][0].result['spd']   # full DEF ignore needs a 
 lead_ = [r_.get('def_ignored') for r_ in agrius_([boss_(1, 1e7, spd=spd_ - x_) for x_ in (200, 190)])[1].kill_results[0]]
 check('DEF ignored by speed: warns when just short, silent when the lead is enough', lead_[0] is None and (lead_[1] or [{}])[0].get('more') == 10, str((spd_, lead_)))
 
+# Spiritual Pact (CRIT Rate halved) belongs to the boss wave only: the saved enemies must not halve it earlier
+pve_ = json.load(open(os.path.join(TOOLS, 'team-builder', 'pve.json'), encoding='utf-8'))['cairos']['Spiritual Realm']
+half_ = {st_: {bool((e_.get('p') or {}).get('cr_halved')) == (e_['w'] == max(x_['w'] for x_ in es_)) for e_ in es_} for st_, es_ in pve_.items()}
+check('Spiritual Realm: crit rate is halved on the boss wave and only there', half_ and all(v_ == {True} for v_ in half_.values()), str(half_))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)
