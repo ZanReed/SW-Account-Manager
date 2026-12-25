@@ -139,6 +139,17 @@ compared against the slot 2 SPD runes in use at their max grind potential.
 - Kyle and Dhalsim (Water) attack twice per turn and deal +100% on a turn they get without having been attacked since the last.
   Either skill can come out on auto, so every mix is tried and the weakest one counts. Whether the +100% also applies on their
   first turn of a battle is not settled, so it is left out there (unit key `first_turn_bonus`).
+- Spiritual Realm halves CRIT Rate on the boss wave only. Element advantage (+15%), a CRIT Rate buff (+30%) and +5% per buff
+  gained are added after the halving. Waves 1 to 3 use the full rate.
+- A planned kill is quoted by the chance that it happens before any enemy turn. "Every enemy dies in the end" is not a kill plan.
+- On auto a monster may use either skill, so a kill made by one monster should work with S1 and S2. When one of them fails, the
+  tool builds again for that one and keeps the other as a minimum (`weaker_skill`).
+- Only Julie (at full HP), Clara and Zerath are sure to open with their wave attack.
+- A logged move order is only copied from the same awakening of each monster, and only if the first monster makes the kill that
+  order relies on. Otherwise the monster that finishes the wave moves second.
+- A one-shot is not always needed. If a teammate can finish what is left before the enemy moves, the others keep their long
+  cooldowns for the bosses.
+- Passives with no published size (Lucifer's Red Battlefield, Teshar's Tempest) are not counted, and the report says so.
 - Damage-taken effects add together before the 70% cap: Brand +25%, Mirinae +30%, element damage taken and the
   target's reductions. Dr. Matteo's x1.2 multiplies on top and leaves artifact additional damage alone. Fixed damage
   is not raised by the artifact "damage dealt on [element]" line.

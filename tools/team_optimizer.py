@@ -1207,7 +1207,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             raw = eval_mult(mult_, atk, df, st['hp'], spdv, {'Target MAX HP': tgt['max_hp'], 'Target Current HP %': tgt['hp']}) * pre_
             if is_fixed(mult_):   # fixed damage: no DEF, no crit, no artifact terms (damage doc)
                 fx = raw * (s.get('hits') or 1)
-                fx = fx * dmult_ * redamp(flatred + (np.where(tgt['hp'] < lowred[0], lowred[1] / 100, 0) if lowred else 0))
+                fx = fx * dmult_ * dboost_ * redamp(flatred + (np.where(tgt['hp'] < lowred[0], lowred[1] / 100, 0) if lowred else 0))
                 nh = s.get('hits') or 1; brk = min(barrier, nh); barrier -= brk
                 total = total + fx * (1 - refl) * steel * (nh - brk) / nh
                 if hit == 'ad': total = total - fx * (1 - refl) * steel * (nh - brk) / nh   # no additional damage on fixed hits
@@ -1252,12 +1252,13 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
                 else: fdh = fdef
                 # Target passive 'damage taken -X% while HP < T' (Water Golem Barrier: 40% below 50%), read before each hit
                 fac_ = redamp(flatred + (np.where(hpf < lowred[0], lowred[1] / 100, 0) if lowred else 0)) * (1 - refl) * steel
+                fac_ = fac_ * dboost_   # inside the hit loop: a boosted hit brings the target under its HP threshold sooner
                 dmg_h = ((1 + fas_) * raw * ef * fdh * dmult_ + ad) * fac_
                 if hitcap: dmg_h = np.minimum(dmg_h, hitcap)   # reflect passive: the reflected share is not dealt to the target (Zan)
                 # hit='ad': only the additional-damage part (kill checks keep it out of the crit, glancing and +-3% rolls, Mozes)
                 total = total + (np.minimum(ad * fac_, dmg_h) if hit == 'ad' else dmg_h)
                 hpf = np.maximum(0, hpf - dmg_h / tgt['max_hp'])
-        return total / max(1, len(skills)) * dboost_
+        return total / max(1, len(skills))
 
     # RTA DEF rule (Zan 2026-12-16): DEF is counted at 38.5% when scoring bulk in RTA = 25% normal hits (full DEF)
     # + 45% hits under DEF break (DEF x 0.3) + 30% hits where DEF doesn't count (ignore DEF, fixed damage).
@@ -2813,6 +2814,7 @@ def _optimise(team, acc, data, log=print):
         notes.append("DEF break in the build scores: full DEF unless a break is planned" + (": " + "; ".join(f"{n_} counts it {v_['p']:.0%} of the time (from {', '.join(v_['frm'])}, skill rate x the resist chance at its ACC floor)" for n_, v_ in dbp_.items()) + '.' if dbp_ else ", and none is (name a source in a planned kill, or list the move order).")
                      + " The planned kills check it again with the final builds and turn order.")
     st_ = [n_ for n_ in team.get('_standing') or [] if any(n_ == s_.get('name') for s_ in team['units'])]
+    for u in units: notes.extend(f"{u.name}: {NOT_COUNTED[p_['c2u']]}." for p_ in getattr(u, 'passives', []) if p_.get('c2u') in NOT_COUNTED)
     if st_: notes.append('Standing calls applied to: ' + ', '.join(st_) + '. What the team file says for a monster wins over its standing call.')
     if CHANGED: notes.append('Settings changed from the defaults: ' + ', '.join(f"{SETTING_KEYS[k_][4]} = {v_:g} (default {SETTING_KEYS[k_][1]:g})" for k_, v_ in CHANGED.items()) + '.')
     rune_by_id = {r['id']: r for r in acc.runes}; art_by_id = {a['id']: a for a in acc.arts}
@@ -3810,6 +3812,12 @@ def atb_buff_pct(base, effect_pct=0, team_pct=0):
     return math.floor(base * (1 + effect_pct / 100) + 1e-9) + math.floor(base * team_pct / 100 + 1e-9)
 
 # buffs a skill gives to one ally: when it also fills a bar, the ally it fills gets them (Teon, Zan 2026-12-24)
+# passives whose size is not published: nothing is added for them, and the report says so
+NOT_COUNTED = {
+    13414: "Red Battlefield (allies' damage up to +50%, building up as anyone takes damage) is not counted: how fast it builds is not known. "
+           'To try a value, set "damage_boost" on the allies (e.g. 20)',
+    3213: 'Tempest (hits all enemies again after an attack) is not counted: its damage is not published, so real waves lose a little more HP',
+}
 ONE_ALLY_BUFF = {'Increase ATK': 'atk_up', 'Increase CRI Rate': 'cr_up', 'Increase CRIT Rate': 'cr_up'}
 
 def atb_skill_effects(s):

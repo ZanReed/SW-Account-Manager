@@ -397,7 +397,7 @@ def agrius_(checks_, **k_):
     base_ = json.loads(json.dumps(next(c_ for c_ in D['unit_list'] if len(c_['runes']) == 6 and all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in c_['runes'])))); Dx = json.loads(json.dumps(D))
     base_['unit_id'] += 5 * 10**6; base_['unit_master_id'] = 34112; base_['artifacts'] = []; ids_ = []
     for r_ in base_['runes']: r_['rune_id'] += 5 * 10**9; r_['occupied_id'] = base_['unit_id']; ids_.append(r_['rune_id'])
-    Dx['unit_list'].append(base_); u_ = {"name": DATA['34112']['name'], "awaken": DATA['34112']['awaken'], "unit_id": base_['unit_id'], "goal": "damage", "skill": k_.pop('main', 1)}
+    Dx['unit_list'].append(base_); u_ = {"name": DATA['34112']['name'], "awaken": DATA['34112']['awaken'], "unit_id": base_['unit_id'], "goal": "damage", "skill": k_.pop('main', 1), **k_.pop('unit', {})}
     if k_.pop('fixed', True): u_['use_runes'] = ids_
     return T.optimise({"content": "dungeon", "pool": "all", "units": [u_], "kill_checks": checks_, **k_}, T.Account(Dx), DATA, log=lambda *a: None)
 def boss_(sk_, hp_, **k_): return {"name": f"boss S{sk_}", "target": {"def": 500, "max_hp": hp_, "element": "Wind", "boss": True, "spd": 100, "res": 0, "def_break": False, **k_}, "attackers": [{"unit": DATA['34112']['name'], "skill": sk_}]}
@@ -415,6 +415,14 @@ check('weaker skill: can be turned off', getattr(off_[1], 'weaker_skill', None) 
 spd_ = agrius_([boss_(1, 1e7)])[0][0].result['spd']   # full DEF ignore needs a lead of 200 over the boss
 lead_ = [r_.get('def_ignored') for r_ in agrius_([boss_(1, 1e7, spd=spd_ - x_) for x_ in (200, 190)])[1].kill_results[0]]
 check('DEF ignored by speed: warns when just short, silent when the lead is enough', lead_[0] is None and (lead_[1] or [{}])[0].get('more') == 10, str((spd_, lead_)))
+
+# a damage boost has to count inside the hit loop: a golem under half HP takes 40% less, and a boosted hit gets it there sooner.
+# So with the golem barrier a +50% boost adds clearly less than 50%, and without it exactly 50%.
+def boosted_(hp_, b_, **t_): return agrius_([{"name": "golem", "target": {"def": 500, "max_hp": hp_, "element": "Wind", "spd": 100, "res": 100, "def_break": False, **t_}, "attackers": [{"unit": DATA['34112']['name'], "skill": 2}]}], unit={"damage_boost": b_})[1].kill_results[0][0]['expected']
+ghp_ = boosted_(1e7, 0) * 1.4   # unboosted, half HP falls between the 2nd and the 3rd hit; boosted, the 2nd hit already crosses it
+plain_, gol_ = [boosted_(ghp_, 50, **t_) / boosted_(ghp_, 0, **t_) for t_ in ({}, {"low_hp_reduction": [0.5, 40]})]
+check('damage boost: +50% is +50% on a plain target, and less on a golem that its hits bring under half HP', abs(plain_ - 1.5) < 0.02 and gol_ < 1.45, f'{plain_:.3f} {gol_:.3f}')
+check('passives with no published size are named in the report', all(any(s_.get('c2u') == i_ and s_.get('passive') for m_ in DATA.values() for s_ in m_['skills']) for i_ in T.NOT_COUNTED))
 
 # Spiritual Pact (CRIT Rate halved) belongs to the boss wave only: the saved enemies must not halve it earlier
 pve_ = json.load(open(os.path.join(TOOLS, 'team-builder', 'pve.json'), encoding='utf-8'))['cairos']['Spiritual Realm']

@@ -87,6 +87,13 @@ const late = await page.evaluate(() => { const keep = JSON.stringify(state); con
   Object.assign(state, JSON.parse(keep)); render(); return out; });
 check('page: a skill left short of max and a kill in order reach the team file', !late.first && !late.was[1] && !late.now[0] && late.now[1] && late.lv[0] && late.lv[0][2] === 2 && late.lv[1] === null && late.txt[0] === 'Skill levels: S2 at level 2', JSON.stringify(late));
 
+// every Cairos dungeon shows its own tips, and other content shows none
+const tips = await page.evaluate(() => { const keep = JSON.stringify(state); const out = {};
+  for (const d of Object.keys(PVE.cairos)) { Object.assign(state, { mode: 'cairos', dungeon: d, stage: 'Abyss Hard', enemy: '' }); render(); out[d] = document.querySelectorAll('#dtips li').length; }
+  state.mode = 'rta'; render(); out.rta = document.querySelectorAll('#dtips li').length;
+  Object.assign(state, JSON.parse(keep)); render(); return out; });
+check('page: each Cairos dungeon shows its tips, other content none', tips.rta === 0 && Object.entries(tips).every(([k, n]) => k === 'rta' || n >= 4), JSON.stringify(tips));
+
 // a logged team whose monster has another awakening than the player's: warn, and offer the same team logged with theirs (made-up logs)
 const awk = await page.evaluate(() => { const keep = JSON.stringify(state), own = OWNED.slice(), had = LOGGED["Punisher's Crypt"];
   const box = (...ids) => OWNED.splice(0, OWNED.length, ...ids.map(id => ({ mid: id, name: DATA[id].name, element: DATA[id].element, awaken: DATA[id].awaken, label: DATA[id].name })));
