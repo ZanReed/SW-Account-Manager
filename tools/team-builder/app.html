@@ -743,6 +743,29 @@ const isChaos = () => state.mode === 'chaos' || isWgbMulti();   // several teams
 const ND = () => isWgbMulti() ? Math.min(8, Math.max(2, +state.wn || 3)) : 3, DN = () => isWgbMulti() ? 'Team' : 'Deck';
 const cdecks = () => { state.cdecks ||= []; for (let d = 0; d < ND(); d++) state.cdecks[d] ||= { leader: '', tel: '', tdef: '', thp: '' }; return state.cdecks.slice(0, ND()); };
 const deckOf = u => Math.min(ND() - 1, Math.max(0, +u.deck || 0));
+// what makes speed teams work or fail in each dungeon (shown under the stage picker)
+const DUNGEON_TIPS = {
+  all: ['Only Julie (at full HP), Clara and Zerath are sure to open with their wave attack on auto. Check every other planned kill with each skill the monster might use.',
+    'Before you copy a logged team, check that every monster has the same awakening as yours. A different version can need a different move order.',
+    'Clearing a wave heals the team for 20% of max HP and takes one turn off cooldowns.'],
+  "Giant's Keep": ['Golems take 40% less damage under half HP, so the last part of a kill needs more damage than it looks.',
+    'The first attack does not have to kill the golems alone. If a second monster finishes them with S2, the others keep S3 for the mid-boss and the boss.',
+    'The boss counters after every 7th hit it takes, and each hit of a multi-hit skill counts.'],
+  "Dragon's Lair": ['Kyle and Dhalsim attack twice per turn, and either skill can come out. The tool tries every mix.',
+    'Keep the finisher\'s S3 for the boss: if it goes on a wave or the mid-boss, the boss often gets a turn.'],
+  Necropolis: ['Golems reflect 15% of the damage, and Julie needs full HP again for her 6 hits on wave 3. Give a teammate a Shield set or give her more HP.',
+    'If Julie does not kill the golems alone, the monster that finishes them should move second.',
+    'The boss\'s barrier takes 7 hits before damage counts, and attack bar effects do nothing on the boss wave.'],
+  'Spiritual Realm': ['CRIT Rate is halved on the boss wave only. Element advantage (+15%), a CRIT Rate buff (+30%) and +5% per buff gained are added after the halving.',
+    'So waves 1 to 3 need 100% with the leader, or 85% with element advantage. More than that only helps on the boss.',
+    'Debuffs land on the boss only when the hit crits.'],
+  'Steel Fortress': ['The first hit gives the boss a shield and a DEF buff, which cut later damage by 40%. Nobody may use an attack on all enemies there before the main hit.',
+    'The main damage dealer has to kill with S1 and with S2, because either can come out on auto.',
+    'A buffer whose S2 is one skill-up short comes back one turn later. Use "Skill levels" on the monster to plan that.'],
+  "Punisher's Crypt": ['Will runes are required on everyone who can be hit. Do not trade them for damage.',
+    'Second-awakened Sieq always uses the ATK and CRIT Rate buff when it is ready, so it should be up for the mid-boss and the boss. The wave opener moves first and kills without it.',
+    'The boss takes less damage the faster it is. Slow it before the main hit.'],
+};
 const MODE_HELP = { rta: 'World Arena rules: towers count, bulk counts DEF at 38.5%, and with a speed lead the turn order must hold with and without it. Runes come from the RTA box.', siege: 'Guild siege rules and bonuses. Pick "Siege defense" as the rune pool for a defense.', cairos: 'Giants, Dragons, Necropolis, Spiritual Realm, Steel Fortress and Punisher\'s Crypt, with the enemy stats saved from SWGT. Pick the enemy to score damage against, then list the planned kills.', dimhole: 'The six Dimension Hole rune dungeons with their saved enemy stats. Dimensional Predator has no saved data yet, so it is not offered.', beast: 'Rift beasts: the five elemental beasts. The raid tick rate applies. No enemy stats are saved for them yet, so pick the beast\'s element below and type its DEF and HP.', raid: 'Rift raids: the raid tick rate applies. A team is six monsters, and solo level 5 takes three teams, so build them one at a time. Judge a team by how much of the boss it takes in its opening moves: add a planned kill, list the opening hits, and keep the goal at 50%. The level 5 boss is saved (Khi\'zar Kha\'jul: 863,400 HP shared by its three heads, 2,670 DEF, 192 speed and 30% resistance per head). Pick it below to fill in the numbers.', arena: 'Arena offense or defense: arena towers and arena leader skills count. Runes can come from anywhere.', wgb: 'World Guild Battle: guild bonuses and guild leader skills count. Its attack and defense teams share a rune pool in the game, which this page cannot tell apart yet, so check the result for runes another World Guild Battle team already uses.', slime: 'Slime subjugation: guild PvE against one of three element bosses. Pick the boss element below and type its DEF and HP, since no stats are saved for it yet.', laby: 'Labyrinth: guild PvE against one of four bosses. Pick the boss element below and type its DEF and HP, since no stats are saved for it yet.', chaos: 'Temple of Chaos: three decks go in together and share one rune pool, so no rune, artifact or monster is used twice. Give each deck its boss element, then put each monster in its deck. Decks are built in order, so Deck 1 gets first pick of the runes.', other: 'ToA or general PvE: choose the content below.' };
 const isPve = () => ['cairos', 'dimhole', 'beast', 'raid', 'slime', 'laby'].includes(state.mode) && !isChaos() || (state.mode === 'other' && ['toa', 'pve', 'dungeon', 'raid'].includes(state.content));
 const dgs = () => PVE[state.mode] || null;
@@ -904,17 +927,20 @@ function drawPve() {
       field('Stage', sel('stg', Object.keys(d[state.dungeon] || {}).map(n => [n, n]), state.stage, v => { state.stage = v; state.enemy = ''; state.kills = []; }))),
       el('div', { class: 'row' }, field('Score damage against', sel('enemy', [['', 'Choose an enemy (fills in its DEF, HP, element and passives)'], ...en.map((e, i) => [String(i), eLabel(e)])], state.enemy, v => pickEnemy(v)))),
       el('span', { class: 'mut', text: 'Damage goals are scored against this one enemy. Planned kills further down can each name their own enemy.' }));
+    const tips = state.mode === 'cairos' && DUNGEON_TIPS[state.dungeon];
+    if (tips) box.append(el('details', { id: 'dtips' }, el('summary', { text: `What to watch for in ${state.dungeon}` }),
+      el('ul', {}, ...[...tips, ...DUNGEON_TIPS.all].map(t => el('li', { text: t })))));
   }
   // enemy passives
   const tp = state.tp ||= {}, pb = $('passbox'); pb.replaceChildren();
   const yn = (id, label, key) => field(label, sel(id, [['', 'No'], ['yes', 'Yes']], tp[key] || '', v => tp[key] = v));
   pb.append(el('span', { class: 'mut', text: 'Enemy passives and states (filled in when you choose a dungeon enemy)' }),
-    el('div', { class: 'row' }, yn('p-low', 'Takes 40% less under half HP (Giants golems)', 'lowred'), yn('p-crh', 'Halves your crit rate (Spiritual Realm)', 'crhalf'), yn('p-boss', 'Boss', 'boss'), yn('p-brand', 'Branded', 'brand'), yn('p-buff', 'Has a buff on it', 'buffed')),
+    el('div', { class: 'row' }, yn('p-low', 'Takes 40% less under half HP (Giants golems)', 'lowred'), yn('p-crh', 'Halves your crit rate (Spiritual Realm boss)', 'crhalf'), yn('p-boss', 'Boss', 'boss'), yn('p-brand', 'Branded', 'brand'), yn('p-buff', 'Has a buff on it', 'buffed')),
     el('div', { class: 'row' }, field('Reflect % (Necropolis golems: 15)', num('p-refl', tp.reflect, v => tp.reflect = v), 's'), field('Barrier hits left (Necropolis boss: 7)', num('p-bar', tp.barrier, v => tp.barrier = v), 's'), field('Counterattacks after hits (Giants boss: 7)', num('p-ctr', tp.counter, v => tp.counter = v), 's'),
       field('Buffs on boss (Steel Fortress: 2)', num('p-steel', tp.steel, v => tp.steel = v), 's'), field('Shield after the first hit, % HP (Steel Fortress: 10)', num('p-shd', tp.shield, v => tp.shield = v), 's'),
       field('Revives at % HP (Necropolis boss: 50)', num('p-rev', tp.revive, v => tp.revive = v), 's'), field('Max HP lost per damage, % (Necropolis boss: 30)', num('p-cut', tp.hpcut, v => tp.hpcut = v), 's'),
       field('Debuffs land only on crits (Spiritual Realm boss)', sel('p-ncr', [['', 'No'], ['yes', 'Yes']], tp.needcrit || '', v => tp.needcrit = v), 's'), field('Other damage reduction %', num('p-red', tp.dmgred, v => tp.dmgred = v), 's'),
-      tp.crhalf === 'yes' ? field('Buffs your team gained (+5% crit each)', num('p-crb', tp.crbuffs, v => tp.crbuffs = v), 's') : null));
+      tp.crhalf === 'yes' ? field('Buffs the attacker gained this fight (+5% crit each)', num('p-crb', tp.crbuffs, v => tp.crbuffs = v), 's') : null));
   // teammates not being built
   const ab = $('alliesbox'); state.allies ||= [];
   ab.replaceChildren(el('span', { class: 'mut', text: 'Teammates not being built here (their passives and leader skill still count: Miriam, Deborah, Euldong, and the damage boosters below)' }),
