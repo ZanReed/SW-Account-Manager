@@ -1,5 +1,7 @@
 # Contributing
 
+New to the code? [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) follows one team through it from start to finish.
+
 Thanks for helping. A few things keep the tools trustworthy for everyone:
 
 1. **Run the tests before you open a pull request.** `python tests/test_rune_builder.py` and
@@ -19,3 +21,12 @@ Thanks for helping. A few things keep the tools trustworthy for everyone:
    official APIs first). This tool complements community sites; it must never scrape one to replace it. See
    "For site owners" in the README.
 8. Judgment numbers (cut-offs, weights) belong in the `SETTINGS` tables, not hard-coded, so users can change them.
+9. **Add a line to `CHANGELOG.md`** under "Unreleased" when a user would notice the change. Say what is different for them,
+   and link the pull request. If you move or rename something that `docs/HOW-IT-WORKS.md` describes, update it too.
+
+## Releasing a version (maintainers)
+
+1. In `CHANGELOG.md`, rename "Unreleased" to the next version with today's date, add a new empty "Unreleased", and update the
+   links at the bottom.
+2. Merge that, then tag the merge commit `v0.6.0` (or whichever number it is) and publish a GitHub release with that
+   version's changelog text.
