@@ -279,11 +279,11 @@ PASSIVE_UNBUFFED_DMG = {'Female Warrior (Passive)': (20, {'Chakram Dancer', 'Sha
 # NO DEF ignore and scale hit n by these factors (the saved-deck clip's fit, which matched that player's reported 1-in-30 fail rate).
 # Team key "measured_hits": false turns this off.
 # Zan's 1x Dragons clip (2026-12-24): each of the six single-target hits is 1.5 x ATK (it does not follow the target's HP like
-# the skill's all-enemies formula), and DEF is ignored in proportion to lost HP, fully from about 58% lost. All six hits land
-# within 2.5% of that. A second clip on a boss without DEF break (39% HP, full 2,776 DEF) fits within 1.3%. The 58% comes
-# from the first hit of an earlier clip (boss at 46% HP, DEF broken); above 42% HP on an unbroken DEF is not checked.
-MEASURED_HITS = {'Unlimited Power': dict(mult='1.5*{ATK}', rule=('lost_hp', 0.0, 1.0, 0.0, 0.58),
-                                         note='Liam S3 is scored from measured Dragons boss hits (1.5 x ATK per hit, DEF ignored in proportion to lost HP and fully from about 58% lost), not the skill formula. Checked on a boss with and without DEF break; above 42% HP it rests on one hit')}
+# the skill's all-enemies formula), and DEF is ignored in proportion to lost HP, fully from 60% lost. A second 1x clip
+# (2026-12-26, boss from 58.5% HP to 0, DEF broken) set the 60%: the first three hits, at 58%, 52% and 44% HP, fit within 1%.
+# A clip on a boss without DEF break (39% HP, full 2,776 DEF) fits too; above 42% HP on an unbroken DEF is not checked.
+MEASURED_HITS = {'Unlimited Power': dict(mult='1.5*{ATK}', rule=('lost_hp', 0.0, 1.0, 0.0, 0.6),
+                                         note='Liam S3 is scored from measured Dragons boss hits (1.5 x ATK per hit, DEF ignored in proportion to lost HP and fully from 60% lost), not the skill formula. Checked on a boss with DEF break from 58% HP down, and without one from 39% down')}
 SELF_BOSS_PASSIVE = {'Himmel the Hero (Passive)': 100, 'Skyborne Knight (Passive)': 100, 'Spear of Tenacity (Passive)': 50}
 # skill damage +N% when the target is immune to the skill's stun / sleep. Bosses are immune to inability effects (Zan), so
 # it applies on a target with "boss": true or "immune_inability": true. Multiplies the skill's damage (my reading).
@@ -306,8 +306,9 @@ DMG_PER_DEBUFF = {9306: 15, 9308: 15, 9310: 15, 1556: 30, 1571: 30, 23311: 15, 6
 # the same from a passive, on every attack of the monster (Backup Code, Spirit's Wrath, Tiger's Appearance, Grudge Eruption)
 DMG_PER_DEBUFF_PASSIVE = {19713: 20, 1163: 30, 6113: 20, 6163: 20, 6178: 20, 106030: 10}
 # Damage +N% on a turn it gets without having been attacked since its last one (Dhalsim, Poison Master, Kyle). Judged from the
-# simulated moves: off once an enemy has moved since its last turn. Whether the very first turn of a battle gets it is not
-# settled, so that turn does not (unit "first_turn_bonus": true = it does).
+# simulated moves: off once an enemy has moved since its last turn. Measured on Kyle (1x clips, 2026-12-26): his first move of a
+# later wave and his extra one both get it. The very first turn of a battle is not settled, so that turn does not
+# (unit "first_turn_bonus": true = it does).
 UNHIT_DMG = {14211: 100, 14711: 100, 14726: 100}
 # Damage +N% per beneficial effect on the monster itself. Count: the buffs in its plan, or unit "own_buffs": N when that is more.
 DMG_PER_BUFF = {22713: 15, 23213: 15, 17407: 5, 17408: 5, 17410: 5, 17907: 5, 17908: 5, 17910: 5}
@@ -756,6 +757,8 @@ class Unit:
         self.skills = [s for s in self.m['skills'] if not s.get('passive')]
         self.dmg_skills = [s for s in self.skills if s['mult']]
         self.passives = [s for s in self.m['skills'] if s.get('passive')]
+        # a passive that attacks by itself after the monster's own attack (Teshar's Tempest)
+        self.follow = next((dict(s, passive=False, every=(s.get('cd') or 1) - sum('Cooltime Turn -1' in x_ for x_ in s.get('ups') or []), **FOLLOW_UP[s['c2u']]) for s in self.passives if s.get('c2u') in FOLLOW_UP), None)
         c = spec.get('crit', 'auto')
         if not (c in ('auto', 'always', 'never') or isinstance(c, list)):
             sys.exit(f"{spec['name']}: crit must be \"auto\", \"always\", \"never\" or a list of skill numbers")
@@ -853,7 +856,7 @@ class Unit:
     def skill(self, n):
         for s in self.skills:
             if s['slot'] == n: return s
-        return None
+        return self.follow if self.follow and self.follow['slot'] == n else None
 
 # ---------------------------------------------------------------- stat model
 class Ctx:
@@ -1249,7 +1252,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
                     raw = eval_mult(mult_, atk, df, st['hp'], spdv, {'Target MAX HP': tgt['max_hp'], 'Target Current HP %': hpf}) * pre_
                     if tgt.get('buffed'): raw = raw * (1 + max([e[2] for e in s['eff'] if e[0] == 'Buff Bonus Damage'] or [0]) / 100)
                 cdv = st['cd'] / 100 + (extra_cd + L.get(222, 0) * hpf + L.get(223, 0) * (1 - hpf)) / 100 + ally_cd_
-                if h == 0: cdv = cdv + L.get(411, 0) / 100
+                if h == 0 and not s.get('after'): cdv = cdv + L.get(411, 0) / 100
                 ef = pg_s * 0.7 * (1 + sdmg) + (1 - pg_s) * (pc_s * (1 + sdmg + cdv) + (1 - pc_s) * (1 + sdmg))
                 if fdef is None:   # share of DEF ignored follows the target's lost HP before this hit
                     share = np.clip((1 - hpf) / (rule[4] if len(rule) > 4 else 1), rule[1], rule[2]) + (rule[3] if not tgt.get('buffed') else 0)
@@ -2076,6 +2079,8 @@ def auto_attackers(units, ctx, c, moves):
         if m['n'] is not None: a['_n'] = m['n']
         if reset: a['_bar_reset'] = True; reset = False   # the boss had a turn: its Soul Barrier is back
         rows.append((a, bool(s.get('aoe'))))
+        # an enemy he does not aim at takes only the attack that follows (Teshar's Tempest)
+        if u.follow and u.follow.get('aoe') and s['slot'] in u.follow['after'] and not boss: rows.append((dict(a, skill=u.follow['slot'], _follow=True), True))
     base = {k: v for k, v in c.items() if k != 'attackers'}
     def hits_until_dead(rows):
         got = dict(base, attackers=[]); res = {}
@@ -2087,7 +2092,7 @@ def auto_attackers(units, ctx, c, moves):
             if res.get('error') or res['chance'] >= 0.99: break
         return got, res.get('chance') or 0
     if boss: return hits_until_dead(rows)[0]
-    aoe = [x for x in rows if x[1]]; got, ch = hits_until_dead(aoe or rows)
+    aoe = [x for x in rows if x[1]]; rows = [x for x in rows if not x[0].get('_follow')]; got, ch = hits_until_dead(aoe or rows)
     # the AoE skills alone do not clear it: count the single-target hits too, all on this enemy (the report says so)
     if aoe and ch < 0.99 and len(aoe) < len(rows):
         got2, ch2 = hits_until_dead(rows)
@@ -2184,13 +2189,16 @@ def time_buffs(units, checks, moves_of):
             if not au_ or not au_.result or 'buffs' in au_.spec: continue
             own_ = [m_['n'] for m_ in mv_ if m_['name'].lower() == au_.name.lower()]
             if am_ is None: continue
-            hit_ = am_['n']
+            hit_ = am_['n']; got_ = set()
             for m_ in mv_:   # a buff that went to the one ally whose bar was filled: only that ally has it, while it lasts
                 g_ = m_.get('given')
                 if not g_ or g_['to'].lower() != au_.name.lower() or m_['n'] >= hit_: continue
                 for b_, dur_ in g_['buffs'].items():
-                    if b_ not in au_.result['buffs'] and b_ not in a_.get('_add', ()) and sum(1 for o_ in own_ if m_['n'] < o_ < hit_) < dur_: a_.setdefault('_add', []).append(b_)
+                    if sum(1 for o_ in own_ if m_['n'] < o_ < hit_) >= dur_: continue
+                    got_.add(b_)
+                    if b_ not in au_.result['buffs'] and b_ not in a_.get('_add', ()): a_.setdefault('_add', []).append(b_)
             for b_ in au_.result['buffs']:
+                if b_ in got_: continue          # one ally gave it in time, even if the teammate who gives it to everyone has not moved
                 if b_ == 'spd_up': continue      # speed is already in the simulated order; dropping it here would only add noise
                 givers_ = [(g_, s_, max([e_[2] or 2 for e_ in s_['eff'] if e_[0] in BUFF_EFF.get(b_, ()) and e_[3]] or [0])) for g_ in units if g_.result for s_ in list(g_.skills) + list(g_.passives)]
                 givers_ = [x_ for x_ in givers_ if x_[2]]
@@ -2427,6 +2435,8 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             debs.append(dict(unit=u.name, skill=s['slot'], skill_name=s['name'], effect=eff, rate=rate, rate_known=known, acc=acc,
                              resist=resist, glance_chance=pg, needs_crit=pcr_ if tg.get('debuff_needs_crit') and s['mult'] else None, chance=p, chance_each=p_each, swings=1 + len(extra_), late=late, from_hit=(frm or 0) + 1, auto=bool(d.get('_auto')), own=bool(d.get('_own')), any_skill=bool(d.get('_any')),
                              order_assumed=bool(d.get('_from') is None and not d.get('_late') and d.get('_hits') is None and (u.name.lower(), s['slot']) not in atl_ and (u.name.lower(), s['slot']) not in wl_)))
+        followed_ = {}   # monster -> how many of its own attacks had been made when its passive attack last came (FOLLOW_UP)
+        own_hits_ = lambda u_, f_: sum(1 for x_ in parts if x_['unit'] == u_.name and x_['skill'] in f_['after'] and not x_.get('team_up_of'))
         for ai_, a in enumerate([] if err else c.get('attackers') or []):
             for eff_ in seen:
                 on[eff_] = np.zeros(samples, bool)
@@ -2476,6 +2486,17 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             nhits += max(1, s.get('hits') or 1)
             if lim_ and counter_p is None and nhits >= lim_: counter_p = float((left > 0).mean())
             part['buffs_missing'] = a.get('_drop_why') or []; parts.append(part)
+            # a passive attack that comes right after this one and hits every enemy, this one included (Teshar's Tempest). Ready at
+            # the start of a wave; without a kill in between, again once its cooldown has passed.
+            fo_ = u.follow
+            if fo_ and s['slot'] in fo_['after'] and (u.name not in followed_ or own_hits_(u, fo_) - followed_[u.name] >= fo_['every']):
+                followed_[u.name] = own_hits_(u, fo_)
+                if bar_: tg = dict(tg, barrier_hits=max(0, bar_ - (nhits - bar_from_)))
+                share = float(np.clip(left.mean() / max(1.0, float(tg.get('max_hp', 35000))), 0, 1))
+                dealt, fp_ = swing(u, fn, fo_, False); left = hit_(left, dealt)
+                nhits += max(1, fo_.get('hits') or 1)
+                if lim_ and counter_p is None and nhits >= lim_: counter_p = float((left > 0).mean())
+                fp_.update(buffs_missing=[], follow_up=True); parts.append(fp_)
             # team-up: allies that swing with this hit ("with": [{"unit", "skill": 1}], "pulls": how many of them are pulled,
             # default all). With fewer pulls than allies the pick is random; "_weakest" (set by the worst-case pass) pulls
             # the weakest ones instead. Their hits are co-op attacks (artifact line 225).
@@ -3637,6 +3658,8 @@ def _optimise(team, acc, data, log=print):
                     tw_ = to_of(c_); r['wave'] = tw_.get('wave'); bad_ = []
                     for a_, m3_ in zip(c_.get('attackers') or [], hits_at_):
                         an_ = str(a_.get('unit', '')).lower()
+                        fw_ = byname[an_].follow if an_ in byname else None   # Tempest comes on the move of the skill it follows
+                        if fw_ and m3_ and a_.get('skill') == fw_['slot'] and m3_['skill'] in fw_['after']: continue
                         if m3_ and a_.get('skill') and m3_['skill'] != a_['skill'] and not (an_ in byname and moves_twice(byname[an_])):
                             left_ = (tw_.get('cd_start') or {}).get(an_, {}).get(a_['skill'], 0)
                             bad_.append(f"{m3_['name']} uses S{m3_['skill']} at move {m3_['n']}, not S{a_['skill']}" + (f" (S{a_['skill']} is still on cooldown from an earlier wave: {left_} turn{'s' if left_ != 1 else ''} left)" if left_ else ''))
@@ -3674,7 +3697,7 @@ def _optimise(team, acc, data, log=print):
             rel_ = []
             for j_, a_ in enumerate(c_.get('attackers') or []):
                 au_ = byname.get(str(a_.get('unit', '')).lower())
-                if not au_ or not a_.get('skill') or (a_['skill'] == 1 and not seq_ and len(c_['attackers']) > 1) or SURE_SKILL.get(au_.name) == a_['skill'] or moves_twice(au_): continue
+                if not au_ or not a_.get('skill') or (au_.skill(a_['skill']) or {}).get('after') or (a_['skill'] == 1 and not seq_ and len(c_['attackers']) > 1) or SURE_SKILL.get(au_.name) == a_['skill'] or moves_twice(au_): continue
                 alts_ = []
                 for s_ in au_.dmg_skills:
                     if s_['slot'] == a_['skill']: continue
@@ -3973,8 +3996,12 @@ def atb_buff_pct(base, effect_pct=0, team_pct=0):
 NOT_COUNTED = {
     13414: "Red Battlefield (allies' damage up to +50%, building up as anyone takes damage) is not counted: how fast it builds is not known. "
            'To try a value, set "damage_boost" on the allies (e.g. 20)',
-    3213: 'Tempest (hits all enemies again after an attack) is not counted: its damage is not published, so real waves lose a little more HP',
 }
+# passives that attack by themselves right after the monster's own attack with one of the "after" skills. The size is not in the
+# bestiary data; Tempest's 3.7 x ATK and the skills it follows are the values swcalc.cz uses, and a 1x clip (2026-12-26) of its
+# hits next to S2's agrees. It hits every enemy, so an enemy the
+# monster did not aim at takes only this hit: plan it as {"unit": "Teshar", "skill": 3}. Its stun is not counted.
+FOLLOW_UP = {3213: dict(mult='3.7*{ATK}', after=(1, 2))}
 ONE_ALLY_BUFF = {'Increase ATK': 'atk_up', 'Increase CRI Rate': 'cr_up', 'Increase CRIT Rate': 'cr_up'}
 
 def atb_skill_effects(s):

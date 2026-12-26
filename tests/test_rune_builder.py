@@ -887,7 +887,7 @@ if len(sys.argv) > 1:
                 check('Female Warrior: not on a buffed enemy', [round(a_.result['score'] / b_.result['score'], 2) for a_, b_ in zip(fwb[0], fw0[0])], [1.0, 1.0])
                 check('Female Warrior: the notes say so', any(n_.startswith('Female Warrior counted') for n_ in fw1[1].passive_notes), True)
         if 'Liam' in _ownn:
-            # ---- measured Liam S3 (2026-12-24): 1.5 x ATK per hit, DEF ignored fully from about 58% lost HP
+            # ---- measured Liam S3 (2026-12-24): 1.5 x ATK per hit, DEF ignored fully from 60% lost HP
             lb = {"content": "dungeon", "target": {"def": 2776, "max_hp": 318810, "boss": True, "hp": 0.46, "def_break": True}, "units": [{"name": "Liam", "goal": "damage", "skill": 3}]}
             lr = T.optimise(json.loads(json.dumps(lb)), T.Account(D), DATA, log=quiet)
             lb2 = json.loads(json.dumps(lb)); lb2['measured_hits'] = False; lb2['units'][0]['use_runes'] = [r_['id'] for r_ in lr[0][0].result['runes']]; lb2['units'][0]['use_arts'] = [a_['id'] for a_ in lr[0][0].result['arts']]

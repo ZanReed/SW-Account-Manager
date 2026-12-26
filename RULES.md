@@ -154,7 +154,9 @@ compared against the slot 2 SPD runes in use at their max grind potential.
   order relies on. Otherwise the monster that finishes the wave moves second.
 - A one-shot is not always needed. If a teammate can finish what is left before the enemy moves, the others keep their long
   cooldowns for the bosses.
-- Passives with no published size (Lucifer's Red Battlefield, Teshar's Tempest) are not counted, and the report says so.
+- Passives with no published size (Lucifer's Red Battlefield) are not counted, and the report says so.
+- Teshar's Tempest is a second attack on all enemies after his own (3.7 x ATK). Enemies he does not aim at take only that hit,
+  so plan them as a kill with his skill 3.
 - Damage-taken effects add together before the 70% cap: Brand +25%, Mirinae +30%, element damage taken and the
   target's reductions. Dr. Matteo's x1.2 multiplies on top and leaves artifact additional damage alone. Fixed damage
   is not raised by the artifact "damage dealt on [element]" line.
