@@ -9,8 +9,8 @@ code links.
 - What changed and when: [CHANGELOG.md](../CHANGELOG.md).
 
 Functions are named instead of line numbers, because line numbers move. To find one:
-`grep -n "def beam" tools/team_optimizer.py`. The numbers in the examples come from version 0.5.0 and will drift as the
-tools improve.
+`grep -n "def beam" tools/team_optimizer.py`. The numbers in the examples are from 26 December 2026 and will drift as
+the tools improve.
 
 **Contents**
 
@@ -49,6 +49,7 @@ flowchart TD
     S --> P[Second passes: retry, trade-back, aura sets]
     P --> O[Turn order simulation]
     O --> K[Kill checks: 20,000 rolls per planned kill]
+    K -->|a kill misses, or supports can keep their gear| S
     K --> W[Report]
     R --> V[Verdict for every rune and artifact]
     V --> H[Report]
@@ -58,7 +59,7 @@ flowchart TD
 
 | File | Job | Start reading at |
 | --- | --- | --- |
-| `tools/team_optimizer.py` | Picks builds and checks PvE plans | `main`, then `_optimise` |
+| `tools/team_optimizer.py` | Picks builds and checks PvE plans | `main`, then `optimise` and `_optimise` |
 | `tools/sw_review.py` | Judges runes and artifacts | `main`, then `Review.runes` and `Review.judge` |
 | `tools/atb_sim.py` | Attack bar simulator you can run by itself | `simulate_plan` |
 | `tools/sw_html.py` | Turns results into offline web pages. It makes no judgments | `write_review`, `write_team` |
@@ -68,7 +69,8 @@ flowchart TD
 
 `team_optimizer.py` is the big one, at over 4,000 lines. The start of the file is mostly tables of game facts, such as
 which skills ignore DEF, always crit or give an extra turn. The logic starts at the "monster data" heading. The function
-at its centre, `_optimise`, is long but runs in the order described below.
+at its centre, `_optimise`, builds and checks the team once. It is long but runs in the order of steps 1 to 8 below. The
+short `optimise` around it decides whether to run it again (step 9).
 
 ## 3. One team, from start to finish
 
@@ -178,18 +180,26 @@ With 229 runes, Julie alone has about 2.9 billion possible builds. A real accoun
 them in three moves.
 
 1. **Drop runes that can't win** (`pareto`). Within each slot and set, a rune that is equal or worse than another in every
-   stat that matters is removed. For Julie, this cuts 229 candidates to 173. On a big account, each set then keeps at
-   most its 80 best runes per slot.
+   stat that matters is removed. For Julie, this cuts 229 candidates to 173. On a big account, each set then keeps
+   only its best runes per slot.
 2. **Fill slots one at a time, keeping only the best** (`beam`). This is called a beam search. After slot 1 it has 29
-   partial builds. After slot 2 it has 694. By slot 3 there are over 22,000, so it starts throwing away the weakest.
+   partial builds, and slot 2 makes about 700. From there it keeps only the best of each group, and throws the rest away.
    - Partial builds are compared as if every empty slot got the best value of every stat. This is too generous on
      purpose, so a build is only ruled out when it truly can't meet a limit.
    - Partial builds with different set counts are kept in separate groups. Without that, a half-finished Violent set
      would lose to a pile of strong broken runes and never get finished.
 3. **Try swaps** (`refine`). Take the winner, and test replacing every one or two runes. Repeat until nothing improves.
 
-This finds a very good build, not a guaranteed best one. A test compares it with checking every combination on six small
-random boxes, and it must find the best score there to within 0.2%.
+How much is kept depends on the run (`search_width`). When the team has planned kills, the first search is a quick one:
+
+| Search | Best runes per set and slot | Partial builds per group | Partial builds in all |
+| --- | --- | --- | --- |
+| Quick: the first search when there are planned kills | 20 | 150 | 5,000 |
+| Normal: teams without planned kills | 80 | 600 | 20,000 |
+| Wide: only for a monster whose planned kill misses (step 9) | 240 | 1,800 | 60,000 |
+
+This finds a very good build, not a guaranteed best one. A test compares the normal search with checking every
+combination on six small random boxes, and it must find the best score there to within 0.2%.
 
 If no build passes the limits, the search runs once more, steered toward the limits instead of the score. Only after
 that does it say "no build".
@@ -214,8 +224,8 @@ Before each search, the code works out the speed range that monster is allowed:
 Monsters are built one at a time, and a rune that has been taken is gone. That makes the order matter: highest `priority`
 first, then the order in the file. Several passes repair the damage a fixed order can do.
 
-1. **First pass** (`build_pass`). Bernard and Galleon get builds, and Galleon ends at 187 speed. Now Julie is stuck. To
-   move right after him behind Bernard's boost she needs at least 187, but the default gap of 5 allows her 182 at most.
+1. **First pass** (`build_pass`). Bernard and Galleon get builds, and Galleon ends at 185 speed. Now Julie is stuck. To
+   move right after him behind Bernard's boost she needs at least 187, but the default gap of 5 allows her 180 at most.
    No build can do both.
 2. **Retry with the failures first.** The team is built again starting with Julie, and this time all three get a build.
    The second try is kept only if more monsters end up with one.
@@ -240,6 +250,10 @@ This list decides what counts in the next step. `time_debuffs` and `time_buffs` 
 helps hits that come after it, and a buff only helps while it lasts. When a dungeon is planned wave by wave, bars reset
 between waves and cooldowns carry over.
 
+For those wave-by-wave plans, `speed_slack` then plays the moves again with one monster a little slower each time, up to 10
+speed. The report says how much speed each monster can lose before the order changes. A monster with none to spare breaks
+the plan with one wrong rune.
+
 ### Step 8: roll the kills (`kill_checks`)
 
 Each planned kill is played 20,000 times (`KILL_SAMPLES`). In every run:
@@ -263,12 +277,32 @@ The chances of all planned kills are multiplied into one success rate. Under 99%
 not reliable. Where something is random and can't be known, such as which ally joins a team-up attack, the kill is judged
 on the worst case.
 
-### Step 9: look for improvements
+### Step 9: go back and improve (`optimise`)
 
-- **Upgrade hunt** (when `upgrade_hunt` is on). It tries the grindstones and gems you own on the chosen runes, and lists
-  the ones that raise the success rate most. It leaves speed alone on runes that several decks share.
-- **Weaker skill** (`weaker_skill_pass`). On auto, a monster may use either skill. If a kill works with one skill but not
-  the other, the team is built again for the skill that fails. The new build is kept only if every kill still works.
+One run of steps 2 to 8 is not always the end. `optimise` looks at the kill chances and may build again, in this order. Every
+new version has to prove itself against the old one, or it is thrown away.
+
+1. **Search wider where a kill misses** (`widen_pass`). A wide search can take minutes per monster, so it is only spent on
+   the one or two monsters whose kill is under 99%. If more monsters miss, or some have no build, they get the normal
+   search instead. Everyone else keeps their build. A kill that fails only because of the move order is skipped, since more
+   damage can't fix that.
+2. **Check the weaker skill** (`weaker_skill_pass`). On auto, a monster may use either skill. If a kill works with one skill
+   but not the other, the team is built again for the skill that fails. The new build is kept only if every kill still
+   works.
+3. **Give supports their usual gear back** (`usual_gear_pass`). For tanks and speed supports, it tries the runes and
+   artifacts they carry in most of their saved decks, then the artifacts alone. The gear is kept only when no planned kill
+   gets less sure, the moves stay the same and every minimum holds. That saves you from moving gear for nothing.
+
+In the example, two of these do something you can see in the report:
+
+- *"Wider search for Julie: it found nothing better."* This is the speed problem from step 6 again. Bernard and Galleon are
+  held in place, so Julie would need at least 187 speed and may have at most 181. No search is wide enough for that, so
+  her first build stands.
+- *"Usual gear kept: Bernard (artifacts)."* The search had picked two artifacts from storage for him. His usual ones do the
+  job just as well: his speed is the same, and the kill stays at 68.2%.
+
+When `upgrade_hunt` is on, the report also tries the grindstones and gems you own on the chosen runes, and lists the ones
+that raise the success rate most. It leaves speed alone on runes that several decks share.
 
 ### Step 10: write the report (`write_report`)
 
@@ -323,7 +357,7 @@ The page runs the same Python files as the command line, so there is no second v
    [Pyodide](https://pyodide.org), which is Python compiled for browsers, and calls `optimise` or the review.
 4. `onMsg` receives the results and draws the cards, turn order and kill chances.
 
-The "Quick" search is the same search with a narrower beam: it keeps 200 builds per group instead of 600.
+The page's "Quick" setting is the same search with a narrower beam: at most 200 partial builds per group instead of 600.
 
 The Python inside `app.html` (the `BASE`, `REVIEW` and `TEAM` strings) is only the driver. It also compares each new build
 with the builds you already have. If you're changing game logic, you want `team_optimizer.py`, not this.
@@ -370,6 +404,8 @@ quickest way to learn why a strange-looking line exists.
 | An enemy mechanic that spans several hits, such as a shield or revive | `kill_checks` |
 | Extra turns, attack bar effects | `atb_simulate`, **and** the same code in `atb_sim.py` |
 | A new goal or a different score | The end of `fn`, inside `make_fn`, and the stats it cares about in `fn.dims` |
+| How wide the search is | `search_width`, `SEARCH_QUICK` and `SEARCH_WIDE` in `team_optimizer.py` |
+| When supports keep their own gear | `usual_gear_pass` in `team_optimizer.py` |
 | A build style | `STYLES` in `team_optimizer.py` |
 | Enemy stats | `pve.json` |
 | The look of a report | `sw_html.py` |

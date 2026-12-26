@@ -14,6 +14,12 @@ Zealand time.
 
 - **Added:** this changelog, with version numbers, and a [walkthrough of the code](docs/HOW-IT-WORKS.md) with an example
   team you can run. ([#24])
+- **Added:** the report says how much speed each monster can lose before the move order of a wave-by-wave plan changes.
+  ([#25])
+- **Changed:** in teams with planned kills, tanks and speed supports keep the gear from most of their saved decks, unless a
+  swap makes a kill more likely. You can turn this off for the team or for one monster. ([#25])
+- **Changed:** teams with planned kills get a quick search first, then a wider one only for the monsters whose kill misses.
+  ([#25])
 
 ## [0.5.0] (2026-12-25)
 
@@ -115,3 +121,4 @@ First public version. ([#1])
 [#22]: https://github.com/ZanReed/SW-Account-Manager/pull/22
 [#23]: https://github.com/ZanReed/SW-Account-Manager/pull/23
 [#24]: https://github.com/ZanReed/SW-Account-Manager/pull/24
+[#25]: https://github.com/ZanReed/SW-Account-Manager/pull/25
