@@ -464,5 +464,17 @@ check('search: wider only for the monsters of a kill that misses', not wide_(hit
 check('search: "normal" does one search', not wide_(nor_) and getattr(nor_[1], 'widened', None) is None)
 check('search: the wider result is never worse', mis_[1].kill_results[0][0]['low'] >= 0.98 * nor_[1].kill_results[0][0]['low'], str([round(x_[1].kill_results[0][0]['low']) for x_ in (mis_, nor_)]))
 
+# Julie only gets a build when she goes first, and ends slower than the speed rules allow once her teammates are held still: the
+# wider search has to be able to build her again at that speed
+log_ = []
+first_ = T.optimise({"content": "dungeon", "leader": "Bernard", "turn_order": ["Bernard", "Galleon", "Julie"], "usual_gear": False,
+                     "units": [{"name": "Bernard", "awaken": 2, "goal": "speed"}, {"name": "Galleon", "goal": "bruiser", "floors": {"ACC": 35, "CR": 0}, "acc_skill": 3}, {"name": "Julie", "goal": "damage", "skill": 3}],
+                     "turn_sim": {"enemies": [{"name": "Water Golem", "spd": 119}], "turns": 6},
+                     "kill_checks": [{"name": "Wave 1 golem", "target": {"def": 1224, "max_hp": 35610, "element": "Water", "res": 50, "low_hp_reduction": [0.5, 40]}, "attackers": [{"unit": "Julie", "skill": 3}], "debuffs": [{"unit": "Galleon", "skill": 3, "effect": "def_break"}]}]},
+                    T.Account(D), DATA, log=lambda *a_: log_.append(' '.join(map(str, a_))))
+after_ = log_[next((i_ for i_, l_ in enumerate(log_) if l_.startswith('Searching wider')), len(log_)):]
+check('search: the wider search can build a monster that only worked when it went first', any('first' in l_ and 'trying again' in l_ for l_ in log_[:len(log_) - len(after_)]) and any(l_.startswith('Julie: damage') for l_ in after_) and not any('no build fits' in l_ for l_ in after_), str(log_))
+check('search: its report still says why that monster was built first', any(n_.startswith('Build order: Julie') for n_ in first_[3]), str(first_[3])[:300])
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)
