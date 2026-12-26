@@ -2759,6 +2759,11 @@ def kill_rate(res):
         p *= r['chance']; near += min(1.0, r['low'] / r['need']) if r.get('need') else 1.0
     return p, near
 
+def plan_of(res):
+    """The simulated moves of a built team, per wave up to the move that ends it: [[(monster, skill)]]."""
+    w = getattr(res[1], 'wave_results', None) or ({1: res[1].turn_results} if getattr(res[1], 'turn_results', None) else {})
+    return [[(m['name'], m['skill']) for m in t['moves'] if t.get('ends_at') is None or m['n'] <= t['ends_at']] for _, t in sorted(w.items())]
+
 def widen_pass(team, first, acc, data, log=print):
     """Second, wider search for the monsters of a planned kill that misses (Zan 2026-12-26: a wider search found up to 6% more
     on one monster, and it is only worth the time where a kill needs it). Everyone else keeps the build of the quick search.
@@ -2777,13 +2782,21 @@ def widen_pass(team, first, acc, data, log=print):
         now = None if unbuilt or len(who) > WIDE_UNITS else 'wide'
         if info and now is None: break   # the normal search has been done already
         log('Searching wider for ' + ', '.join(who))
-        try: second = _optimise(dict(json.loads(json.dumps(pin_units(team, units, who))), _search=now), acc, data, log=log)
+        t2 = pin_units(team, units, who)
+        if not unbuilt:
+            for s, u in zip(t2['units'], units):
+                if u.name in who: s['_spd_was'] = u.result['spd']
+        try: second = _optimise(dict(json.loads(json.dumps(t2)), _search=now), acc, data, log=log)
         except SystemExit: break
         built = lambda res: sum(bool(u.result) for u in res[0])
         a, b = kill_rate(out), kill_rate(second)
         kept = built(second) > built(out) or (built(second) == built(out) and (b[0] > a[0] + 0.002 or (b[0] >= a[0] - 0.002 and b[1] > a[1] + 1e-6)))
+        # outside the speed rules a new build has to leave every move as it was
+        if any(getattr(u, 'loose', False) for u in second[0]) and plan_of(second) != plan_of(out): kept = False
         info = dict(units=list(dict.fromkeys((info['units'] if info else []) + who)), kept=kept or bool(info and info['kept']), before=info['before'] if info else a[0], after=b[0] if kept else a[0])
-        if kept: out = second
+        if kept:
+            second[3].extend(n for n in out[3] if n.startswith('Build order:') and n not in second[3])
+            out = second
         if now == 'wide': break
     if not info: return out
     a, b = info['before'], info['after']
@@ -2819,9 +2832,6 @@ def usual_gear_pass(team, first, acc, data, log=print):
         if r_ and set(r_) != have_r: opts.append((r_, a_ or None))   # no artifacts of its own: the picked ones stay
         if a_ and set(a_) != have_a: opts.append((None, a_))
         if opts: cand[u.name] = opts
-    def plan_of(res):
-        w = getattr(res[1], 'wave_results', None) or ({1: res[1].turn_results} if getattr(res[1], 'turn_results', None) else {})
-        return [[(m['name'], m['skill']) for m in t['moves'] if t.get('ends_at') is None or m['n'] <= t['ends_at']] for _, t in sorted(w.items())]
     tight = lambda res: min([r['spare'] for r in getattr(res[1], 'speed_slack', None) or []] or [0])
     broken = lambda res: sum('BROKEN' in n for n in res[3])
     def attempt(cur, picks):
@@ -3170,6 +3180,11 @@ def _optimise(team, acc, data, log=print):
             if o and o.result:
                 if sign > 0: lo = max(lo, o.result['spd'] + gap_for(u, o)); why.append(f"above {o.name} ({o.result['spd']})")
                 else: hi = min(hi, o.result['spd'] - gap_for(o, u)); why.append(f"below {o.name} ({o.result['spd']})")
+        # a monster searched again while its teammates are held still (widen_pass) may always keep the speed it had: when the
+        # team only worked by building it first, the rules above would otherwise leave it no speed at all
+        was_ = u.spec.get('_spd_was')
+        if was_ is not None:
+            u.loose = not lo <= was_ <= hi; lo, hi = min(lo, was_), max(hi, was_)
         buffs = set(u.spec['buffs']) if 'buffs' in u.spec else set(team_buffs)
         sm = {int(k): {STID[x] for x in v} for k, v in (u.spec.get('slot_main') or {}).items()}
         slot_ok = lambda r, sm=sm: (r['slot'] not in sm) or (r['main'] in sm[r['slot']])
