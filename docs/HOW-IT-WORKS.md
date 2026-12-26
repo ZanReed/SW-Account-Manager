@@ -9,7 +9,7 @@ code links.
 - What changed and when: [CHANGELOG.md](../CHANGELOG.md).
 
 Functions are named instead of line numbers, because line numbers move. To find one:
-`grep -n "def beam" tools/team_optimizer.py`. The numbers in the examples are from 26 December 2026 and will drift as
+`grep -n "def beam" tools/team_optimizer.py`. The numbers in the examples are from 27 December 2026 and will drift as
 the tools improve.
 
 **Contents**
@@ -146,18 +146,18 @@ rule that an Intangible rune only completes a set when it is the build's only br
 
 | Step | Value |
 | --- | --- |
-| ATK, from the stats above | 2,948 |
+| ATK, from the stats above | 3,046 |
 | ATK buff: 50%, raised 6% by an artifact line, rounded down to 53% | x 1.53 |
 | Skill multiplier per hit | x 1.2 |
-| Crit: 1 + 205% crit damage + 15% from skill-ups | x 3.20 |
+| Crit: 1 + 189% crit damage + 15% from skill-ups | x 3.04 |
 | Golem DEF: 1,224 cut by 70% is 367, then 1000 / (1140 + 3.5 x 367) | x 0.412 |
-| **Skill damage for one hit** | **about 7,141** |
-| Artifact additional damage, which ignores DEF | + 1,241 |
-| **Total for one hit** | **about 8,382** |
+| **Skill damage for one hit** | **about 7,009** |
+| Artifact additional damage, which ignores DEF | + 1,275 |
+| **Total for one hit** | **about 8,284** |
 
 The skill hits six times, and the loop checks the enemy's HP before each hit. Three hits take the golem under half HP, so
-its passive cuts hits 4 to 6 to about 5,029 each. Six crits add up to 40,234, which beats its 35,610 HP. Simply
-multiplying one hit by six would give 50,292, about 25% too much. That is why damage is worked out hit by hit.
+its passive cuts hits 4 to 6 to about 4,970 each. Six crits add up to 39,763, which beats its 35,610 HP. Simply
+multiplying one hit by six would give 49,704, about 25% too much. That is why damage is worked out hit by hit.
 
 **Score** (`fn`, at the end of `make_fn`). It depends on the monster's goal:
 
@@ -265,13 +265,13 @@ Each planned kill is played 20,000 times (`KILL_SAMPLES`). In every run:
 
 The chance of the kill is the share of runs where the enemy's HP runs out. In the example:
 
-> Julie S3 deal about 35,431 (unlucky 1 in 100: 21,239) against 35,610 HP: happens 68.2% of the time.
+> Julie S3 deal about 35,323 (unlucky 1 in 100: 21,310) against 35,610 HP: happens 70.1% of the time.
 
-The report also explains why. With DEF break the kill happens 80.5% of the time, and without it never. Since the DEF break
-only lands about 85% of the time, that leaves about 68%.
+The report also explains why. With DEF break the kill happens 82.7% of the time, and without it never. Since the DEF break
+only lands about 85% of the time, that leaves about 70%.
 
-Compare that with the average: 35,431 damage against 35,610 HP looks like a near miss every time. Rolling every hit shows
-it is really a kill two times out of three. This is why the tool never judges a plan on average damage.
+Compare that with the average: 35,323 damage against 35,610 HP looks like a near miss every time. Rolling every hit shows
+it is really a kill about seven times out of ten. This is why the tool never judges a plan on average damage.
 
 The chances of all planned kills are multiplied into one success rate. Under 99% (`RELIABLE_RATE`), the team is marked as
 not reliable. Where something is random and can't be known, such as which ally joins a team-up attack, the kill is judged
@@ -284,7 +284,8 @@ new version has to prove itself against the old one, or it is thrown away.
 
 1. **Search wider where a kill misses** (`widen_pass`). A wide search can take minutes per monster, so it is only spent on
    the one or two monsters whose kill is under 99%. If more monsters miss, or some have no build, they get the normal
-   search instead. Everyone else keeps their build. A kill that fails only because of the move order is skipped, since more
+   search instead. Everyone else keeps their build. The monster may keep the speed it had, even outside its speed range,
+   as long as the simulated moves stay the same. A kill that fails only because of the move order is skipped, since more
    damage can't fix that.
 2. **Check the weaker skill** (`weaker_skill_pass`). On auto, a monster may use either skill. If a kill works with one skill
    but not the other, the team is built again for the skill that fails. The new build is kept only if every kill still
@@ -295,11 +296,11 @@ new version has to prove itself against the old one, or it is thrown away.
 
 In the example, two of these do something you can see in the report:
 
-- *"Wider search for Julie: it found nothing better."* This is the speed problem from step 6 again. Bernard and Galleon are
-  held in place, so Julie would need at least 187 speed and may have at most 181. No search is wide enough for that, so
-  her first build stands.
+- *"Wider search for Julie: all planned kills together went from 68.2% to 70.1%."* The wide search found her a new
+  slot 5 and slot 6 rune. Her average damage went *down* a little, from 35,431 to 35,323, but the kill happens more often. That is the
+  kill-chance score from step 3 at work.
 - *"Usual gear kept: Bernard (artifacts)."* The search had picked two artifacts from storage for him. His usual ones do the
-  job just as well: his speed is the same, and the kill stays at 68.2%.
+  job just as well: his speed is the same, and the kill stays at 70.1%.
 
 When `upgrade_hunt` is on, the report also tries the grindstones and gems you own on the chosen runes, and lists the ones
 that raise the success rate most. It leaves speed alone on runes that several decks share.
@@ -427,7 +428,7 @@ Then add a check to the tests, and read [CONTRIBUTING.md](../CONTRIBUTING.md) be
 - **Combat speed and in-game speed are different.** `spd` includes base, towers and leader skill. The report's "In-game
   SPD" is only runes plus the Swift bonus, which is the number players quote.
 - **A score is for comparing builds of one monster.** Don't compare scores between monsters or goals. The log can also show
-  a higher score than the report: 51,856 and 34,572 for Julie. The first includes the kill-chance bonus that picks the
+  a higher score than the report: 52,928 and 34,479 for Julie. The first includes the kill-chance bonus that picks the
   runes, and the second is plain damage.
 - **The attack bar code exists twice**, in `atb_sim.py` and `team_optimizer.py`, so each file works by itself. A test fails
   if the two copies differ.
