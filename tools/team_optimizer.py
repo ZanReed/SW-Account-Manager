@@ -436,6 +436,11 @@ TEAM_HELP = """Team file keys (JSON):
   weaker_skill false: turn off the second build. By default, when one monster makes a planned kill alone with the planned
                skill but not with its other one, the team is built once more with its runes and artifacts picked for the
                skill that fails (its own Brand counted), and kept only if every planned kill still works
+  search       "auto" (default): with kill_checks, a quick search first, then a wider one only for the monsters of a planned kill
+               that misses. "normal": one search at the normal width, as teams without kill_checks always get
+  usual_gear   false: always give supports the best free gear. By default, with kill_checks, a tank or other support keeps the
+               runes and artifacts of most of its saved decks (or its artifacts alone) when no planned kill gets less sure,
+               the move order holds and every minimum is met. (unit) usual_gear true / false: add or leave out that monster
   upgrade_hunt true: after the build, try every held grindstone and enchanted gem on the picked runes and list the ones that help most
                      ("grinds" = grindstones only)
                (by success rate when the team has kill_checks, else by goal score). Gems are not tried
@@ -1539,6 +1544,14 @@ def score_arrays(V, S, fn, tracked):
     nint = (S == INTANG).sum(1)
     sc, ok = fn(V, counts, nint, S)
     return np.where(ok & (nint <= 1), sc, -1e18)
+
+WIDE_UNITS = 2
+SEARCH_QUICK, SEARCH_WIDE = (150, 20, 5000), 3   # beam() sizes for a first pass with planned kills, and the factor for kills that miss
+def search_width(team):
+    """beam()'s width, cap and max_states for this run: its defaults, or for the team's "_search" the quick or the wide ones
+    (see widen_pass)."""
+    k = team.get('_search'); base = beam.__defaults__
+    return tuple(min(a, b) for a, b in zip(base, SEARCH_QUICK)) if k == 'quick' else tuple(n * SEARCH_WIDE for n in base) if k == 'wide' else base
 
 def beam(pool, fn, tracked, slot_ok, width=600, cap=80, max_states=20000, *, alts=None):
     dims = sorted(set(fn.dims))
@@ -2680,7 +2693,7 @@ def with_standing(team):
     team['_standing'] = got
     return team
 
-def weaker_skill_pass(team, first, acc, data, log=print):
+def weaker_skill_pass(team, first, acc, data, log=print, quick=False):
     """Second build for a monster whose own planned kill works with one skill and fails with the other (Zan 2026-12-24, Agrius on
     the Steel Fortress boss: auto may use either, so runes and artifacts belong to the skill that fails). The team is built again
     with that monster scored on both skills: the planned one must still kill, and the other one takes everything beyond that.
@@ -2704,9 +2717,13 @@ def weaker_skill_pass(team, first, acc, data, log=print):
         tg = {('defense' if k == 'def' else k): v for k, v in r['target'].items() if not str(k).startswith('_') and k not in ('steel_will_buffs', 'shield_pct')}
         t2['units'][i]['_both'] = dict(main=q['skill'], skill=q['alt'], hp=float(q['need']), buffs=q['buffs'], target=tg)
         log(f"{q['unit']}: S{q['skill']} makes {r['name']}, S{q['alt']} does not: building again for S{q['alt']}")
-    try: second = _optimise(t2, acc, data, log=log)
-    except SystemExit: return first
-    res2 = {r['name']: r for r in (getattr(second[1], 'kill_results', None) or ([], None))[0]}
+    # quick search first; the normal one only when the other skill then kills some of the time, where a stronger build matters
+    for mode in (['quick', None] if quick else [None]):
+        try: second = _optimise(dict(json.loads(json.dumps(t2)), _search=mode), acc, data, log=log)
+        except SystemExit: return first
+        res2 = {r['name']: r for r in (getattr(second[1], 'kill_results', None) or ([], None))[0]}
+        now_ = [x['chance'] for r, q in todo.values() for x in res2.get(r['name'], {}).get('relies_on') or [] if x['unit'] == q['unit']]
+        if not any(0.05 < c < RELIABLE_RATE for c in now_): break
     ok = all(u2.result for u, u2 in zip(units, second[0]) if u.result) and all(
         r['name'] in res2 and not res2[r['name']].get('error') and res2[r['name']]['chance'] >= min(0.99, r['chance'] - 0.002) for r in kr[0] if not r.get('error'))
     info = []
@@ -2726,10 +2743,145 @@ def weaker_skill_pass(team, first, acc, data, log=print):
     out[1].weaker_skill = info
     return out
 
+def pin_units(team, units, free=()):
+    """The team file with every built monster held on the runes, artifacts and relic it has now, except those named in free."""
+    t = dict(team, units=[dict(s) for s in team['units']])
+    for s, u in zip(t['units'], units):
+        if u.name in free or u.locked or not u.result or not u.result.get('runes'): continue
+        s.update(use_runes=[r['id'] for r in u.result['runes']], use_arts=[a['id'] for a in u.result['arts'] if a], relic=(u.result.get('relic') or {}).get('id') or 'none')
+    return t
+
+def kill_rate(res):
+    """(chance that every planned kill works, how close the unlucky damage comes) to compare two builds of one team."""
+    kr = (getattr(res[1], 'kill_results', None) or ([], None))[0]; p = 1.0; near = 0.0
+    for r in kr:
+        if r.get('error'): return 0.0, 0.0
+        p *= r['chance']; near += min(1.0, r['low'] / r['need']) if r.get('need') else 1.0
+    return p, near
+
+def widen_pass(team, first, acc, data, log=print):
+    """Second, wider search for the monsters of a planned kill that misses (Zan 2026-12-26: a wider search found up to 6% more
+    on one monster, and it is only worth the time where a kill needs it). Everyone else keeps the build of the quick search.
+    Up to WIDE_UNITS monsters get the wide search; more than that, or a team the quick search could not finish, gets the
+    normal one, because a wide search can take minutes per monster. What it did is in ctx.widened."""
+    out, info, mode = first, None, None
+    for _ in range(2):
+        units, ctx = out[0], out[1]; kr = (getattr(ctx, 'kill_results', None) or ([], None))[0]
+        # damage can't repair a kill that only fails on the move order or a skill on cooldown
+        miss = [r for r in kr if not r.get('error') and r['chance'] < RELIABLE_RATE and (r.get('chance_no_turns') is None or r['chance_no_turns'] < RELIABLE_RATE)]
+        unbuilt = any(not u.result for u in units)
+        who = [u.name for u in units] if unbuilt else list(dict.fromkeys(p['unit'] for r in miss for p in r.get('parts') or []))
+        spec = {u.name: s for u, s in zip(units, team['units'])}
+        who = [n for n in who if n in spec and not spec[n].get('use_runes') and not spec[n].get('locked')]
+        if not who: break
+        now = None if unbuilt or len(who) > WIDE_UNITS else 'wide'
+        if info and now is None: break   # the normal search has been done already
+        log('Searching wider for ' + ', '.join(who))
+        try: second = _optimise(dict(json.loads(json.dumps(pin_units(team, units, who))), _search=now), acc, data, log=log)
+        except SystemExit: break
+        built = lambda res: sum(bool(u.result) for u in res[0])
+        a, b = kill_rate(out), kill_rate(second)
+        kept = built(second) > built(out) or (built(second) == built(out) and (b[0] > a[0] + 0.002 or (b[0] >= a[0] - 0.002 and b[1] > a[1] + 1e-6)))
+        info = dict(units=list(dict.fromkeys((info['units'] if info else []) + who)), kept=kept or bool(info and info['kept']), before=info['before'] if info else a[0], after=b[0] if kept else a[0])
+        if kept: out = second
+        if now == 'wide': break
+    if not info: return out
+    a, b = info['before'], info['after']
+    info['text'] = 'Wider search for ' + ', '.join(info['units']) + (f": all planned kills together went from {a:.1%} to {b:.1%}." if info['kept'] and b > a + 0.002 else ': it found stronger builds, but the success rate stays about the same.' if info['kept'] else ': it found nothing better, so the first builds stand.')
+    out[1].widened = info; out[3].append(info['text'])
+    return out
+
+def usual_gear(acc, uid):
+    """The runes and artifacts a monster carries in most of its saved decks (what it wears now on a tie): (runes, artifacts)."""
+    u = acc.units.get(uid) or {}
+    worn = (tuple(sorted(r['rune_id'] for r in u.get('runes') or [])), tuple(sorted(a['rid'] for a in u.get('artifacts') or [])))
+    seen = [(tuple(sorted(e.get('rune_id_list') or [])), tuple(sorted(e.get('artifact_id_list') or []))) for d in acc.D.get('deck_list') or [] for e in d.get('equip') or [] if e.get('unit_id') == uid] + [worn]
+    out = []
+    for k, n in ((0, 6), (1, 2)):
+        c = Counter(x[k] for x in seen if len(x[k]) == n)
+        out.append(list(max(c, key=lambda g: (c[g], g == worn[k]))) if c else [])
+    return tuple(out)
+
+def usual_gear_pass(team, first, acc, data, log=print):
+    """Gives tanks and other supports the gear they already use everywhere, unless a swap improves a planned kill (Zan
+    2026-12-26: Euldong and Bernard kept their usual artifacts and no kill got worse). Tries all supports' usual builds at
+    once, then one by one, runes and artifacts first and artifacts alone second. A change is kept only when no planned kill gets less
+    sure, the moves stay the same, nobody has less spare speed than the tightest monster had, and every minimum still holds. Team
+    "usual_gear": false turns it off; a unit's own "usual_gear" true / false adds or leaves out that monster."""
+    units, ctx = first[0], first[1]
+    if not getattr(ctx, 'kill_results', None) or team.get('usual_gear', True) is False or team.get('_build_only') or any(not u.result for u in units): return first
+    cand = {}
+    for u, s in zip(units, team['units']):
+        if u.locked or s.get('use_runes') or s.get('use_arts') or not s.get('usual_gear', u.goal not in ('damage', 'bruiser')): continue
+        have_r, have_a = {r['id'] for r in u.result['runes']}, {a['id'] for a in u.result['arts'] if a}
+        r_, a_ = usual_gear(acc, u.uid)
+        opts = []
+        if r_ and set(r_) != have_r: opts.append((r_, a_ or None))   # no artifacts of its own: the picked ones stay
+        if a_ and set(a_) != have_a: opts.append((None, a_))
+        if opts: cand[u.name] = opts
+    def plan_of(res):
+        w = getattr(res[1], 'wave_results', None) or ({1: res[1].turn_results} if getattr(res[1], 'turn_results', None) else {})
+        return [[(m['name'], m['skill']) for m in t['moves'] if t.get('ends_at') is None or m['n'] <= t['ends_at']] for _, t in sorted(w.items())]
+    tight = lambda res: min([r['spare'] for r in getattr(res[1], 'speed_slack', None) or []] or [0])
+    broken = lambda res: sum('BROKEN' in n for n in res[3])
+    def attempt(cur, picks):
+        t = pin_units(team, cur[0]); held = {}
+        for s, u in zip(t['units'], cur[0]):
+            if u.name in picks:
+                r_, a_ = picks[u.name]
+                if r_: s['use_runes'] = r_
+                if a_: s['use_arts'] = a_
+            for i in (s.get('use_runes') or []) + (s.get('use_arts') or []):
+                if i in held: return None      # somebody else on the team has it
+                held[i] = u.name
+        try: new = _optimise(dict(json.loads(json.dumps(t)), weaker_skill=False, alternatives=False), acc, data, log=lambda *a: None)
+        except SystemExit: return None
+        if any(not u.result for u in new[0]) or plan_of(new) != plan_of(cur) or tight(new) < tight(cur) or broken(new) > broken(cur): return None
+        for u, o in zip(new[0], cur[0]):
+            sp = u.spec.get('speed') or {}; plus = u.result['rune_spd'] + u.result['swift_b']
+            if u.name in picks and not sp.get('min_plus', 0) <= plus <= sp.get('max_plus', 10_000): return None
+            if set((x['key'] for x in u.result.get('short') or [])) - set((x['key'] for x in o.result.get('short') or [])): return None
+        old = {r['name']: r for r in cur[1].kill_results[0]}
+        for r in new[1].kill_results[0]:
+            o = old.get(r['name'])
+            if not o or bool(r.get('error')) != bool(o.get('error')): return None
+            if not r.get('error') and (r['chance'] < min(o['chance'], 1) - 0.002 or (o['chance'] < RELIABLE_RATE and r['low'] < o['low'] * 0.995)): return None
+        return new
+    cur = first; kept = {}
+    if cand:
+        log('Trying the usual gear of ' + ', '.join(cand))
+        full = {n: o[0] for n, o in cand.items()}; arts_ = {n: o[-1] for n, o in cand.items()}
+        for picks in ([full, arts_] if len(cand) > 1 and full != arts_ else [full] if len(cand) > 1 else []):
+            new = attempt(cur, picks)
+            if new: cur = new; kept = dict(picks); break
+        for n, opts in cand.items():
+            for o in opts:
+                if n in kept and (kept[n][0] or not o[0]): break
+                new = attempt(cur, {n: o})
+                if new: cur = new; kept[n] = o; break
+    if not kept: return first
+    # the held rerun has no other options and fewer notes: carry over what still describes the builds
+    was = {u.name: u.result for u in units}
+    for u in cur[0]:
+        if u.name not in kept and was[u.name].get('alts'): u.result['alts'] = was[u.name]['alts']
+    for k in ('weaker_skill', 'widened'):
+        if getattr(ctx, k, None) is not None: setattr(cur[1], k, getattr(ctx, k))
+    cur[3].extend(n for n in first[3] if n not in cur[3] and n.startswith(('Priority:', 'Build order:', 'Trade-back:', 'Built for the weaker skill:', 'Wider search')))
+    info = [dict(unit=n, runes=bool(o[0]), artifacts=bool(o[1]), before=was[n]['score'], after=next(u.result['score'] for u in cur[0] if u.name == n)) for n, o in kept.items()]
+    txt = 'Usual gear kept: ' + ', '.join(f"{x['unit']} ({' and '.join(w for w in ('runes', 'artifacts') if x[w])})" for x in info) + '. A swap improved no planned kill, so there is nothing to move for them.'
+    cur[1].usual_gear = dict(units=info, text=txt); cur[3].append(txt)
+    return cur
+
 def optimise(team, acc, data, log=print):
-    """Builds the team (see _optimise), then once more when a planned kill hangs on which skill a monster uses."""
+    """Builds the team (see _optimise). With planned kills the search is quick first and wider only where a kill misses
+    (widen_pass); then the team is built once more when a kill hangs on which skill a monster uses, and supports get their
+    usual gear back where it costs no kill."""
     team = json.loads(json.dumps(team))
-    return weaker_skill_pass(team, _optimise(json.loads(json.dumps(team)), acc, data, log=log), acc, data, log=log)
+    quick = bool(team.get('kill_checks')) and team.get('search', 'auto') == 'auto' and not team.get('_build_only')
+    first = _optimise(dict(json.loads(json.dumps(team)), **({'_search': 'quick'} if quick else {})), acc, data, log=log)
+    if quick: first = widen_pass(team, first, acc, data, log=log)
+    first = weaker_skill_pass(team, first, acc, data, log=log, quick=quick)
+    return usual_gear_pass(team, first, acc, data, log=log)
 
 def _optimise(team, acc, data, log=print):
     apply_settings(team.get('settings'))
@@ -3075,10 +3227,10 @@ def _optimise(team, acc, data, log=print):
         for it in range(3):
             f, L = art_flat(cur_arts)
             fn = fn_factory(f, L)
-            sc, rs = beam(pool, fn, tracked, slot_ok, alts=alts_now if want_alts else None)
+            sc, rs = beam(pool, fn, tracked, slot_ok, *search_width(team), alts=alts_now if want_alts else None)
             if rs is None and getattr(fn, 'limit_prog', None) is not None:   # second search, steered toward the limits
                 fn.floor_prog = fn.limit_prog
-                sc, rs = beam(pool, fn, tracked, slot_ok, alts=alts_now if want_alts else None)
+                sc, rs = beam(pool, fn, tracked, slot_ok, *search_width(team), alts=alts_now if want_alts else None)
             if rs is None:
                 if best[1] is None:
                     nt.append(f'{u.name}: no build meets the constraints (combat speed {lo}-{hi if hi < 10_000 else "any"} from the turn order and speed rules'
@@ -3355,11 +3507,12 @@ def _optimise(team, acc, data, log=print):
         # a kill check's "wave": n. A wave ends when its last planned kill is finished; the cooldowns left then, less one
         # tick, are what the next wave starts with.
         if ts_.get('waves'):
-            wave_to = {}; cds_ = {}; acted_ = set()
+            wave_to = {}; cds_ = {}; acted_ = set(); sim_ = []
             for wi_, wv_ in enumerate(ts_['waves'], 1):
                 cks_ = [c_ for c_ in team.get('kill_checks') or [] if int(c_.get('wave') or 1) == wi_]
                 aiw_ = ai_of(cks_)
-                tw_ = turn_sim(units, ctx, dict(ts_, enemies=wv_.get('enemies') or [], _ai=aiw_, _cd=cds_, _kills=kills_of(units, cks_), _acted=acted_, spd_cap=wv_.get('spd_cap'), atb_effects=wv_.get('atb_effects', True)))
+                plan_ = dict(ts_, name=str(wv_.get('name') or f'Wave {wi_}'), enemies=wv_.get('enemies') or [], _ai=aiw_, _kills=kills_of(units, cks_), spd_cap=wv_.get('spd_cap'), atb_effects=wv_.get('atb_effects', True))
+                tw_ = turn_sim(units, ctx, dict(plan_, _cd=cds_, _acted=acted_))
                 if not tw_: break
                 if auto_kills or any(c_.get('after_previous') for c_ in cks_):
                     order_kills(tw_['moves'], wi_); cks_ = [c_ for c_ in team['kill_checks'] if int(c_.get('wave') or 1) == wi_]
@@ -3377,23 +3530,12 @@ def _optimise(team, acc, data, log=print):
                 tw_.update(wave=wi_, name=str(wv_.get('name') or f'Wave {wi_}'), ends_at=end_,
                            cd_start={k_: dict(v_) for k_, v_ in cds_.items() if any(v_.values())})
                 wave_to[wi_] = tw_
-                nxt_ = {}
-                for u in units:
-                    if not u.result or not u.result.get('runes'): continue
-                    st_ = {s_['slot']: int((cds_.get(u.name.lower()) or {}).get(s_['slot'], 0)) for s_ in u.skills}
-                    cdv_ = {s_['slot']: atb_skill_effects(s_)['cd'] for s_ in u.skills}
-                    for m_ in tw_['moves']:
-                        if m_['side'] != 'A' or (end_ is not None and m_['n'] > end_): continue
-                        if m_.get('joined') == u.name: st_ = {k_: max(0, v_ - 1) for k_, v_ in st_.items()}   # joined a teammate's attack
-                        if m_['name'].lower() != u.name.lower(): continue
-                        for k_ in st_:
-                            if k_ != m_['skill'] and st_[k_] > 0: st_[k_] -= 1
-                        if m_['skill'] and cdv_.get(m_['skill']): st_[m_['skill']] = cdv_[m_['skill']] - 1
-                        if m_.get('cd_cut'): st_ = {k_: max(0, v_ - m_['cd_cut']) for k_, v_ in st_.items()}
-                        acted_.add(u.name.lower())
-                    nxt_[u.name.lower()] = {k_: max(0, v_ - 1) for k_, v_ in st_.items()}
+                sim_.append((dict(plan_, _acted=None), end_))
+                nxt_ = carry_cooldowns(units, cds_, tw_['moves'], end_, acted_)
                 cds_ = nxt_; trim(tw_, end_)
             if wave_to:
+                ctx.speed_slack = speed_slack(units, ctx, sim_)
+                if ctx.speed_slack: notes.append(slack_text(ctx.speed_slack))
                 ctx.wave_results = wave_to; ctx.turn_results = to = wave_to[min(wave_to)]
                 for wi_, tw_ in sorted(wave_to.items()):
                     if wi_ == min(wave_to): continue
@@ -4002,6 +4144,62 @@ def speed_ladder(units, ctx, team, data):
                 elif ref[x] != ref[y] and (sp[x] > sp[y]) != (ref[x] > ref[y]): flips.append([y, x, sp[y], sp[x]])
         out_cases.append(dict(label=label, order=sorted(names, key=lambda n: -sp[n]), flips=flips, ties=ties))
     return dict(cases=out_cases, rows=rows, tiers=tiers)
+
+def carry_cooldowns(units, cds, moves, end, acted):
+    """Cooldowns left when the next wave starts, after this wave's moves up to its end (one more tick per cleared wave).
+    Adds the monsters that moved to acted."""
+    nxt = {}
+    for u in units:
+        if not u.result or not u.result.get('runes'): continue
+        st = {s['slot']: int((cds.get(u.name.lower()) or {}).get(s['slot'], 0)) for s in u.skills}
+        cdv = {s['slot']: atb_skill_effects(s)['cd'] for s in u.skills}
+        for m in moves:
+            if m['side'] != 'A' or (end is not None and m['n'] > end): continue
+            if m.get('joined') == u.name: st = {k: max(0, v - 1) for k, v in st.items()}   # joined a teammate's attack
+            if m['name'].lower() != u.name.lower(): continue
+            for k in st:
+                if k != m['skill'] and st[k] > 0: st[k] -= 1
+            if m['skill'] and cdv.get(m['skill']): st[m['skill']] = cdv[m['skill']] - 1
+            if m.get('cd_cut'): st = {k: max(0, v - m['cd_cut']) for k, v in st.items()}
+            acted.add(u.name.lower())
+        nxt[u.name.lower()] = {k: max(0, v - 1) for k, v in st.items()}
+    return nxt
+
+SLACK_MAX = 10   # speed points tried by speed_slack
+def speed_slack(units, ctx, waves):
+    """How much speed each monster can lose before the moves up to the last planned kill of any wave change (Zan 2026-12-26: a
+    Steel Fortress team whose Teon had none to spare). waves = [(turn_sim plan, move that ends the wave)] as the run was
+    simulated. Returns [{unit, spare, more, wave, move, was, now}]; "more": it still held at SLACK_MAX, the most tried."""
+    def play():
+        cds, acted, out = {}, set(), []
+        for plan, end in waves:
+            t = turn_sim(units, ctx, dict(plan, _cd=cds, _acted=acted))
+            out.append([(m['name'], m['side'], m['skill']) for m in t['moves'] if end is None or m['n'] <= end])
+            cds = carry_cooldowns(units, cds, t['moves'], end, acted)
+        return out
+    if not waves or any(end is None for _, end in waves): return []
+    base = play(); rows = []
+    for u in units:
+        if not u.result or not u.result.get('runes'): continue
+        spd = u.result['spd']; row = dict(unit=u.name, spare=SLACK_MAX, more=True)
+        try:
+            for d in range(1, SLACK_MAX + 1):
+                u.result['spd'] = spd - d; got = play()
+                diff = next(((w, i) for w, (a, b) in enumerate(zip(base, got)) for i in range(len(a)) if i >= len(b) or a[i] != b[i]), None)
+                if diff is None: continue
+                w, i = diff; b = got[w]
+                row = dict(unit=u.name, spare=d - 1, more=False, wave=waves[w][0]['name'], move=i + 1, was=base[w][i][0], now=b[i][0] if i < len(b) else None)
+                break
+        finally: u.result['spd'] = spd
+        rows.append(row)
+    return rows
+
+def slack_text(rows):
+    def one(r):
+        if r['more']: return f"{r['unit']} {r['spare']} or more"
+        why = f"{r['now']} takes {r['was']}'s place at move {r['move']}" if r['now'] and r['now'] != r['was'] else f"{r['was']}'s skill changes at move {r['move']}"
+        return f"{r['unit']} {r['spare']} (with {r['spare'] + 1} less, {why} on {r['wave']})"
+    return 'Spare speed, how much each monster can lose before the moves up to the planned kills change: ' + '; '.join(one(r) for r in sorted(rows, key=lambda r: r['spare'])) + '.'
 
 def turn_sim(units, ctx, plan):
     """Opening turn order of the built team (team "turn_sim": {"enemies": [{"name": "Water Golem", "spd": 119}],

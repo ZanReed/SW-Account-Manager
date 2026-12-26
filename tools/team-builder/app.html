@@ -161,6 +161,7 @@ main{padding-bottom:110px}
 <label class="f">Grinds and gems that would help<select id="hunt"><option value="no">Off</option><option value="yes">After the build, try my held grindstones and gems and list the best ones</option></select></label>
 <label class="f">Other options for each monster<select id="alts"><option value="yes">Show up to nine other builds on each result card</option><option value="no">Off</option></select></label>
 <label class="f">Second pass<select id="trade"><option value="no">Off: each monster keeps what it picked</option><option value="yes">Trade runes back between monsters (two to four times slower)</option></select></label>
+<label class="f">Gear for supports<select id="usual"><option value="yes">With planned kills, keep the gear they usually wear unless a swap improves a kill</option><option value="no">Always pick the best free gear</option></select></label>
 <label class="f">Search<select id="quality"><option value="full">Thorough (about 30 seconds per monster on a computer)</option><option value="quick">Quick (faster, can miss the best build)</option></select></label>
 </div></details>
 </section>
@@ -265,10 +266,10 @@ const MAINS = { 2: ['SPD', 'ATK%', 'HP%', 'DEF%'], 4: ['CR', 'CD', 'ATK%', 'HP%'
 const FLOORS = [['ACC', 'Accuracy'], ['CR', 'Crit rate'], ['RES', 'Resistance'], ['HP', 'HP'], ['DEF', 'DEF'], ['ATK', 'ATK'], ['CD', 'Crit damage']];
 const GOALS = [['speed', 'Speed'], ['damage', 'Damage'], ['bruiser', 'Bruiser'], ['tank', 'Tank']];
 const GOAL_HELP = { speed: 'As fast as possible, then as bulky as possible.', damage: 'Most damage from one skill.', bruiser: 'Damage times bulk. Keeps at least 70% crit rate unless you set your own.', tank: 'Most effective HP.' };
-const EXAMPLE = { efail: 'auto', emin: 'auto', hunt: 'no', alts: 'yes', espd: '', tiers: '', content: 'siege', leader: 'Galleon', pool: 'all', tdef: 1000, thp: 35000, tel: '', tbrk: 'auto', margin: 5, quality: 'full', keep: 'no', trade: 'no', view: 'plus', dres: '', dimm: '', dmoves: [], mode: 'siege', dungeon: '', stage: '', enemy: '', tp: {}, allies: [], kills: [], order: ['Bernard', 'Galleon', 'Julie'], example: true,
+const EXAMPLE = { usual: 'yes', efail: 'auto', emin: 'auto', hunt: 'no', alts: 'yes', espd: '', tiers: '', content: 'siege', leader: 'Galleon', pool: 'all', tdef: 1000, thp: 35000, tel: '', tbrk: 'auto', margin: 5, quality: 'full', keep: 'no', trade: 'no', view: 'plus', dres: '', dimm: '', dmoves: [], mode: 'siege', dungeon: '', stage: '', enemy: '', tp: {}, allies: [], kills: [], order: ['Bernard', 'Galleon', 'Julie'], example: true,
   units: [{ key: 'Bernard', name: 'Bernard', element: 'Wind', goal: 'speed' }, { key: 'Julie', name: 'Julie', element: 'Water', goal: 'damage', skill: 3 }, { key: 'Galleon', name: 'Galleon', element: 'Water', goal: 'bruiser', four: ['Violent'], floors: { ACC: 85 }, accSkill: 3, mains: { 4: ['CD', 'CR'] } }] };
 // form fields an older saved state or the example may not set: without these the boxes showed blank or "undefined" (a player's feedback 2026-12-23)
-const FORM_DEFAULTS = { efail: 'auto', emin: 'auto', hunt: 'no', alts: 'yes', espd: '', tiers: '' };
+const FORM_DEFAULTS = { usual: 'yes', efail: 'auto', emin: 'auto', hunt: 'no', alts: 'yes', espd: '', tiers: '' };
 let state = JSON.parse(JSON.stringify(EXAMPLE));
 let DATA = null, EXPORT = null, EXPORT_TEXT = null, OWNED = [], STORED = new Set(), worker = null, exportSent = false, lastMd = '', lastHtml = '', running = false;
 
@@ -444,6 +445,7 @@ function teamFile() {
   if (state.leader) t.leader = state.leader;
   if (state.keep === 'yes') t.keep_speed_order = true;
   if (state.trade === 'yes') t.trade_back = true;
+  if (state.usual === 'no') t.usual_gear = false;
   if (state.hunt === 'yes') t.upgrade_hunt = true;
   if (state.alts !== 'no') t.alternatives = true;
   { const xr = (state.left || []).flatMap(x => x.runes || []); if (xr.length) t.exclude_runes = xr; }
@@ -1047,6 +1049,9 @@ function drawRate() {
     if (c.mix_note) dl.push(`${c.name}: ${c.mix_note}`);
     for (const q of c.relies_on || []) dl.push(`${c.name}: relies on ${q.unit} using S${q.skill}. On auto, monsters pick skills at random; with S${q.alt} there instead the kill happens ${pct(q.chance)} of the time${q.low ? ` (unlucky hit ${Math.round(q.low).toLocaleString()} of ${Math.round(q.need).toLocaleString()} HP)` : ''}.`);
     for (const q of c.def_ignored || []) dl.push({ cls: 'down', t: `${c.name}: ${q.unit} is too slow to ignore all of this boss's DEF (ignores ${pct(q.share)}). About ${q.more} more combat speed, or a higher SPD increasing effect, would cover the rest.` }); }
+  if (k.slack) dl.push(k.slack);
+  if (k.widened) dl.push({ cls: k.widened.kept ? 'up' : 'mut', t: k.widened.text });
+  if (k.usual_gear) dl.push({ cls: 'mut', t: k.usual_gear.text });
   for (const w of k.weaker_skill || []) dl.push({ cls: w.kept ? 'up' : 'mut', t: w.text });
   box.append(el('div', { class: 'chg' }, el('article', {}, tb, ...dl.map(x => typeof x === 'string' ? el('span', { class: 'mut', text: x }) : el('span', { class: x.cls, text: x.t })))), el('span', { class: 'mut', text: 'Typical = average damage. Unlucky = the damage that 99 runs in 100 beat.' }));
   // measured hits: tune a skill to what it really does in the game
@@ -1318,7 +1323,7 @@ function render() {
   $('ordersum').textContent = 'Move order: who takes their turn first' + (state.order.length ? ' (' + state.order.join(', ') + ')' : ' (not set)');
   $('orderall').hidden = state.units.every(u => state.order.includes(u.name));
   const oa = $('orderadd'); oa.replaceChildren(el('option', { value: '', text: 'Choose a monster' }), ...state.units.filter(u => !state.order.includes(u.name)).map(u => el('option', { value: u.name, text: u.name })));
-  for (const [id, k] of [['content', 'content'], ['pool', 'pool'], ['t-def', 'tdef'], ['t-hp', 'thp'], ['t-el', 'tel'], ['t-brk', 'tbrk'], ['margin', 'margin'], ['quality', 'quality'], ['keep', 'keep'], ['trade', 'trade'], ['hunt', 'hunt'], ['alts', 'alts'], ['espd', 'espd'], ['efail', 'efail'], ['emin', 'emin'], ['tiers', 'tiers']]) { if (state[k] == null) state[k] = FORM_DEFAULTS[k] ?? ''; if (document.activeElement !== $(id)) $(id).value = state[k]; }
+  for (const [id, k] of [['content', 'content'], ['pool', 'pool'], ['t-def', 'tdef'], ['t-hp', 'thp'], ['t-el', 'tel'], ['t-brk', 'tbrk'], ['margin', 'margin'], ['quality', 'quality'], ['keep', 'keep'], ['trade', 'trade'], ['usual', 'usual'], ['hunt', 'hunt'], ['alts', 'alts'], ['espd', 'espd'], ['efail', 'efail'], ['emin', 'emin'], ['tiers', 'tiers']]) { if (state[k] == null) state[k] = FORM_DEFAULTS[k] ?? ''; if (document.activeElement !== $(id)) $(id).value = state[k]; }
   renderPicks(); sync(); drawJump();
 }
 function sync() {
@@ -1555,7 +1560,7 @@ def run(team_text, quick):
         if dz: r['debuffs'] = json.loads(json.dumps(dz, default=lambda o: bool(o) if isinstance(o, np.bool_) else float(o)))
         kr = getattr(ctx, 'kill_results', None)
         if kr:
-            r['kills'] = {'total': kr[1], 'weaker_skill': getattr(ctx, 'weaker_skill', None), 'checks': [{'name': c.get('name'), 'need': c.get('need'), 'chance': c.get('chance'), 'expected': c.get('expected'), 'low': c.get('low'), 'error': c.get('error'), 'turn_note': c.get('turn_note'), 'buffs_missing': [w for p_ in (c.get('parts') or []) for w in (p_.get('buffs_missing') or [])], 'enemy_first': c.get('enemy_first'), 'chance_no_turns': c.get('chance_no_turns'),
+            r['kills'] = {'total': kr[1], 'weaker_skill': getattr(ctx, 'weaker_skill', None), 'widened': getattr(ctx, 'widened', None), 'usual_gear': getattr(ctx, 'usual_gear', None), 'slack': T.slack_text(ctx.speed_slack) if getattr(ctx, 'speed_slack', None) else None, 'checks': [{'name': c.get('name'), 'need': c.get('need'), 'chance': c.get('chance'), 'expected': c.get('expected'), 'low': c.get('low'), 'error': c.get('error'), 'turn_note': c.get('turn_note'), 'buffs_missing': [w for p_ in (c.get('parts') or []) for w in (p_.get('buffs_missing') or [])], 'enemy_first': c.get('enemy_first'), 'chance_no_turns': c.get('chance_no_turns'),
                                                     'chance_avg': c.get('chance_avg'), 'worst': c.get('worst'), 'skill_note': c.get('skill_note'), 'mix_note': c.get('mix_note'), 'full_hp_note': T.full_hp_text(c['full_hp']) if c.get('full_hp') else None, 'full_hp_ok': not (c.get('full_hp') or {}).get('missing'), 'hits': c.get('hits'), 'counter_after_hits': c.get('counter_after_hits'), 'counter_chance': c.get('counter_chance'), 'revive_pct': c.get('revive_pct'), 'revived': c.get('revived'), 'shield_pct': c.get('shield_pct'), 'counter_element': c.get('counter_element'), 'buff_block': any(d.get('effect') == 'buff_block' for d in (c.get('debuffs') or [])), 'needs_crit': bool((c.get('target') or {}).get('debuff_needs_crit')), 'chance_damage_only': c.get('chance_damage_only'), 'need_pct': c.get('need_pct'), 'enemy_turn': c.get('enemy_turn'), 'left_when_alive': c.get('left_when_alive'), 'first_break': c.get('first_break'), 'also_move': c.get('also_move'), 'late_finisher': c.get('late_finisher'), 'moves_again': c.get('moves_again'), 'relies_on': c.get('relies_on'), 'def_ignored': c.get('def_ignored'), 'better_with': c.get('better_with'), 'cautious': c.get('cautious'), 'def_break_assumed': c.get('def_break_assumed'), 'def_break_unplanned': c.get('def_break_unplanned'), 'share': c.get('share'), 'share_low': c.get('share_low'), 'effects': (c.get('target') or {}).get('_effects'),
                                                     'parts': [{k: p.get(k) for k in ('unit', 'skill', 'skill_name', 'crit_chance', 'expected', 'team_up_of', 'pull_chance', 'crit', 'noncrit', 'leave_under', 'leave_chance', 'left_share', 'left_share_unlucky', 'leave_needs', 'effects_bonus')} for p in c.get('parts', [])],
                                                     'debuffs': [{k: (bool(v) if isinstance(v, (bool, np.bool_)) else v) for k, v in d.items()} for d in c.get('debuffs', [])]} for c in kr[0]]}
@@ -1818,7 +1823,7 @@ $('file').addEventListener('change', e => takeFile(e.target.files[0]));
 const dz = $('drop');
 dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); }); dz.addEventListener('dragleave', () => dz.classList.remove('over'));
 dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('over'); takeFile(e.dataTransfer.files[0]); });
-for (const [id, k] of [['content', 'content'], ['pool', 'pool'], ['t-def', 'tdef'], ['t-hp', 'thp'], ['t-el', 'tel'], ['t-brk', 'tbrk'], ['margin', 'margin'], ['quality', 'quality'], ['keep', 'keep'], ['trade', 'trade'], ['hunt', 'hunt'], ['alts', 'alts'], ['espd', 'espd'], ['efail', 'efail'], ['emin', 'emin'], ['tiers', 'tiers'], ['leader', 'leader']]) $(id).addEventListener('input', e => { state[k] = e.target.value; sync(); });
+for (const [id, k] of [['content', 'content'], ['pool', 'pool'], ['t-def', 'tdef'], ['t-hp', 'thp'], ['t-el', 'tel'], ['t-brk', 'tbrk'], ['margin', 'margin'], ['quality', 'quality'], ['keep', 'keep'], ['trade', 'trade'], ['usual', 'usual'], ['hunt', 'hunt'], ['alts', 'alts'], ['espd', 'espd'], ['efail', 'efail'], ['emin', 'emin'], ['tiers', 'tiers'], ['leader', 'leader']]) $(id).addEventListener('input', e => { state[k] = e.target.value; sync(); });
 $('t-brk').addEventListener('change', () => render());   // the planned kills' DEF break boxes name what the automatic choice means
 $('search').addEventListener('input', renderPicks);
 $('orderadd').addEventListener('change', e => { if (e.target.value) { state.order.push(e.target.value); render(); } });
