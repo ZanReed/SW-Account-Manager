@@ -109,6 +109,11 @@ const awk = await page.evaluate(() => { const keep = JSON.stringify(state), own 
   OWNED.splice(0, OWNED.length, ...own); $('savenote').textContent = ''; Object.assign(state, JSON.parse(keep)); render(); return r; });
 check('page: a logged team with another awakening warns about its move order', awk.warned && awk.first === 'Sieq,Julie' && awk.offer && awk.second === 'Julie,Sieq' && awk.quiet && awk.alone && awk.same, JSON.stringify(awk));
 
+// supports keep their usual gear unless the player turns that off (Zan 2026-12-26)
+const ug = await page.evaluate(() => { const e = $('usual'), was = e.value, on = teamFile().usual_gear; e.value = 'no'; e.dispatchEvent(new Event('input', { bubbles: true })); const off = teamFile().usual_gear;
+  e.value = was; e.dispatchEvent(new Event('input', { bubbles: true })); return { was, on: on === undefined, off, back: teamFile().usual_gear === undefined }; });
+check('page: the usual gear choice reaches the team file', ug.was === 'yes' && ug.on && ug.off === false && ug.back, JSON.stringify(ug));
+
 await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.click('#run');
 await page.waitForTimeout(500);

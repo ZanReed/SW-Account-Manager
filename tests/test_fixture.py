@@ -429,5 +429,40 @@ pve_ = json.load(open(os.path.join(TOOLS, 'team-builder', 'pve.json'), encoding=
 half_ = {st_: {bool((e_.get('p') or {}).get('cr_halved')) == (e_['w'] == max(x_['w'] for x_ in es_)) for e_ in es_} for st_, es_ in pve_.items()}
 check('Spiritual Realm: crit rate is halved on the boss wave and only there', half_ and all(v_ == {True} for v_ in half_.values()), str(half_))
 
+# spare speed, usual gear and the wider search (Zan 2026-12-26). Hitter does the damage, Tank only has to stand there.
+def pair_(need_, wrap_=None, usual_=None, **k_):
+    """Two monsters in copies of finished gear; usual_ = the rune ids the tank's saved decks use."""
+    full_ = [c_ for c_ in D['unit_list'] if len(c_['runes']) == 6 and all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in c_['runes'])][:2]
+    Dx = json.loads(json.dumps(D)); us_ = []
+    for i_, (b_, m_) in enumerate(zip(full_, ('34112', '13911'))):
+        c_ = json.loads(json.dumps(b_)); c_['unit_id'] += (7 + i_) * 10**6; c_['unit_master_id'] = int(m_); c_['artifacts'] = []
+        for r_ in c_['runes']: r_['rune_id'] += (7 + i_) * 10**9; r_['occupied_id'] = c_['unit_id']
+        Dx['unit_list'].append(c_); us_.append({"name": DATA[m_]['name'], "awaken": DATA[m_]['awaken'], "unit_id": c_['unit_id'], **({"goal": "damage", "skill": 1} if not i_ else {"goal": "tank"})})
+    if k_.pop('fixed', False):
+        for u_, c_ in zip(us_, Dx['unit_list'][-2:]): u_['use_runes'] = [r_['rune_id'] for r_ in c_['runes']]
+    us_[1].update(k_.pop('tank', {}))
+    log_ = []
+    t_ = {"content": "dungeon", "pool": "all", "units": us_, "kill_checks": [{"name": "boss", "wave": 1, "target": {"def": 500, "max_hp": need_, "element": None, "boss": True, "spd": 60, "res": 0, "def_break": False}, "attackers": [{"unit": us_[0]['name'], "skill": 1}]}],
+          "turn_sim": {"waves": [{"name": "Wave 1", "enemies": [{"name": "boss", "spd": 60}]}]}, **k_}
+    return T.optimise(t_, T.Account(Dx), DATA, log=lambda *a_: log_.append(' '.join(map(str, a_)))) + (log_, [r_['rune_id'] for r_ in Dx['unit_list'][-1]['runes']])
+gear_ = lambda res_: {r_['id'] for r_ in res_[0][1].result['runes']}
+easy_ = pair_(1000); eas_ = {r_['unit']: r_ for r_ in easy_[1].speed_slack}
+check('spare speed: every monster gets a number, also in the report', len(eas_) == 2 and all(r_['more'] or r_['now'] for r_ in eas_.values()) and any(n_.startswith('Spare speed') for n_ in easy_[3]), str(eas_))
+fx_ = pair_(1e9, fixed=True, weaker_skill=False); fast_, slow_ = fx_[0]; fast_.result['spd'], slow_.result['spd'] = 154, 150   # a gap known by hand
+sl_ = {r_['unit']: r_ for r_ in T.speed_slack(fx_[0], fx_[1], [({'name': 'Wave 1', 'enemies': [{'name': 'boss', 'spd': 60}]}, 2)])}
+check('spare speed: counts up to the point where the next monster goes first', sl_[fast_.name]['spare'] in (3, 4) and sl_[fast_.name]['now'] == slow_.name and sl_[slow_.name]['more'], str(sl_))
+check('spare speed: not claimed when the wave does not end', T.speed_slack(fx_[0], fx_[1], [({'name': 'Wave 1', 'enemies': []}, None)]) == [])
+kept_ = pair_(1000); own_ = set(kept_[-1]); offg_ = pair_(1000, usual_gear=False); unit_off_ = pair_(1000, tank={'usual_gear': False})
+check('usual gear: a tank keeps what it wears when the kill does not need a swap', gear_(kept_) == own_ and getattr(kept_[1], 'usual_gear', None) and any('Usual gear kept' in n_ for n_ in kept_[3]), str(getattr(kept_[1], 'usual_gear', None)))
+check('usual gear: can be turned off for the team or for one monster', gear_(offg_) != own_ and gear_(unit_off_) != own_ and not getattr(offg_[1], 'usual_gear', None) and not getattr(unit_off_[1], 'usual_gear', None))
+min_ = max(int(kept_[0][1].result['stats']['hp'][0] if hasattr(kept_[0][1].result['stats']['hp'], '__len__') else kept_[0][1].result['stats']['hp']) + 1, 1)
+flo_ = pair_(1000, tank={'floors': {'hp': min_}})
+check('usual gear: not used when it breaks a minimum', flo_[0][1].result is not None and gear_(flo_) != own_, str(min_))
+hit_, mis_ = pair_(1000), pair_(1e9, weaker_skill=False); nor_ = pair_(1e9, weaker_skill=False, search='normal')
+wide_ = lambda res_: [l_ for l_ in res_[4] if l_.startswith('Searching wider')]
+check('search: wider only for the monsters of a kill that misses', not wide_(hit_) and len(wide_(mis_)) == 1 and mis_[1].widened['units'] == [mis_[0][0].name] and getattr(hit_[1], 'widened', None) is None, str((wide_(hit_), wide_(mis_))))
+check('search: "normal" does one search', not wide_(nor_) and getattr(nor_[1], 'widened', None) is None)
+check('search: the wider result is never worse', mis_[1].kill_results[0][0]['low'] >= 0.98 * nor_[1].kill_results[0][0]['low'], str([round(x_[1].kill_results[0][0]['low']) for x_ in (mis_, nor_)]))
+
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)
