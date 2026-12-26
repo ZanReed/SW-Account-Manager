@@ -214,7 +214,7 @@ def styles_schema():
 def settings_schema():
     f = ('key', 'default', 'level', 'group', 'label', 'help', 'min', 'max', 'step', 'unit')
     return {'settings': [dict(zip(f, s)) for s in SETTINGS]}
-BRUISER_CR_FLOOR = 70; RELIABLE_RATE = 0.99; TRADE_MIN_GAIN = 1.0; TRADE_MAX_LOSS = 5.0; DAMAGE_ROLL = 0.03
+BRUISER_CR_FLOOR = 70; RELIABLE_RATE = 0.99; TRADE_MIN_GAIN = 1.0; TRADE_MAX_LOSS = 5.0; DAMAGE_ROLL = 0.03; BREAK_MISS_GAIN = 0.03
 KILL_SAMPLES = 20000; KILL_DEFAULT_RES = 50; DEBUFF_DEFAULT_RES = 15; TURN_SIM_TURNS = 12
 STYLE_LEAN = 0.5; STYLE_FIRM = 1.5
 PVE_CONTENT = ('dungeon', 'raid', 'toa', 'pve')
@@ -442,6 +442,8 @@ TEAM_HELP = """Team file keys (JSON):
   usual_gear   false: always give supports the best free gear. By default, with kill_checks, a tank or other support keeps the
                runes and artifacts of most of its saved decks (or its artifacts alone) when no planned kill gets less sure,
                the move order holds and every minimum is met. (unit) usual_gear true / false: add or leave out that monster
+  break_miss   false: pick artifacts by the normal run only. By default, between artifacts that leave every planned kill as sure,
+               a damage dealer gets the ones that do more in the runs where DEF break misses or lands late
   upgrade_hunt true: after the build, try every held grindstone and enchanted gem on the picked runes and list the ones that help most
                      ("grinds" = grindstones only)
                (by success rate when the team has kill_checks, else by goal score). Gems are not tried
@@ -2836,6 +2838,124 @@ def usual_gear(acc, uid):
         out.append(list(max(c, key=lambda g: (c[g], g == worn[k]))) if c else [])
     return tuple(out)
 
+def held_attempt(team, cur, picks, acc, data):
+    """The finished team again with other gear on some monsters (picks: name -> (rune ids or None, artifact ids or None)) and
+    everything else held. None when somebody else holds a piece, a move changes, spare speed drops under the tightest monster's, a
+    minimum breaks or a planned kill gets less sure."""
+    tight = lambda res: min([r['spare'] for r in getattr(res[1], 'speed_slack', None) or []] or [0])
+    broken = lambda res: sum('BROKEN' in n for n in res[3])
+    t = pin_units(team, cur[0]); held = {}
+    for s, u in zip(t['units'], cur[0]):
+        if u.name in picks:
+            r_, a_ = picks[u.name]
+            if r_: s['use_runes'] = r_
+            if a_: s['use_arts'] = a_
+        for i in (s.get('use_runes') or []) + (s.get('use_arts') or []):
+            if i in held: return None      # somebody else on the team has it
+            held[i] = u.name
+    try: new = _optimise(dict(json.loads(json.dumps(t)), weaker_skill=False, alternatives=False), acc, data, log=lambda *a: None)
+    except SystemExit: return None
+    if any(not u.result for u in new[0]) or plan_of(new) != plan_of(cur) or tight(new) < tight(cur) or broken(new) > broken(cur): return None
+    for u, o in zip(new[0], cur[0]):
+        sp = u.spec.get('speed') or {}; plus = u.result['rune_spd'] + u.result['swift_b']
+        if u.name in picks and not sp.get('min_plus', 0) <= plus <= sp.get('max_plus', 10_000): return None
+        if set((x['key'] for x in u.result.get('short') or [])) - set((x['key'] for x in o.result.get('short') or [])): return None
+    old = {r['name']: r for r in cur[1].kill_results[0]}
+    for r in new[1].kill_results[0]:
+        o = old.get(r['name'])
+        if not o or bool(r.get('error')) != bool(o.get('error')): return None
+        if not r.get('error') and (r['chance'] < min(o['chance'], 1) - 0.002 or (o['chance'] < RELIABLE_RATE and r['low'] < o['low'] * 0.995)): return None
+    return new
+
+def break_misses(checks):
+    """The planned kills that count on a DEF break which can miss, twice: without any DEF break, and with it only for the last hit."""
+    miss, late = [], []
+    for c in checks or []:
+        if not any(d.get('effect') == 'def_break' for d in c.get('debuffs') or []) or not c.get('attackers'): continue
+        a, b = json.loads(json.dumps(c)), json.loads(json.dumps(c))
+        a['debuffs'] = [d for d in a['debuffs'] if d.get('effect') != 'def_break']; a['target'] = dict(a.get('target') or {}, def_break=False)
+        for d in b['debuffs']:
+            if d.get('effect') == 'def_break' and not d.get('_late'): d.pop('_from', None); d['_hits'] = [len(b['attackers']) - 1]
+        miss.append(a); late.append(b)
+    return miss, late
+
+def break_miss_pass(team, first, acc, data, log=print):
+    """Between artifacts that leave every planned kill as sure as it was, take the ones that do more in the runs where DEF break
+    misses or lands late (Zan 2026-12-26: additional damage on Liam decides exactly those Necropolis runs, while the overall odds
+    are the same). Kills that happen anyway without the break are left out. A swap needs BREAK_MISS_GAIN more damage from that monster in those runs and may not cost it more than that in a
+    normal run. Team "break_miss": false turns it off. What changed is in ctx.break_miss."""
+    units, ctx = first[0], first[1]; plan = getattr(ctx, 'kill_plan', None)
+    if not plan or not getattr(ctx, 'kill_results', None) or team.get('break_miss', True) is False or team.get('_build_only') or any(not u.result for u in units): return first
+    miss, late = break_misses(plan)
+    sure = lambda cs: [r['chance'] >= RELIABLE_RATE for r in kill_checks(units, ctx, json.loads(json.dumps(cs)), 2000)[0]]
+    keep_ = [i for i, (a, b) in enumerate(zip(sure(miss), sure(late))) if not (a and b)]   # the others die anyway
+    miss, late = [miss[i] for i in keep_], [late[i] for i in keep_]
+    if not miss: return first
+    spec = {u.name: x for u, x in zip(units, team['units'])}; built_for = {w.get('unit') for w in getattr(ctx, 'weaker_skill', None) or []}
+    names = {c.get('name') for c in miss}; normal = [c for c in plan if c.get('name') in names]
+    hitters = list(dict.fromkeys(p['unit'] for r in ctx.kill_results[0] if r['name'] in names for p in r.get('parts') or []))
+    pool = ctx.arts_pool; cur, info = first, []
+    def worth(us, cx, name, checks, n, on=0):   # this monster's own share of each enemy's HP, averaged over the kills
+        # on: the enemy survives such a run, so the fight goes on and the monster attacks again (skill 1, the others are cooling)
+        rs = kill_checks(us, cx, [dict(json.loads(json.dumps(c)), attackers=json.loads(json.dumps(c['attackers'])) + [dict(unit=name, skill=1)] * on) for c in checks], n)[0]
+        return sum(sum(p['expected'] for p in r.get('parts') or [] if p['unit'] == name) / max(1.0, r['need']) for r in rs) / max(1, len(rs))
+    for name in hitters:
+        x = spec.get(name) or {}
+        if x.get('locked') or x.get('use_arts') or x.get('use_runes') or name in built_for: continue
+        us, cx = cur[0], cur[1]; u = next(v for v in us if v.name == name); have = list(u.result['arts'])
+        if len(have) != 2 or any(a is None for a in have): continue
+        taken = {a['id'] for v in us if v is not u for a in v.result['arts'] if a}
+        def wear(arts):   # the finished build with other artifacts: only their flat main stats touch the stat totals
+            f0, f1 = art_flat(have)[0], art_flat(arts)[0]; st = dict(keep['stats'])
+            for k, t in (('hp', 'HP'), ('atk', 'ATK'), ('df', 'DEF')): st[k] = st[k] + f1[t] - f0[t]
+            u.result = dict(keep, arts=list(arts), stats=st)
+        keep = u.result; rows = []
+        fits = (ELEM_ID[u.m['element']], {v: k for k, v in STYLE.items()}.get(u.m['archetype'], 0))
+        try:
+            mine = [[c for c in cs if any(name in [x.get('unit') for x in [a] + (a.get('with') or [])] for a in c['attackers'])] for cs in (miss, late, normal)]
+            bad = lambda n: (worth(us, cx, name, mine[0], n, 1) + worth(us, cx, name, mine[1], n, 1)) / 2
+            hits = [({**ctx.target, **{('defense' if k == 'def' else k): v for k, v in (c.get('target') or {}).items()}, 'def_break': False, 'brand': False}, x.get('skill') or 1) for c in mine[0] for a in c['attackers'] for x in [a] + (a.get('with') or []) if x.get('unit') == name]
+            hits = [(t, u.skill(n)) for t, n in dict(((repr(t), n), (t, n)) for t, n in hits).values()]
+            def rough():   # one swing of each planned skill on an unbroken target, fast enough to sort every artifact
+                r = u.result; f, L = art_flat(r['arts']); fn = make_fn(u, cx, L, f, r.get('ts') or {}, set(r['buffs']), 0, 10_000, relic=r.get('relic'))
+                return sum(float(np.ravel(fn.damage(r['stats'], [k], tg=dict(t, hp=h)))[0]) for t, k in hits for h in (1.0, 0.5))
+            if not hits or any(k is None for _, k in hits): continue
+            bad0 = bad(1500)
+            for k, old in enumerate(have):
+                one = []
+                for a in pool:
+                    if a['type'] != old['type'] or a['id'] in taken or a['id'] == old['id'] or a[('attr', 'style')[a['type'] - 1]] not in (fits[a['type'] - 1], 98): continue
+                    wear([a if q == k else h for q, h in enumerate(have)]); one.append((rough(), a))
+                rows.append([a for _, a in sorted(one, key=lambda y: -y[0])[:5]] + [old])
+            pairs = []
+            for a in rows[0]:
+                for b in rows[1]:
+                    if a is have[0] and b is have[1]: continue
+                    wear([a, b]); pairs.append((bad(300), a, b))
+            good0 = None; options = []
+            for _, a, b in sorted(pairs, key=lambda y: -y[0])[:5]:
+                if good0 is None: u.result = keep; good0 = worth(us, cx, name, mine[2], 1500)
+                wear([a, b]); bad1 = bad(1500); good = worth(us, cx, name, mine[2], 1500)
+                if bad0 > 0 and good0 > 0 and bad1 / bad0 >= 1 + BREAK_MISS_GAIN and good / good0 >= 2 - bad1 / bad0: options.append((bad1 / bad0, good / good0, a, b))
+        finally: u.result = keep
+        for gain, normal_, a, b in options[:3]:
+            new = held_attempt(team, cur, {name: (None, [a['id'], b['id']])}, acc, data)
+            if new: cur = new; info.append(dict(unit=name, gain=gain - 1, normal=normal_ - 1)); break
+    if not info: return first
+    carry_over(first, cur, [r['unit'] for r in info])
+    txt = 'Artifacts picked for the runs where DEF break misses or lands late: ' + ', '.join(f"{r['unit']} ({r['gain']:+.0%} damage in those runs, {r['normal']:+.0%} in a normal one)" for r in info) + '. No planned kill got less sure.'
+    cur[1].break_miss = dict(units=info, text=txt); cur[3].append(txt)
+    return cur
+
+def carry_over(first, cur, changed):
+    """A rerun with held gear has no other options and fewer notes: take over what still describes the builds."""
+    was = {u.name: u.result for u in first[0]}
+    for u in cur[0]:
+        if u.name not in changed and was[u.name].get('alts'): u.result['alts'] = was[u.name]['alts']
+    for k in ('weaker_skill', 'widened', 'break_miss'):
+        if getattr(first[1], k, None) is not None and getattr(cur[1], k, None) is None: setattr(cur[1], k, getattr(first[1], k))
+    cur[3].extend(n for n in first[3] if n not in cur[3] and n.startswith(('Priority:', 'Build order:', 'Trade-back:', 'Built for the weaker skill:', 'Wider search', 'Artifacts picked for')))
+
 def usual_gear_pass(team, first, acc, data, log=print):
     """Gives tanks and other supports the gear they already use everywhere, unless a swap improves a planned kill (Zan
     2026-12-26: Euldong and Bernard kept their usual artifacts and no kill got worse). Tries all supports' usual builds at
@@ -2853,51 +2973,20 @@ def usual_gear_pass(team, first, acc, data, log=print):
         if r_ and set(r_) != have_r: opts.append((r_, a_ or None))   # no artifacts of its own: the picked ones stay
         if a_ and set(a_) != have_a: opts.append((None, a_))
         if opts: cand[u.name] = opts
-    tight = lambda res: min([r['spare'] for r in getattr(res[1], 'speed_slack', None) or []] or [0])
-    broken = lambda res: sum('BROKEN' in n for n in res[3])
-    def attempt(cur, picks):
-        t = pin_units(team, cur[0]); held = {}
-        for s, u in zip(t['units'], cur[0]):
-            if u.name in picks:
-                r_, a_ = picks[u.name]
-                if r_: s['use_runes'] = r_
-                if a_: s['use_arts'] = a_
-            for i in (s.get('use_runes') or []) + (s.get('use_arts') or []):
-                if i in held: return None      # somebody else on the team has it
-                held[i] = u.name
-        try: new = _optimise(dict(json.loads(json.dumps(t)), weaker_skill=False, alternatives=False), acc, data, log=lambda *a: None)
-        except SystemExit: return None
-        if any(not u.result for u in new[0]) or plan_of(new) != plan_of(cur) or tight(new) < tight(cur) or broken(new) > broken(cur): return None
-        for u, o in zip(new[0], cur[0]):
-            sp = u.spec.get('speed') or {}; plus = u.result['rune_spd'] + u.result['swift_b']
-            if u.name in picks and not sp.get('min_plus', 0) <= plus <= sp.get('max_plus', 10_000): return None
-            if set((x['key'] for x in u.result.get('short') or [])) - set((x['key'] for x in o.result.get('short') or [])): return None
-        old = {r['name']: r for r in cur[1].kill_results[0]}
-        for r in new[1].kill_results[0]:
-            o = old.get(r['name'])
-            if not o or bool(r.get('error')) != bool(o.get('error')): return None
-            if not r.get('error') and (r['chance'] < min(o['chance'], 1) - 0.002 or (o['chance'] < RELIABLE_RATE and r['low'] < o['low'] * 0.995)): return None
-        return new
     cur = first; kept = {}
     if cand:
         log('Trying the usual gear of ' + ', '.join(cand))
         full = {n: o[0] for n, o in cand.items()}; arts_ = {n: o[-1] for n, o in cand.items()}
         for picks in ([full, arts_] if len(cand) > 1 and full != arts_ else [full] if len(cand) > 1 else []):
-            new = attempt(cur, picks)
+            new = held_attempt(team, cur, picks, acc, data)
             if new: cur = new; kept = dict(picks); break
         for n, opts in cand.items():
             for o in opts:
                 if n in kept and (kept[n][0] or not o[0]): break
-                new = attempt(cur, {n: o})
+                new = held_attempt(team, cur, {n: o}, acc, data)
                 if new: cur = new; kept[n] = o; break
     if not kept: return first
-    # the held rerun has no other options and fewer notes: carry over what still describes the builds
-    was = {u.name: u.result for u in units}
-    for u in cur[0]:
-        if u.name not in kept and was[u.name].get('alts'): u.result['alts'] = was[u.name]['alts']
-    for k in ('weaker_skill', 'widened'):
-        if getattr(ctx, k, None) is not None: setattr(cur[1], k, getattr(ctx, k))
-    cur[3].extend(n for n in first[3] if n not in cur[3] and n.startswith(('Priority:', 'Build order:', 'Trade-back:', 'Built for the weaker skill:', 'Wider search')))
+    was = {u.name: u.result for u in units}; carry_over(first, cur, kept)
     info = [dict(unit=n, runes=bool(o[0]), artifacts=bool(o[1]), before=was[n]['score'], after=next(u.result['score'] for u in cur[0] if u.name == n)) for n, o in kept.items()]
     txt = 'Usual gear kept: ' + ', '.join(f"{x['unit']} ({' and '.join(w for w in ('runes', 'artifacts') if x[w])})" for x in info) + '. A swap improved no planned kill, so there is nothing to move for them.'
     cur[1].usual_gear = dict(units=info, text=txt); cur[3].append(txt)
@@ -2912,6 +3001,7 @@ def optimise(team, acc, data, log=print):
     first = _optimise(dict(json.loads(json.dumps(team)), **({'_search': 'quick'} if quick else {})), acc, data, log=log)
     if quick: first = widen_pass(team, first, acc, data, log=log)
     first = weaker_skill_pass(team, first, acc, data, log=log, quick=quick)
+    first = break_miss_pass(team, first, acc, data, log=log)
     return usual_gear_pass(team, first, acc, data, log=log)
 
 def _optimise(team, acc, data, log=print):
@@ -2974,7 +3064,7 @@ def _optimise(team, acc, data, log=print):
     excl = set(team.get('exclude_runes', []))
     runes = [r for r in runes if r['id'] not in excl]
     excla = set(team.get('exclude_artifacts', []))
-    arts = [a for a in arts if a['id'] not in excla]
+    arts = ctx.arts_pool = [a for a in arts if a['id'] not in excla]
     # turn order
     for n in team.get('turn_order', []):
         if n.lower() not in byname: sys.exit(f"turn_order names '{n}', which is not one of the units in the team file")
@@ -3612,7 +3702,7 @@ def _optimise(team, acc, data, log=print):
                 for a_ in c_.get('attackers') or []:
                     cl_ = (to_of(c_).get('cd_start') or {}).get(str(a_.get('unit', '')).lower())
                     if cl_: a_['_cooling'] = [s_ for s_, v_ in cl_.items() if v_]
-        res, tot = kill_checks(units, ctx, kc_)
+        ctx.kill_plan = json.loads(json.dumps(kc_)); res, tot = kill_checks(units, ctx, kc_)
         if to:
             # when does each planned kill finish in the simulated order, and has an enemy moved by then?
             for r, c_ in zip(res, team['kill_checks']):
