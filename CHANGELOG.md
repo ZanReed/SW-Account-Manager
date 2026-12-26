@@ -20,6 +20,10 @@ Zealand time.
   swap makes a kill more likely. You can turn this off for the team or for one monster. ([#25])
 - **Changed:** teams with planned kills get a quick search first, then a wider one only for the monsters whose kill misses.
   ([#25], [#26])
+- **Changed:** Liam's skill 3 ignores all DEF once the target has lost 60% of its HP. It was 58%. ([#27])
+- **Fixed:** Teshar's Tempest, the second hit on every enemy after his own attack, now counts in planned kills. ([#27])
+- **Fixed:** an ATK buff given to one ally was left out when a teammate who buffs everyone had not moved yet. ([#27])
+- **Fixed:** the "Pure" enemies in Spiritual Realm have no element. ([#27])
 
 ## [0.5.0] (2026-12-25)
 
@@ -123,3 +127,4 @@ First public version. ([#1])
 [#24]: https://github.com/ZanReed/SW-Account-Manager/pull/24
 [#25]: https://github.com/ZanReed/SW-Account-Manager/pull/25
 [#26]: https://github.com/ZanReed/SW-Account-Manager/pull/26
+[#27]: https://github.com/ZanReed/SW-Account-Manager/pull/27

@@ -297,8 +297,8 @@ new version has to prove itself against the old one, or it is thrown away.
 In the example, two of these do something you can see in the report:
 
 - *"Wider search for Julie: all planned kills together went from 68.2% to 70.1%."* The wide search found her a new
-  slot 5 and slot 6 rune. Her average damage went *down* a little, from 35,431 to 35,323, but the kill happens more often. That is the
-  kill-chance score from step 3 at work.
+  slot 5 and slot 6 rune. Her average damage went *down* a little, from 35,431 to 35,323, but the kill happens more often.
+  That is the kill-chance score from step 3 at work.
 - *"Usual gear kept: Bernard (artifacts)."* The search had picked two artifacts from storage for him. His usual ones do the
   job just as well: his speed is the same, and the kill stays at 70.1%.
 
