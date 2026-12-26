@@ -362,7 +362,7 @@ check('late finisher: silent when the one between is needed, speeds the team up,
 
 # a skill left one skill-up short, a buff that goes to the one ally whose bar is filled, and a kill that starts after another one
 # (Zan 2026-12-24, Steel Fortress: Teon's late S2 fills Agrius after he has killed the side crystal, then he hits the untouched boss)
-def crystal_first_(after_=True, lv_={"2": 2}):
+def crystal_first_(after_=True, lv_={"2": 2}, kills_=None):
     base_ = json.loads(json.dumps(next(c_ for c_ in D['unit_list'] if len(c_['runes']) == 6 and all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in c_['runes'])))); Dx = json.loads(json.dumps(D)); four_ = []
     for i_, m_ in enumerate((14513, 10914, 11533, 34112)):   # Teshar, Teon, Bernard, Agrius
         c_ = json.loads(json.dumps(base_)); c_['unit_id'] += 10**6 * (i_ + 1); c_['unit_master_id'] = m_; c_['artifacts'] = []
@@ -374,6 +374,7 @@ def crystal_first_(after_=True, lv_={"2": 2}):
           "turn_sim": {"enemies": [{"name": "Boss", "spd": 20}]},
           "kill_checks": [{"name": "crystal", "target": foe_, "attackers": [{"unit": names_[3], "skill": 2}]}, {"name": "boss", "target": foe_, "attackers": [{"unit": names_[3], "skill": 1}], "after_previous": after_}]}
     if lv_: t_["units"][1]["skill_levels"] = lv_
+    if kills_: t_["kill_checks"] = [{"name": n_, "wave": 1, "target": {**foe_, "max_hp": 1e9, **tg_}, "attackers": [{"unit": names_[0], "skill": s_} for s_ in q_]} for n_, q_, tg_ in kills_]
     us_, cx_, _, _ = T.optimise(t_, T.Account(Dx), DATA, log=lambda *a: None)
     return us_, cx_.kill_results[0]
 us_, kr_ = crystal_first_(); _, k0_ = crystal_first_(after_=False)
@@ -390,6 +391,23 @@ def buffed_(own_):   # is the ATK buff counted on Far's hit after own_ more of i
     c_ = {'attackers': [{'unit': 'Far', 'skill': 1, '_n': 2 + own_}, {'unit': 'Near', 'skill': 1, '_n': 9}]}; mv_.append(dict(n=9, name='Near', side='A', skill=1))
     T.time_buffs([BU_('Filler'), BU_('Near'), BU_('Far')], [c_], lambda _: mv_); return [a_.get('_add') for a_ in c_['attackers']]
 check('one-ally buff: counts on that ally only, and only while it lasts', (buffed_(0), buffed_(1)) == ([['atk_up'], None], [None, None]), str((buffed_(0), buffed_(1))))
+# the same buff also comes from a teammate who buffs everyone but has not moved yet: the ally who already has it keeps it
+two_ = [BU_('Filler'), BU_('Near'), BU_('Far'), BU_('Team')]; two_[1].result = {'buffs': {'atk_up'}}; two_[2].result = {'buffs': {'atk_up'}}
+two_[3].skills = [dict(slot=3, eff=[['Increase ATK', 100, 3, True, False]])]
+c_ = {'attackers': [{'unit': 'Far', 'skill': 1, '_n': 2}, {'unit': 'Near', 'skill': 1, '_n': 3}]}
+T.time_buffs(two_, [c_], lambda _: [dict(n=1, name='Filler', side='A', skill=2, given=dict(to='Far', buffs={'atk_up': 1})), dict(n=2, name='Far', side='A', skill=1), dict(n=3, name='Near', side='A', skill=1), dict(n=4, name='Team', side='A', skill=3)])
+check('one-ally buff: not lost when a team buffer moves later', [a_.get('_drop') for a_ in c_['attackers']] == [None, ['atk_up']], str(c_['attackers']))
+
+# Teshar's Tempest: an attack on all enemies right after his own one (swcalc.cz: 3.7 x ATK after skills 1 and 2)
+tu_, tp_ = crystal_first_(kills_=[('aimed at', [2], {}), ('S1', [1], {}), ('not aimed at', [3], {}), ('three turns', [1, 1, 1], {}), ('four turns', [1, 1, 1, 1], {})])
+sk3_ = [[q_['skill'] for q_ in r_['parts']] for r_ in tp_]
+check('Tempest: follows both attacks, alone on an enemy he does not aim at, again after its cooldown', sk3_ == [[2, 3], [1, 3], [3], [1, 3, 1, 1], [1, 3, 1, 1, 1, 3]], str(sk3_))
+# the artifacts' additional damage (218: HP, 219: ATK, 220: DEF, 221: SPD) is the same on both hits, so it comes off first
+g_ = tu_[0].result; ad_ = sum(ar_['L'].get(l_, 0) / 100 * g_['stats'][st_] for ar_ in g_['arts'] for l_, st_ in ((218, 'hp'), (219, 'atk'), (220, 'df'), (221, 'spd')))
+x_ = tp_[1]['parts']; r_ = (x_[1]['noncrit'] - ad_) / (x_[0]['noncrit'] - ad_)
+check('Tempest: 3.7 x ATK +30% against S1 4.2 x ATK +30%', abs(r_ - 3.7 / 4.2) < 0.01, f'{r_:.3f}')
+wv_ = crystal_first_(kills_=[('not aimed at', [3], {"max_hp": 1})])[1][0]
+check('Tempest: planning it alone is not read as the wrong skill', wv_['chance'] == 1.0 and not wv_.get('skill_note'), str((wv_['chance'], wv_.get('skill_note'))))
 
 # a kill that works with one skill and not the other (Zan 2026-12-24, Agrius on the Steel Fortress boss): the skill's own Brand
 # counts on the hits after the one that lands it, and the runes are picked again for the skill that fails
@@ -424,6 +442,7 @@ plain_, gol_ = [boosted_(ghp_, 50, **t_) / boosted_(ghp_, 0, **t_) for t_ in ({}
 check('damage boost: +50% is +50% on a plain target, and less on a golem that its hits bring under half HP', abs(plain_ - 1.5) < 0.02 and gol_ < 1.45, f'{plain_:.3f} {gol_:.3f}')
 check('passives with no published size are named in the report', all(any(s_.get('c2u') == i_ and s_.get('passive') for m_ in DATA.values() for s_ in m_['skills']) for i_ in T.NOT_COUNTED))
 
+check('Spiritual Realm: the "Pure" guards, crystals and towers have no element, like in the other dungeons', all(e_['el'] is None for d_ in json.load(open(os.path.join(TOOLS, 'team-builder', 'pve.json'), encoding='utf-8'))['cairos'].values() for es_ in d_.values() for e_ in es_ if e_['n'].startswith('Pure ')))
 # Spiritual Pact (CRIT Rate halved) belongs to the boss wave only: the saved enemies must not halve it earlier
 pve_ = json.load(open(os.path.join(TOOLS, 'team-builder', 'pve.json'), encoding='utf-8'))['cairos']['Spiritual Realm']
 half_ = {st_: {bool((e_.get('p') or {}).get('cr_halved')) == (e_['w'] == max(x_['w'] for x_ in es_)) for e_ in es_} for st_, es_ in pve_.items()}
