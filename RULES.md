@@ -144,6 +144,11 @@ compared against the slot 2 SPD runes in use at their max grind potential.
 - A planned kill is quoted by the chance that it happens before any enemy turn. "Every enemy dies in the end" is not a kill plan.
 - On auto a monster may use either skill, so a kill made by one monster should work with S1 and S2. When one of them fails, the
   tool builds again for that one and keeps the other as a minimum (`weaker_skill`).
+- Tanks and other supports keep the gear they use in most saved decks as long as no planned kill gets less sure,
+  the move order holds and every minimum is met (`usual_gear`). Moving runes and artifacts for no extra kill is wasted effort.
+- The report says how much speed each monster can lose before the moves up to a planned kill change. A plan with none to
+  spare breaks with one wrong rune.
+- With planned kills the search is quick first, then wider for the monsters of a kill that misses (`search`).
 - Only Julie (at full HP), Clara and Zerath are sure to open with their wave attack.
 - A logged move order is only copied from the same awakening of each monster, and only if the first monster makes the kill that
   order relies on. Otherwise the monster that finishes the wave moves second.
