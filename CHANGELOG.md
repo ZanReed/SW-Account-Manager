@@ -13,7 +13,7 @@ Zealand time.
 ## [Unreleased]
 
 - **Added:** this changelog, with version numbers, and a [walkthrough of the code](docs/HOW-IT-WORKS.md) with an example
-  team you can run.
+  team you can run. ([#24])
 
 ## [0.5.0] (2026-12-25)
 
@@ -114,3 +114,4 @@ First public version. ([#1])
 [#21]: https://github.com/ZanReed/SW-Account-Manager/pull/21
 [#22]: https://github.com/ZanReed/SW-Account-Manager/pull/22
 [#23]: https://github.com/ZanReed/SW-Account-Manager/pull/23
+[#24]: https://github.com/ZanReed/SW-Account-Manager/pull/24
