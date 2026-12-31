@@ -25,6 +25,14 @@ Zealand time.
 - **Changed:** when several artifacts leave every planned kill as likely, damage dealers get the ones that do more in runs
   where DEF break misses or lands late. You can turn this off with `"break_miss": false` in the team file. ([#28])
 - **Changed:** Liam's skill 3 ignores all DEF once the target has lost 60% of its HP. It was 58%. ([#27])
+- **Changed:** the rune review counts RES substats at half weight, except on builds that reach 100 RES and spares that fit one.
+  Strong RES rolls no longer make a slot 2 SPD rune a good spare on their own. ([#30])
+- **Changed:** CR and CD count as zero on monsters that only play in Haegang damage over time teams or with Lamiella and Amber. ([#30])
+- **Changed:** flat ATK is suggested as a gem on slow nukers such as Lushen. ([#30])
+- **Changed:** the "Tank healer" and "Speed booster" styles no longer aim for 70 RES, and the Team builder's debuffer preset
+  asks for the accuracy its content needs. ([#30])
+- **Added:** the review counts RTA builds with Will and lists Violent siege defenders without a complete second set. ([#30])
+- **Added:** "Stats and sets to aim for" in the Team builder for siege, RTA, arena, raids, rift beasts, Labyrinth and ToA. ([#30])
 - **Fixed:** Teshar's Tempest, the second hit on every enemy after his own attack, now counts in planned kills. ([#27])
 - **Fixed:** an ATK buff given to one ally was left out when a teammate who buffs everyone had not moved yet. ([#27])
 - **Fixed:** the "Pure" enemies in Spiritual Realm have no element. ([#27])
@@ -134,3 +142,4 @@ First public version. ([#1])
 [#27]: https://github.com/ZanReed/SW-Account-Manager/pull/27
 [#28]: https://github.com/ZanReed/SW-Account-Manager/pull/28
 [#29]: https://github.com/ZanReed/SW-Account-Manager/pull/29
+[#30]: https://github.com/ZanReed/SW-Account-Manager/pull/30

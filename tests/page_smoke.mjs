@@ -56,6 +56,14 @@ await page.fill('#u2-soniaatk', '2200');
 await page.waitForTimeout(300);
 check('page: Sonia-proof goes into the team file', /"sonia_proof": 2200/.test(await page.$eval('#json', e => e.value)));
 
+// stats and sets to aim for: shown per content, and the debuffer preset asks for the accuracy that content needs
+const aims = await page.evaluate(() => { const keep = JSON.stringify(state); const acc = {}, li = {};
+  for (const m of ['siege', 'rta', 'raid', 'laby']) { setMode(m); render(); li[m] = document.querySelectorAll('#mtips li').length; applyPreset(state.units[0], 'debuff'); acc[m] = state.units[0].styleT.ACC; }
+  setMode('cairos'); render(); const none = !document.getElementById('mtips');
+  state = JSON.parse(keep); attachOwned(); render(); return { acc, li, none }; });
+check('page: stats and sets to aim for, per content', aims.li.siege >= 6 && aims.li.rta >= 3 && aims.none, JSON.stringify(aims));
+check('page: the debuffer preset uses the accuracy each content needs', aims.acc.siege === 85 && aims.acc.raid === 15 && aims.acc.laby === 40, JSON.stringify(aims));
+
 // Boomerang Warrior + Chakram Dancer: the partner is automatic, and unticking it sends an empty list
 const tup = await page.evaluate(() => { const keep = JSON.stringify(state); const id = n => +Object.keys(DATA).find(i => DATA[i].name === n);
   setMode('cairos'); state.units = ['Sabrina', 'Shaina'].map(n => Object.assign({}, state.units[0], { name: n, mid: id(n) }));

@@ -237,12 +237,18 @@ def rules_data(S=None):
         ['How efficiency is counted', [
             ['Flat HP, ATK and DEF lines', 'half weight', 'From the efficiency guide: flat stats are worth less than % stats.', '"Count flat ATK at full weight on my Fatal runes."'],
             ['CRIT DMG lines', f"half weight, except on damage sets ({sets(g('DMGSETS', set()) | g('DUALSETS', set()))}) and on main damage dealers; always half on HP/DEF-scaling units (built as bruisers)", 'CD needs CR and scales off other stats, so it is worth less outside damage dealers.', '"Count CD in full on everything." or "Treat my Lushen as a damage dealer."'],
-            ['Grindable stats', 'SPD, HP%, ATK%, DEF% are the most valuable lines because they can be ground up', '', '"Value RES as highly as HP% for my RTA units."'],
+            ['Grindable stats', 'SPD, HP%, ATK%, DEF% are the most valuable lines because they can be ground up', '', '"Value ACC less on my nukers."'],
+            ['RES lines', f"weight {g('RES_WEIGHT')}, in full on builds with {g('RES_TARGET')}+ RES and on spares that fit one", 'Resistance pays off at the cap. Short of it, most debuffs still land.', '"Count RES in full on everything."'],
+            ['Teams that don\'t want crits', 'CR and CD lines count as zero', 'Haegang with damage over time monsters, and Lamiella with Amber. A monster that also plays in another team keeps its crit value.', ''],
+            ['Slot 2 SPD runes', f"{g('SLOT2_NONGRIND_ROLLS')}+ rolls into CR or ACC make a good spare", 'Strong RES rolls count only when the rune fits one of your full RES builds.', '"Ask for 3 rolls."'],
+            ['Slow nukers (Lushen)', f"flat ATK is a good gem on ATK damage dealers with {g('FAT_NUKER_CR')}+ crit rate and at most {g('FAT_NUKER_MAX_SPEED')} speed from runes", 'They want crit rate, crit damage and ATK. Speed, HP and DEF do nothing for them.', '"Treat 90 crit rate as the line."'],
             ['Rune score', 'a quick sort key for sell candidates: % stats /40, SPD and CR /30, CD /35, flat stats at 0.35 weight', 'The same idea as the in-game sort, so lists are easy to match in the game.', '"Use plain efficiency instead of rune score to rank sells."'],
         ]],
         ['Sets', [
             ['Reappraisal bases kept', f"Legend {sets(g('REAPP_SETS'))} runes with an {' or '.join(sorted(g('REAPP_INNATES') or []))} innate", 'Weak rolls do not matter on a reapp base; the innate is kept. A SPD innate is never a reapp target.', '"Stop keeping RES innate reapp bases."'],
             ['Sets farmed to exact need', ', '.join(f"{k} (about {v} total is an excessive maximum)" for k, v in (g('FARM_TO_NEED') or {}).items()), 'Having no spares of these is normal, not a gap.', '"I farm Fight to 100 runes; flag anything over that."'],
+            ['Second set in PvP', 'Violent plus a complete Will, Nemesis, Destroy, Revenge or Shield', 'On siege bruisers and defenders a complete second set is worth losing some stats. In PvE stats come first.', ''],
+            ['Will in RTA', 'core units want Will first', 'Not needed on your fastest Swift monster or on monsters that go second. Supports and strippers can use Nemesis or Revenge.', ''],
             ['Intangible', 'a premium set: weighed against every set, at most one per build', '', ''],
         ]],
         ['Artifacts', [
