@@ -1,0 +1,18 @@
+{
+  "content": "dungeon",
+  "leader": "Bernard",
+  "turn_order": ["Bernard", "Galleon", "Julie"],
+  "units": [
+    {"name": "Bernard", "awaken": 2, "goal": "speed"},
+    {"name": "Galleon", "goal": "bruiser", "floors": {"ACC": 35, "CR": 0}, "acc_skill": 3},
+    {"name": "Julie", "goal": "damage", "skill": 3}
+  ],
+  "turn_sim": {"enemies": [{"name": "Water Golem", "spd": 119}], "turns": 6},
+  "kill_checks": [
+    {"name": "Wave 1 golem",
+     "target": {"def": 1224, "max_hp": 35610, "element": "Water", "res": 50, "low_hp_reduction": [0.5, 40]},
+     "attackers": [{"unit": "Julie", "skill": 3}],
+     "debuffs": [{"unit": "Galleon", "skill": 3, "effect": "def_break"}]}
+  ],
+  "upgrade_hunt": true
+}

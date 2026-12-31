@@ -17,6 +17,8 @@ Not affiliated with or endorsed by Com2uS. Summoners War is a trademark of Com2u
 | `tools/monster-data.json.gz`, `tools/team-data.json.gz` | Monster base stats, skills, skill-ups and leader skills, built from SWARFARM. |
 | `tests/` | Regression tests, a synthetic export fixture and a browser smoke test. |
 | `RULES.md` | The rune and game rules the tools follow, in plain words. |
+| `docs/HOW-IT-WORKS.md` | A walkthrough of the code, following one team from the export to the report. Start here if you want to read or change the code. |
+| `CHANGELOG.md` | What changed in each version. |
 
 ## Quick start
 
