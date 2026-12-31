@@ -134,8 +134,11 @@ def simulate_plan(plan, data=None, log=None):
                     if s['slot'] == sl: return s
         atb = [s for s in ready if s['fill'] or s['team_atb']]
         if atb: return max(atb, key=lambda s: s['slot'])
+        if rng and not u['ai']:   # auto: any ready attack, except where the pick is known or the skill only helps the team
+            sure = [s for s in ready if s['slot'] == (plan.get('sure') or {}).get(u['name']) or not s.get('attack', True)]
+            return max(sure, key=lambda s: s['slot']) if sure else rng.choice(ready)
         return max(ready, key=lambda s: s['slot'])
-    foe_moved = False
+    foe_moved = False; rng = plan.get('rng')   # rng: skills are picked at random, see random_skill_check
     def happens(when, u, killed, bonus):   # does this extra turn or full bar really come? unit "extra_turns": "always" / "never" overrides
         if u['extra'] == 'never': return when == 'sure'
         return when in (None, 'sure') or (u['extra'] == 'always' and not bonus) or (when in ('kill', 'death') and killed) or (when == 'crit' and u['sure_crit']) or (when == 'full' and not foe_moved)

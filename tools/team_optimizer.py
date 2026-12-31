@@ -46,7 +46,7 @@ What it does, for each unit in the order the team file lists them (first listed 
 Writes team-report.md, team-runes.csv, team-report.json and team-report.html (one offline page, needs sw_html.py) to --out (default team-optimizer-output next to the export,
 or /mnt/user-data/outputs/team-optimizer when that folder exists).
 """
-import argparse, csv, gzip, itertools, json, math, os, re, sys, warnings
+import random, argparse, csv, gzip, itertools, json, math, os, re, sys, warnings
 from collections import Counter
 
 try:
@@ -444,6 +444,7 @@ TEAM_HELP = """Team file keys (JSON):
                the move order holds and every minimum is met. (unit) usual_gear true / false: add or leave out that monster
   break_miss   false: pick artifacts by the normal run only. By default, between artifacts that leave every planned kill as sure,
                a damage dealer gets the ones that do more in the runs where DEF break misses or lands late
+  random_skills false: don't replay boss kills that name no attackers with random skill picks (see random_skill_check)
   upgrade_hunt true: after the build, try every held grindstone and enchanted gem on the picked runes and list the ones that help most
                      ("grinds" = grindstones only)
                (by success rate when the team has kill_checks, else by goal score). Gems are not tried
@@ -2956,6 +2957,70 @@ def carry_over(first, cur, changed):
         if getattr(first[1], k, None) is not None and getattr(cur[1], k, None) is None: setattr(cur[1], k, getattr(first[1], k))
     cur[3].extend(n for n in first[3] if n not in cur[3] and n.startswith(('Priority:', 'Build order:', 'Trade-back:', 'Built for the weaker skill:', 'Wider search', 'Artifacts picked for')))
 
+RANDOM_PLANS = 60   # random fights played per boss by random_skill_check
+def random_skill_check(team, res):
+    """How often a boss dies as fast as planned when everyone picks a ready attack at random, as auto does (Zan 2026-12-28: a
+    Necropolis boss that revives must also die when Liam uses S1 or S2). The planned kill takes the highest ready skill of each
+    monster, so on its own it reads too high for auto. Known picks stay: SURE_SKILL, "ai", attack bar skills, and skills that deal no
+    damage (taken as used whenever ready). Only bosses whose kill names nobody are played, with the cooldowns the planned run
+    leaves. Two chances: "chance" = dead before the enemy turn that follows the planned kill, "on_time" = dead by the planned move.
+    Reported only: it never changes a kill's own chance. Team "random_skills": false turns it off. Sets kill row "random_skills" =
+    {chance, on_time, worst: {unit, skill, chance, others}, text}; "worst" is about the first of the two that is under 99%."""
+    units, ctx, _, notes = res; rows = (getattr(ctx, 'kill_results', None) or ([], None))[0]
+    if team.get('random_skills', True) is False or team.get('_build_only') or not getattr(ctx, 'wave_plans', None): return res
+    for r, c in zip(rows, getattr(ctx, 'kill_plan', None) or []):
+        if not c.get('_auto_atk') or r.get('error') or r['chance'] < 0.5 or not r['target'].get('boss') or c.get('_after') or not r.get('kill_move'): continue
+        plan = ctx.wave_plans.get(int(c.get('wave') or 1))
+        if not plan or not plan.get('enemies'): continue
+        base = {k: v for k, v in c.items() if k not in ('attackers', 'debuffs')}
+        base['debuffs'] = [{k: v for k, v in d.items() if k not in ('_hits', '_from', '_late')} for d in c.get('debuffs') or [] if not d.get('_auto')]
+        if not base['debuffs']: base.pop('debuffs')
+        rng = random.Random(11); seen = {}; plays = []
+        for _ in range(RANDOM_PLANS):
+            t = turn_sim(units, ctx, dict(plan, _ai={}, _rng=rng, turns=max(30, int(plan.get('turns') or 0)))); foes = 0; mv = []
+            for m in t['moves']:
+                if m['side'] == 'E':
+                    foes += 1
+                    if foes > r.get('enemy_turns', 0): break
+                mv.append(m)
+            def dead(mv):
+                key = tuple((m['name'], m['skill']) for m in mv)
+                if key not in seen:
+                    seen[key] = 0.0; at = boss_hits(units, c, mv)
+                    if at:
+                        k = fill_def_break(units, ctx, fill_team_ups(units, ctx, [dict(json.loads(json.dumps(base)), attackers=at)]))
+                        time_debuffs(units, k, lambda c_: mv); time_buffs(units, k, lambda c_: mv)
+                        got = kill_checks(units, ctx, json.loads(json.dumps(k)), 300)[0][0]; seen[key] = 0.0 if got.get('error') else got['chance']
+                return seen[key]
+            plays.append(([(m['name'], m['skill']) for m in mv], dead(mv), dead([m for m in mv if m['n'] <= r['kill_move']])))
+        mean = lambda xs: sum(xs) / len(xs)
+        info = dict(chance=mean([x[1] for x in plays]), on_time=mean([x[2] for x in plays]), worst=None)
+        by = 1 if info['chance'] < 0.99 else 2
+        # the first pick that costs the most: runs where this monster opens with this skill against the runs where it does not
+        for u in units:
+            op = [(next((s for n, s in key if n == u.name), None), x[by]) for x in plays for key in [x[0]]]
+            for sl in {s for s, _ in op if s}:
+                a, b = [p for s, p in op if s == sl], [p for s, p in op if s != sl]
+                if min(len(a), len(b)) < 6: continue
+                w = dict(unit=u.name, skill=sl, chance=mean(a), others=mean(b))
+                if w['others'] - w['chance'] >= 0.15 and (not info['worst'] or w['others'] - w['chance'] > info['worst']['others'] - info['worst']['chance']): info['worst'] = w
+        r['random_skills'] = info; w = info['worst']; n = r.get('enemy_turns', 0)
+        if min(info['chance'], info['on_time']) < 0.99:
+            info['text'] = (f"with every monster picking a ready attack at random, as auto does, it dies before enemy turn {n + 1} in about {info['chance']:.0%} of runs, and by move {r['kill_move']} as planned in {info['on_time']:.0%}. The chance above assumes the highest ready skill every time."
+                + (f" The costliest first pick is {w['unit']} S{w['skill']}: about {w['chance']:.0%} dead {'before enemy turn ' + str(n + 1) if by == 1 else 'by move ' + str(r['kill_move'])}, against {w['others']:.0%} with another skill." if w else ''))
+            notes.append(f"Kill check {r['name']}: {r['random_skills']['text']}")
+    return res
+
+def boss_hits(units, c, moves):
+    """The attackers of a boss kill from simulated moves, each with its move number; a boss turn in between brings its barrier back."""
+    byn = {u.name.lower(): u for u in units}; out = []; reset = False
+    for m in moves:
+        if m['side'] != 'A': reset = reset or str(c.get('name') or '').endswith(str(m['name'])); continue
+        u = byn.get(m['name'].lower()); s = u.skill(m['skill']) if u and m.get('skill') else None
+        if not s or not s['mult']: continue
+        out.append(dict(unit=u.name, skill=s['slot'], _n=m['n'], **({'_bar_reset': True} if reset else {}))); reset = False
+    return out
+
 def usual_gear_pass(team, first, acc, data, log=print):
     """Gives tanks and other supports the gear they already use everywhere, unless a swap improves a planned kill (Zan
     2026-12-26: Euldong and Bernard kept their usual artifacts and no kill got worse). Tries all supports' usual builds at
@@ -3002,7 +3067,7 @@ def optimise(team, acc, data, log=print):
     if quick: first = widen_pass(team, first, acc, data, log=log)
     first = weaker_skill_pass(team, first, acc, data, log=log, quick=quick)
     first = break_miss_pass(team, first, acc, data, log=log)
-    return usual_gear_pass(team, first, acc, data, log=log)
+    return random_skill_check(team, usual_gear_pass(team, first, acc, data, log=log))
 
 def _optimise(team, acc, data, log=print):
     apply_settings(team.get('settings'))
@@ -3627,7 +3692,7 @@ def _optimise(team, acc, data, log=print):
         show_ = int(ts_.get('turns') or TURN_SIM_TURNS)
         if auto_kills: ts_['turns'] = max(show_, 30)
         ts_['_kills'] = kills_of(units, team.get('kill_checks') or []); ts_['_ai'] = ai_; ts_['_order'] = [o.name for o in order]; ts_['_leader'] = team.get('leader')
-        ctx.turn_results = to = turn_sim(units, ctx, ts_)
+        ctx.turn_results = to = turn_sim(units, ctx, ts_); ctx.wave_plans = {1: ts_}
         # whole run, wave by wave (Zan 2026-12-11: in Cairos the attack bars reset at each wave start, and cooldowns tick
         # at the end of the turn a skill is used and once more per stage). "waves": [{"name", "enemies": [...]}, ...] and
         # a kill check's "wave": n. A wave ends when its last planned kill is finished; the cooldowns left then, less one
@@ -3638,7 +3703,7 @@ def _optimise(team, acc, data, log=print):
                 cks_ = [c_ for c_ in team.get('kill_checks') or [] if int(c_.get('wave') or 1) == wi_]
                 aiw_ = ai_of(cks_)
                 plan_ = dict(ts_, name=str(wv_.get('name') or f'Wave {wi_}'), enemies=wv_.get('enemies') or [], _ai=aiw_, _kills=kills_of(units, cks_), spd_cap=wv_.get('spd_cap'), atb_effects=wv_.get('atb_effects', True))
-                tw_ = turn_sim(units, ctx, dict(plan_, _cd=cds_, _acted=acted_))
+                tw_ = turn_sim(units, ctx, dict(plan_, _cd=cds_, _acted=acted_)); ctx.wave_plans[wi_] = dict(plan_, _cd=cds_, _acted=set(acted_))
                 if not tw_: break
                 if auto_kills or any(c_.get('after_previous') for c_ in cks_):
                     order_kills(tw_['moves'], wi_); cks_ = [c_ for c_ in team['kill_checks'] if int(c_.get('wave') or 1) == wi_]
@@ -4156,8 +4221,11 @@ def atb_simulate(plan, data=None, log=None):
                     if s['slot'] == sl: return s
         atb = [s for s in ready if s['fill'] or s['team_atb']]
         if atb: return max(atb, key=lambda s: s['slot'])
+        if rng and not u['ai']:   # auto: any ready attack, except where the pick is known or the skill only helps the team
+            sure = [s for s in ready if s['slot'] == (plan.get('sure') or {}).get(u['name']) or not s.get('attack', True)]
+            return max(sure, key=lambda s: s['slot']) if sure else rng.choice(ready)
         return max(ready, key=lambda s: s['slot'])
-    foe_moved = False
+    foe_moved = False; rng = plan.get('rng')   # rng: skills are picked at random, see random_skill_check
     def happens(when, u, killed, bonus):   # does this extra turn or full bar really come? unit "extra_turns": "always" / "never" overrides
         if u['extra'] == 'never': return when == 'sure'
         return when in (None, 'sure') or (u['extra'] == 'always' and not bonus) or (when in ('kill', 'death') and killed) or (when == 'crit' and u['sure_crit']) or (when == 'full' and not foe_moved)
@@ -4348,7 +4416,7 @@ def turn_sim(units, ctx, plan):
               units=[dict(name=u.name, spd=u.result['spd'], spd_up_effect=art_flat(u.result['arts'])[1].get(206, 0), ai=u.spec.get('ai') or (plan.get('_ai') or {}).get(u.name.lower()),
                           cd_start=(plan.get('_cd') or {}).get(u.name.lower()), skills=[atb_skill_effects(s) for s in u.skills] + [dict(atb_skill_effects(s), self_spd=0) for s in u.passives], joined_by=join_.get(u.name), extra_turns=u.spec.get('extra_turns'), first_turn_bonus=u.spec.get('first_turn_bonus'),
                           sure_crit=u.crit != 'never' and float(np.ravel(u.result['stats']['cr'])[0]) + 15 * ((ADV.get(u.m['element']) == ctx.target.get('element')) - (ADV.get(ctx.target.get('element')) == u.m['element'])) >= 100) for u in us],
-              kill_turns=plan.get('_kills'), acted=sorted(plan.get('_acted') or ()))
+              kill_turns=plan.get('_kills'), acted=sorted(plan.get('_acted') or ()), rng=plan.get('_rng'), sure=SURE_SKILL)
     if not pl['units']: return None
     seq = atb_simulate(pl)
     moves = [dict(n=m['n'], name=m['name'], side=m['side'], skill=m['skill'], skill_name=m['skill_name'], notes=m['notes'], joined=join_.get(m['name']), unhit=m['unhit'], cd_cut=m['cd_cut'], given=m['given']) for m in seq]

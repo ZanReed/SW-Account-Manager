@@ -7,7 +7,7 @@ They don't pin exact numbers (the runes are random); they check that a review an
 finish and obey the rules every result must keep: every rune gets a verdict, a build has six runes in six slots,
 no rune is used twice in one team, at most one Intangible rune per build, and the HTML pages are written.
 """
-import json, os, subprocess, sys, tempfile
+import random, json, os, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, 'tools')
 sys.path.insert(0, TOOLS)
@@ -520,6 +520,25 @@ first_ = T.optimise({"content": "dungeon", "leader": "Bernard", "turn_order": ["
 after_ = log_[next((i_ for i_, l_ in enumerate(log_) if l_.startswith('Searching wider')), len(log_)):]
 check('search: the wider search can build a monster that only worked when it went first', any('first' in l_ and 'trying again' in l_ for l_ in log_[:len(log_) - len(after_)]) and any(l_.startswith('Julie: damage') for l_ in after_) and not any('no build fits' in l_ for l_ in after_), str(log_))
 check('search: its report still says why that monster was built first', any(n_.startswith('Build order: Julie') for n_ in first_[3]), str(first_[3])[:300])
+
+# boss kills that name nobody are also played with random skill picks (Zan 2026-12-28: a boss must die when Liam uses S1 or S2 too)
+rng_ = lambda sk_, n_=30, **k_: {m_['skill'] for m_ in T.atb_simulate({"tick": 0.07, "turns": n_, "rng": random.Random(1), "sure": {"Opener": 3}, "units": [dict(dict(name="A", spd=200, skills=sk_), **k_)], "enemies": []})}
+s1_, s2_ = dict(slot=1), dict(slot=2)
+check('random skills: any ready attack can be picked', rng_([s1_, s2_]) == {1, 2}, str(rng_([s1_, s2_])))
+check('random skills: a planned "ai" skill, a sure wave opener and a skill without damage are not random',
+      (rng_([s1_, s2_], ai=[2]), rng_([s1_, dict(slot=3)], name='Opener'), rng_([s1_, dict(slot=2, attack=False)])) == ({2}, {3}, {2}))
+check('random skills: without rng the highest ready skill is used', {m_['skill'] for m_ in T.atb_simulate({"tick": 0.07, "turns": 9, "units": [dict(name="A", spd=200, skills=[s1_, s2_])], "enemies": []})} == {2})
+def random_(hp_, **k_):
+    return T.optimise({"content": "dungeon", "leader": "Bernard", "usual_gear": False, "turn_sim": {"enemies": [{"name": "Boss", "spd": 60}], "turns": 12},
+        "units": [{"name": "Bernard", "awaken": 2, "goal": "speed"}, {"name": "Sabrina", "goal": "damage", "skill": 2}],
+        "kill_checks": [{"name": "Wave 1 Boss", "wave": 1, "target": {"def": 800, "max_hp": hp_, "element": None, "boss": True}}], **k_}, T.Account(D), DATA, log=lambda *a: None)
+rk_ = lambda r_: r_[1].kill_results[0][0]
+easy_, off_ = random_(3000), random_(3000, random_skills=False)
+check('random skills: a boss any skill kills is reported as sure, with no warning', rk_(easy_).get('random_skills', {}).get('chance') == 1 and 'text' not in rk_(easy_)['random_skills'], str(rk_(easy_))[:400])
+check('random skills: "random_skills": false turns it off', 'random_skills' not in rk_(off_))
+hard_ = rk_(random_(14000)); hr_ = hard_.get('random_skills') or {}
+check('random skills: a boss that needs the strong skill is flagged with the pick that costs the most, and the planned chance stays', hard_['chance'] > 0.99 and hr_.get('on_time', 1) < 0.8 and hr_['chance'] > 0.99
+      and (hr_['worst']['unit'], hr_['worst']['skill']) == ('Sabrina', 1) and 'Sabrina S1' in hr_['text'], str(hard_)[:600])
 
 print(f"\n{'ALL PASSED' if not FAILS else str(len(FAILS)) + ' FAILED: ' + '; '.join(FAILS)}")
 sys.exit(1 if FAILS else 0)

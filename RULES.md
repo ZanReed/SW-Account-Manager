@@ -149,6 +149,9 @@ compared against the slot 2 SPD runes in use at their max grind potential.
 - Between artifacts that leave every planned kill as sure, a damage dealer gets the ones that do more in the runs where DEF break
   misses or lands on the last hit (`break_miss`). Those are the runs that fail, and additional damage helps there because it
   ignores DEF. The gain has to be at least 3% and no smaller than what a normal run loses.
+- A boss kill that names no attackers assumes everyone uses the highest ready skill. In auto most monsters pick at random, so the
+  tool also plays the boss with random picks and reports how often it dies before the enemy turn after the planned kill, how
+  often by the planned move, and which first pick costs the most (`random_skills`). It is a report and does not change the odds.
 - The report says how much speed each monster can lose before the moves up to a planned kill change. A plan with none to
   spare breaks with one wrong rune.
 - With planned kills the search is quick first, then wider for the monsters of a kill that misses (`search`).
