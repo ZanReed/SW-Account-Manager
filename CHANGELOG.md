@@ -16,6 +16,8 @@ Zealand time.
   team you can run. ([#24])
 - **Added:** the report says how much speed each monster can lose before the move order of a wave-by-wave plan changes.
   ([#25])
+- **Added:** for a boss kill with nobody named, the report also says how often the boss dies in time when monsters pick skills
+  at random, as they do on auto. The kill chance itself doesn't change. ([#29])
 - **Changed:** in teams with planned kills, tanks and speed supports keep the gear from most of their saved decks, unless a
   swap makes a kill more likely. You can turn this off for the team or for one monster. ([#25])
 - **Changed:** teams with planned kills get a quick search first, then a wider one only for the monsters whose kill misses.
@@ -131,3 +133,4 @@ First public version. ([#1])
 [#26]: https://github.com/ZanReed/SW-Account-Manager/pull/26
 [#27]: https://github.com/ZanReed/SW-Account-Manager/pull/27
 [#28]: https://github.com/ZanReed/SW-Account-Manager/pull/28
+[#29]: https://github.com/ZanReed/SW-Account-Manager/pull/29

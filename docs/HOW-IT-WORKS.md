@@ -300,7 +300,12 @@ new version has to prove itself against the old one, or it is thrown away.
 Passes 3 and 4 change the gear of a finished team and hold everything else still. `held_attempt` does that and refuses any
 change that breaks something.
 
-In the example, two of these do something you can see in the report:
+One last check only adds a line to the report. When a boss kill names no attackers, the plan assumes every monster uses its
+highest ready skill. In auto, most monsters pick at random, so `random_skill_check` replays the boss 60 times with random
+picks. It reports how often the boss still dies in time, and which first pick costs the most. The kill chance itself stays
+the same.
+
+In the example, two of these passes do something you can see in the report:
 
 - *"Wider search for Julie: all planned kills together went from 68.2% to 70.1%."* The wide search found her a new
   slot 5 and slot 6 rune. Her average damage went *down* a little, from 35,431 to 35,323, but the kill happens more often.
