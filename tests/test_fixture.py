@@ -483,6 +483,32 @@ check('search: wider only for the monsters of a kill that misses', not wide_(hit
 check('search: "normal" does one search', not wide_(nor_) and getattr(nor_[1], 'widened', None) is None)
 check('search: the wider result is never worse', mis_[1].kill_results[0][0]['low'] >= 0.98 * nor_[1].kill_results[0][0]['low'], str([round(x_[1].kill_results[0][0]['low']) for x_ in (mis_, nor_)]))
 
+# DEF break that misses (Zan 2026-12-26: additional damage on Liam decided the Necropolis runs where it missed or came last).
+# Agrius hits after Galleon's break. Two artifacts: "crit" does a little more once the DEF is broken, "add" more when it is not.
+def missed_(gain_, need_, crit_, **k_):
+    base_ = [c_ for c_ in D['unit_list'] if len(c_['runes']) == 6 and all(r_['class'] == 6 and r_['upgrade_curr'] >= 12 for r_ in c_['runes'])][:2]
+    Dx = json.loads(json.dumps(D)); us_ = []
+    art_ = next(a_ for a_ in D['artifacts'] + [a_ for c_ in D['unit_list'] for a_ in c_['artifacts']] if a_['type'] == 1)
+    for c_ in Dx['unit_list']: c_['artifacts'] = []
+    Dx['artifacts'] = []
+    for i_, (b_, m_) in enumerate(zip(base_, ('34112', '19411'))):
+        c_ = json.loads(json.dumps(b_)); c_['unit_id'] += (7 + i_) * 10**6; c_['unit_master_id'] = int(m_); c_['artifacts'] = []
+        for r_ in c_['runes']: r_['rune_id'] += (7 + i_) * 10**9; r_['occupied_id'] = c_['unit_id']
+        Dx['unit_list'].append(c_); us_.append({"name": DATA[m_]['name'], "awaken": DATA[m_]['awaken'], "unit_id": c_['unit_id'], "use_runes": [r_['rune_id'] for r_ in c_['runes']], "relic": "none", **({"goal": "damage", "skill": 1} if not i_ else {"goal": "tank"})})
+    del us_[0]["use_runes"]; Dx['unit_list'] = Dx['unit_list'][-2:]; Dx['runes'] = []
+    for i_, (ty_, ln_) in enumerate(((1, [[400, 1, 0, 0, 0]]), (2, [[404, 1, 0, 0, 0]]), (1, [[222, crit_, 0, 0, 0]]), (1, [[219, gain_, 0, 0, 0]]), (1, [[400, 1, 0, 0, 0]]), (2, [[404, 1, 0, 0, 0]]))):
+        Dx['artifacts'].append(dict(art_, rid=9000 + i_, occupied_id=0, type=ty_, slot=ty_, attribute=98 if ty_ == 1 else 0, unit_style=98 if ty_ == 2 else 0, pri_effect=[102 if ty_ == 1 else 100, 100, 15, 0, 0], sec_effects=ln_))
+    t_ = {"content": "dungeon", "pool": "all", "units": us_, "usual_gear": False, "weaker_skill": False, "search": "normal",
+          "kill_checks": [{"name": "boss", "target": {"def": 1500, "max_hp": need_, "element": None, "boss": True, "spd": 10, "res": 0}, "attackers": [{"unit": us_[0]['name'], "skill": 1}], "debuffs": [{"unit": us_[1]['name'], "skill": 3, "effect": "def_break"}]}], **k_}
+    return T.optimise(t_, T.Account(Dx), DATA, log=lambda *a: None)
+worn_ = lambda r_: r_[0][0].result['arts'][0]['id']
+mi_, mo_, ml_ = missed_(26, 6500, 45), missed_(26, 6500, 45, break_miss=False), missed_(26, 6500, 140)
+check('DEF break misses: takes the artifact that does more in those runs when the odds stay the same', (worn_(mi_), worn_(mo_)) == (9003, 9002) and abs(mi_[1].kill_results[0][0]['chance'] - mo_[1].kill_results[0][0]['chance']) < 0.002 and any(n_.startswith('Artifacts picked for the runs') for n_ in mi_[3]), str((worn_(mi_), worn_(mo_), getattr(mi_[1], 'break_miss', None))))
+check('DEF break misses: not when a normal run would lose more than those runs gain', worn_(ml_) == 9002 and getattr(ml_[1], 'break_miss', None) is None)
+check('DEF break misses: nothing to do when the kill works without the break', getattr(missed_(26, 1000, 45)[1], 'break_miss', None) is None)
+bm_ = T.break_misses([{"name": "x", "attackers": [{"unit": "A", "skill": 1}, {"unit": "B", "skill": 1}], "debuffs": [{"unit": "C", "skill": 3, "effect": "def_break"}, {"unit": "C", "skill": 3, "effect": "brand"}]}, {"name": "y", "attackers": [{"unit": "A", "skill": 1}]}])
+check('DEF break misses: judged without the break, and with it on the last hit only', [len(x_) for x_ in bm_] == [1, 1] and [d_['effect'] for d_ in bm_[0][0]['debuffs']] == ['brand'] and bm_[0][0]['target']['def_break'] is False and bm_[1][0]['debuffs'][0]['_hits'] == [1], str(bm_))
+
 # Julie only gets a build when she goes first, and ends slower than the speed rules allow once her teammates are held still: the
 # wider search has to be able to build her again at that speed
 log_ = []
