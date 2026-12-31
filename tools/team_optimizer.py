@@ -231,15 +231,15 @@ STYLES = {
     'acc_controller': dict(help='Bulky and fairly fast, with enough accuracy to land debuffs. Count the artifact accuracy line of the debuff skill under stat floors.', label='Accuracy controller', goal='tank', targets={'ACC': 60, 'SPD+': 80}, sets=['Violent', 'Will', 'Accuracy']),
     'res_wall':     dict(help='Bulky with resistance at the cap, so few enemy debuffs land.', label='RES wall', goal='tank', targets={'RES': 100}, sets=['Violent', 'Will', 'Endure']),
     'res_acc_wall': dict(help='Resistance at the cap and accuracy at the useful maximum on the same build. Hard to reach: it needs a deep box.', label='RES and ACC wall (hard)', goal='tank', targets={'RES': 100, 'ACC': 85}, sets=['Violent', 'Will', 'Endure', 'Accuracy']),
-    'tank_healer':  dict(help='Very bulky with some resistance. Heals that scale on HP grow with it.', label='Tank healer', goal='tank', targets={'HP+': 30000, 'RES': 70}, sets=['Violent', 'Will', 'Energy']),
+    'tank_healer':  dict(help='Very bulky. Heals that scale on HP grow with it.', label='Tank healer', goal='tank', targets={'HP+': 30000}, sets=['Violent', 'Will', 'Energy']),
     'slow_nuker':   dict(help='The hardest single hit it can land. Speed is not pushed, so set a speed minimum if it has to move early.', label='Nuker', goal='damage', targets={'CR': 100, 'CD': 200}, sets=['Violent', 'Rage', 'Fatal']),
-    'speed_booster': dict(help='As fast as possible with some resistance, for monsters that move the team.', label='Speed booster', goal='speed', targets={'RES': 70}, sets=['Swift', 'Will']),
+    'speed_booster': dict(help='As fast as possible, for monsters that move the team.', label='Speed booster', goal='speed', targets={}, sets=['Swift', 'Will']),
 }
 STYLE_TARGET_HELP = {
-    'CR': 'Crit Rate. 70 = a bruiser crits often enough to count; 85 + the 15% against the element you are strong into = sure crit there; 100 = every hit crits. Builds under the target score lower.',
-    'CD': 'Crit DMG: how hard crits land. Only counts if the monster actually crits; ignored on fixed-damage or never-crit skills.',
-    'ACC': 'Accuracy. 60 lands most debuffs on enemies up to about 75 RES; 85 is the useful maximum (a 100 RES enemy then resists only the minimum 15%).',
-    'RES': 'Resistance. 70 blocks most debuffs from low-accuracy enemies; 100 is the cap (only the minimum 15% get through, minus the attacker\'s ACC). The optimizer gives up bulk to reach it.',
+    'CR': 'Crit Rate. 70 = a bruiser crits often enough to count, or a sure crit once a teammate\'s CRIT Rate buff is up; 85 + the 15% against the element you are strong into = sure crit there; 100 = every hit crits. Builds under the target score lower.',
+    'CD': 'Crit DMG: how hard crits land. Violent siege bruisers are finished with only 50 to 65 CD at 85 to 100 crit rate, and can also run CD on slot 4. Only counts if the monster actually crits; ignored on fixed-damage or never-crit skills.',
+    'ACC': 'Accuracy. 20 to 40 is enough on siege bruisers and defenders unless the enemy runs resistance; 60 reaches the 15% minimum on enemies up to 75 RES; 85 is the useful maximum, for strippers, damage over time and cleave debuffers.',
+    'RES': 'Resistance. It pays off at 100, the cap. Short of that most debuffs still land, so go for 100 or leave it out. The optimizer gives up bulk to reach it.',
     'HP+': 'Bonus HP from runes and artifacts on top of the base (the green + on the monster screen): how tanky the build aims to be.',
     'SPD+': 'The green + speed on the monster screen. Faster means more turns and more additional damage from SPD artifact lines.',
 }

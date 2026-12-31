@@ -244,11 +244,50 @@ check('example 2 max with 2 rolls left (doc: 81.47%)', x['effmax'], 81.47, 0.01)
 check('rune score: (6+7)/40 + 10/30 + 5/35 + 300/1875 x 0.35, x100', x['score'], round((13 / 40 + 10 / 30 + 5 / 35 + 300 / 1875 * 0.35) * 100))
 g = rv.norm(rune(6, 2, 12, [(6, 8, 1, 0), (8, 10, 0, 0), (11, 8, 0, 0), (12, 8, 0, 0)]))
 check('Max Legend raises an existing gem (DEF% 8 -> 13) and grinds it (+10), plus SPD +5',
-      g['max_legend'], (1 + 23 / 40 + 15 / 30 + 8 / 40 + 8 / 40) / 2.8 * 100, 0.01)
+      g['max_legend'], (1 + 23 / 40 + 15 / 30 + 0.5 * 8 / 40 + 8 / 40) / 2.8 * 100, 0.01)
 cdr = rv.norm(dict(rune(1, 3, 12, [(10, 14, 0, 0), (8, 6, 0, 0), (2, 8, 0, 0), (9, 6, 0, 0)]), _owner=None))
 check('spare rune: CD at full weight (it could go on a damage dealer)', cdr['eff'], (1 + 14 / 35 + 6 / 30 + 8 / 40 + 6 / 30) / 2.8 * 100, 0.01)
 check('weight: CD half on a non-damage set off a dealer, full on Rage, full on a dealer', (R.Review.weight(10, 13), R.Review.weight(10, 5), R.Review.weight(10, 13, True), R.Review.weight(1, 5)), (0.5, 1.0, 1.0, 0.5))
+check('weight: RES half outside full RES builds, full on them', (R.Review.weight(11, 13), R.Review.weight(11, 13, res=True)), (0.5, 1.0))
+check('weight: CR and CD worth nothing on teams that do not want crits', (R.Review.weight(9, 13, nocrit=True), R.Review.weight(10, 5, True, nocrit=True), R.Review.weight(8, 13, nocrit=True)), (0.0, 0.0, 1.0))
 verdict = lambda r: rv.judge(rv.norm(r), {p: {s: 90 for s in range(1, 7)} for p in (.1, .25, .5, .75)}, {p: {s: 3 for s in range(1, 7)} for p in (.1, .25, .5)}, {.1: 90, .25: 95, .5: 100})[0]
+_res2 = rune(2, 8, 12, [(11, 24, 0, 0), (3, 10, 0, 0), (1, 200, 0, 0), (12, 4, 0, 0)])
+_s2v = lambda r: rv.judge(rv.norm(r), {p: {s: 90 for s in range(1, 7)} for p in (.1, .25, .5, .75)}, {p: {s: 3 for s in range(1, 7)} for p in (.1, .25, .5)}, {.1: 10, .25: 20, .5: 100})[0]
+check('slot 2 SPD: strong RES rolls alone do not make a good spare', _s2v(_res2), 'KEEP (middling)')
+check('slot 2 SPD: strong ACC rolls do', _s2v(dict(_res2, sec_eff=[[12, 24, 0, 0], [3, 10, 0, 0], [1, 200, 0, 0], [11, 4, 0, 0]])), 'GOOD SPARE')
+rv.res_fit = {(13, 2, 8)}
+check('slot 2 SPD: strong RES rolls count when the rune fits a full RES build', _s2v(_res2), 'GOOD SPARE')
+check('slot 2 SPD: but not on another set', _s2v(dict(_res2, set_id=15)), 'KEEP (middling)')
+rv.res_fit = set()
+
+# ---- unit groups on a small made-up account: slow nuker, no-crit teams, RES builds
+def _unit(uid, mid, runes, **st):
+    base = dict(con=600, atk=900, spd=103, critical_rate=15, critical_damage=50, resist=15, accuracy=0, attribute=3, skills=[], artifacts=[], **{'class': 6}, unit_level=40)
+    base.update(st, unit_id=uid, unit_master_id=mid, runes=runes); base['def'] = 500
+    return base
+_MD = R.load_monsters(os.path.join(HERE, 'monster-data.json.gz'))
+_mid = lambda n: next(k for k, m in _MD.items() if m['name'] == n)
+_n = [100]
+def _six(sub, set_id=13, main=((1, 3), (2, 4), (3, 5), (4, 9), (5, 1), (6, 4))):
+    out = []
+    for sl, mn in main:
+        _n[0] += 1
+        out.append(dict(rune(sl, mn, 12, sub), rune_id=_n[0], set_id=set_id)); out[-1]['pri_eff'] = [mn, 63 if mn in (2, 4, 6) else 58 if mn == 9 else 42 if mn == 8 else 64 if mn == 11 else 160]
+        out[-1].pop('_owner')
+    return out
+_sub = [(9, 6, 0, 0), (10, 7, 0, 0), (8, 4, 0, 0), (12, 5, 0, 0)]
+_us = [_unit(1, _mid('Lushen'), _six(_sub, 5)), _unit(2, _mid('Haegang'), _six(_sub)), _unit(3, _mid('Nora'), _six(_sub)), _unit(4, _mid('Fire Sath'), _six(_sub)),
+       _unit(5, _mid('Galleon'), _six([(11, 16, 0, 0), (2, 8, 0, 0), (8, 6, 0, 0), (6, 8, 0, 0)], 13, ((1, 3), (2, 8), (3, 5), (4, 2), (5, 1), (6, 11)))), _unit(6, _mid('Lamiella'), _six(_sub)), _unit(7, _mid('Amber'), _six([(9, 6, 0, 0), (10, 7, 0, 0), (8, 12, 0, 0), (12, 5, 0, 0)]))]
+_dk = lambda *ids: dict(deck_type=1, equip=[dict(unit_id=i, rune_id_list=[], artifact_id_list=[]) for i in ids])
+_ac = R.Review({'unit_list': _us, 'runes': [], 'deck_list': [_dk(1), _dk(2, 3, 4), _dk(5), _dk(6, 7), _dk(7, 1)]}, _MD); _ac.runes(); _ac.artifacts()
+check('slow nuker: Lushen at 85+ crit rate, not Amber with speed on her runes', _ac.fat_units, {1})
+check('teams without crits: Haegang with dotters, and Lamiella (Amber also plays elsewhere)', _ac.nocrit_units, {2, 3, 4, 6})
+check('RES counts in full only on the build at 100+ RES', ({x_['id'] for x_ in _ac.R if x_['res']} == {r_['rune_id'] for r_ in _us[4]['runes']}, len(_ac.res_runes)), (True, 6))
+_g = {x_['slot']: x_['gem'] for x_ in _ac.R if _ac.user.get(x_['id']) == 1}
+check('slow nuker: flat ATK advice on slots that can roll it, none on slots 1 and 3', ('into flat ATK' in _g[2], 'flat ATK' in _g[1], 'flat ATK' in _g[3]), (True, False, False))
+check('no-crit teams: crit lines are the dead ones', all('CR' in x_['gem'] or 'CD' in x_['gem'] for x_ in _ac.R if _ac.user.get(x_['id']) == 3), True)
+_L = '\n'.join(_ac.set_notes(__import__('collections').Counter()))
+check('no RTA or siege defense builds: no notes about them', _L, '')
 check('always sell: flat main on slot 2', verdict(rune(2, 1, 12, [(8, 20, 0, 0)])), 'SELL')
 check('always sell: 5-star', verdict(rune(2, 8, 12, [(2, 20, 0, 0)], cls=5)), 'SELL')
 check('always sell: Fatal with HP% main', verdict(rune(4, 2, 12, [(8, 20, 0, 0)], set_id=8)), 'SELL')

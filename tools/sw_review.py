@@ -48,13 +48,17 @@ SETTINGS = [
     ('UPGRADE_MIN_GAIN', 12, 1, 'Artifacts', 'Artifact swap worth suggesting', 'A spare artifact is suggested when it fits a monster this many points better than what it wears.', 1, 60, 1, 'points'),
     ('SLOW_UNIT', 150, 1, 'Artifacts', 'Built slow under this speed', 'Under this speed a monster counts as built slow, so artifact speed lines are worth nothing to it.', 80, 300, 5, 'spd'),
 
-    ('SLOT2_NONGRIND_ROLLS', 2.5, 2, 'Slot 2 SPD and damage sets', 'Slot 2 SPD: rolls into CR, ACC or RES that count', 'A slot 2 SPD rune with this many rolls into CR, ACC or RES is a good spare if its potential is above the review line.', 0, 5, 0.5, 'rolls'),
+    ('SLOT2_NONGRIND_ROLLS', 2.5, 2, 'Slot 2 SPD and damage sets', 'Slot 2 SPD: rolls into CR or ACC that count', 'A slot 2 SPD rune with this many rolls into CR or ACC is a good spare if its potential is above the review line. Rolls into RES count only when the rune fits one of your builds that reaches the RES target.', 0, 5, 0.5, 'rolls'),
     ('SCALER_TOP_PCT', 0.75, 2, 'Slot 2 SPD and damage sets', 'HP/DEF damage runes: efficiency needed', 'A Rage or Blade rune built around HP% or DEF% is kept only at or above this point of the runes you use.', 0.05, 0.99, 0.05, 'pct'),
     ('TANK_ROLL_MIN', 10, 2, 'Slot 2 SPD and damage sets', 'HP% or DEF% line counts as rolled above', 'An HP% or DEF% substat above this value counts as rolled into, which hurts a damage-set rune.', 4, 40, 1, '%'),
     ('FINISHED_LEVEL', 12, 2, 'What counts', 'Rune is finished at +', 'A rune at this upgrade level or higher has all its substat rolls and is judged as finished.', 0, 15, 3, 'level'),
     ('MIN_SAVED_IN_USE', 36, 2, 'What counts', 'Fewest runes in use to set your standard', 'With fewer runes than this in saved builds, the review falls back to fully runed monsters.', 6, 600, 6, 'runes'),
     ('FLAT_WEIGHT', 0.5, 2, 'How efficiency is counted', 'Weight of flat HP, ATK and DEF lines', 'Flat substats count at this share of a % substat in efficiency.', 0, 1, 0.05, 'weight'),
     ('CD_WEIGHT', 0.5, 2, 'How efficiency is counted', 'Weight of CRIT DMG outside damage dealers', 'CRIT DMG substats count at this share except on damage sets and on main damage dealers.', 0, 1, 0.05, 'weight'),
+    ('RES_WEIGHT', 0.5, 2, 'How efficiency is counted', 'Weight of RES outside full RES builds', 'RES substats count at this share, and in full on a build that reaches the RES target or a spare that fits one.', 0, 1, 0.05, 'weight'),
+    ('RES_TARGET', 100, 2, 'How efficiency is counted', 'RES a build needs for RES to count in full', 'The resistance on the monster screen, without a leader skill. Lower it if your team adds a RES lead.', 40, 100, 5, '% RES'),
+    ('FAT_NUKER_CR', 85, 2, 'Gems and grinds', 'Slow nuker from this crit rate', 'An ATK damage dealer with this much crit rate and almost no speed from runes is a slow nuker (Lushen): flat ATK is a good gem on it.', 50, 100, 5, '% CR'),
+    ('FAT_NUKER_MAX_SPEED', 25, 2, 'Gems and grinds', 'Slow nuker up to this much speed from runes', 'A build with more speed than this is taken to need it.', 0, 80, 5, 'spd'),
     ('FIVE_STAR_MAIN', 0.9, 2, 'How efficiency is counted', 'Main stat share of a 5 star rune', 'The main stat of a rune under 6 stars counts at this share of a 6 star main stat.', 0.5, 1, 0.05, 'weight'),
     ('EFF_DIVISOR', 2.8, 2, 'How efficiency is counted', 'Efficiency divisor', 'Efficiency = (main stat + substat shares) divided by this. 2.8 is the standard formula.', 1, 4, 0.1, ''),
     ('ROLL_VALUE', 0.2, 2, 'How efficiency is counted', 'Value of an unrolled upgrade', 'Each upgrade roll still to come adds this much before dividing, for the "max (rolls)" figure.', 0, 0.2, 0.01, ''),
@@ -164,6 +168,9 @@ QUAL = {1: 'Normal', 2: 'Magic', 3: 'Rare', 4: 'Hero', 5: 'Legend'}
 DAMAGE_SET_IDS = {5, 4, 8, 3, 11}                 # Rage, Blade, Fatal, Swift, Vampire: CD keeps full weight
 DMGSETS = {'Rage', 'Blade', 'Fatal'}              # judged on damage rolls only
 DUALSETS = {'Swift', 'Vampire'}                   # judged as general runes and as damage runes; keep if either fits
+DOTTERS = {'Nora', 'Magnus', '7R1X', 'Moogwang', 'Rica', 'Bloodya', 'Sath', 'Baretta', 'Thrain'}   # damage over time partners for Haegang
+INTANGIBLE_ID = 25
+SET_ID = {v: k for k, v in SETS.items()}
 DEAD = {'Enhance', 'Tolerance', 'Determination', 'Accuracy', 'Focus'}
 REAPP_SETS = {'Violent', 'Will', 'Swift', 'Despair'}
 REAPP_INNATES = {'CR', 'ACC', 'RES'}
@@ -441,6 +448,48 @@ class Review:
             m = self.MON.get(self.units[uid]['unit_master_id'])
             if m and any(v['dmg'] and ('H' in v['sw'] or 'D' in v['sw']) for v in (m.get('skills') or {}).values()):
                 self.tank_units.add(uid)
+        self.rule_units()
+
+    def rule_units(self):
+        """Which builds RES counts on, which teams don't want crits, and which units are slow nukers."""
+        def name(uid):   # without the element some names carry ("Fire Sath")
+            m = (self.MON.get(self.units[uid]['unit_master_id']) if uid in self.units else None) or {}
+            return m.get('name', '').removeprefix(m.get('element', '') + ' ')
+        # RES only pays off at the cap: remember the runes of the builds that get there, and what such a build looks like
+        self.res_runes, self.res_fit = set(), set()
+        for uid, blds in self.builds.items():
+            for b in blds:
+                if self.stats(uid, b)['RES'] >= RES_TARGET:
+                    self.res_runes |= set(b)
+                    sets = {self.RAW[i]['set_id'] for i in b}
+                    self.res_fit |= {(st, self.RAW[i]['slot_no'], self.RAW[i]['pri_eff'][0]) for i in b for st in sets}
+        # Dot teams (Haegang and dotters) and Lamiella + Amber don't want crits. A unit that also plays in another team keeps them.
+        no, yes = set(), set()
+        for t in self.teams:
+            ns = {name(u) for u in t}
+            (no if ('Haegang' in ns and len(ns & DOTTERS) >= 2) or {'Lamiella', 'Amber'} <= ns else yes).update(t)
+        rta = {uid for uid, src in self.build_src.items() if any('deck' not in s and 'defense' not in s for s in src)}
+        self.nocrit_units = {u for u in no - yes - rta if u in self.builds}
+        # fat nuker (Lushen): an ATK damage dealer with almost no speed from runes and the crit rate done
+        # Judged per build: the same monster can also have a fast one. Runes shared with any other build are left out.
+        self.fat_units, fat, other = set(), set(), set()
+        for uid, blds in self.builds.items():
+            ok = uid in self.dd_units - self.tank_units - self.nocrit_units
+            for b in blds:
+                s = self.stats(uid, b)
+                if ok and s['SPD'] - self.units[uid]['spd'] <= FAT_NUKER_MAX_SPEED and s['CR'] >= FAT_NUKER_CR and s['rATK'] >= max(s['rHP'], s['rDEF']):
+                    self.fat_units.add(uid); fat |= set(b)
+                else:
+                    other |= set(b)
+        self.fat_runes = fat - other
+
+    def res_counts(self, x):
+        """RES counts in full on a rune worn in a full RES build, and on a spare with strong RES rolls that fits one."""
+        if x['id'] in self.used:
+            return x['id'] in self.res_runes
+        if not any(s['stat'] == 11 and roll_count(x, s) >= SLOT2_NONGRIND_ROLLS for s in x['subs']):
+            return False
+        return any(sl == x['slot'] and mn == x['main_id'] and x['set_id'] in (st, INTANGIBLE_ID) for st, sl, mn in self.res_fit)
 
     # ------------------------------------------------------------ rune maths
     def norm(self, raw):
@@ -461,13 +510,18 @@ class Review:
                  owner=r['_owner'], locked=r['rune_id'] in self.locks,
                  # spares could go on a damage dealer, so their CD lines count in full too (judged at their best use)
                  dd=(self.user.get(r['rune_id']) in self.dd_units) or (r['rune_id'] not in self.used),
-                 tank=self.user.get(r['rune_id']) in self.tank_units and r['rune_id'] in self.used)
+                 tank=self.user.get(r['rune_id']) in self.tank_units and r['rune_id'] in self.used,
+                 nocrit=r['rune_id'] in self.used and self.rune_build_units.get(r['rune_id'], {None}) <= self.nocrit_units,
+                 fat=r['rune_id'] in self.fat_runes)
+        x['res'] = self.res_counts(x)
         x['score'] = self.rscore(x)
         x.update(self.effs(x))
         return x
 
     @staticmethod
-    def weight(stat, set_id, dd=False, tank=False):
+    def weight(stat, set_id, dd=False, tank=False, res=False, nocrit=False):
+        if nocrit and stat in (9, 10): return 0.0    # dot teams and Lamiella + Amber: crits are unwanted
+        if stat == 11 and not res: return RES_WEIGHT  # RES is only worth its full value on a build that reaches the cap
         # CD keeps full weight on damage sets and on any rune worn by a main damage dealer (Zan 2026-12-10),
         # except on HP/DEF-scaling units, where CD is always half weight (Zan 2026-12-15)
         if stat == 10 and tank:
@@ -475,12 +529,15 @@ class Review:
         if stat in (1, 3, 5): return FLAT_WEIGHT
         return CD_WEIGHT if (stat == 10 and set_id not in DAMAGE_SET_IDS and not dd) else 1.0
 
+    def wt(self, x, stat):
+        return self.weight(stat, x['set_id'], x.get('dd'), x.get('tank'), x.get('res'), x.get('nocrit'))
+
     def eff_of(self, x, sub_vals):
         ratio = MAIN_FACTOR.get((x['main_id'], x['stars']), 1.0 if x['stars'] == 6 else FIVE_STAR_MAIN)
         if x['inn']:
-            ratio += self.weight(x['inn_id'], x['set_id'], x.get('dd'), x.get('tank')) * x['inn'][1] / SUBMAX[x['inn_id']]
+            ratio += self.wt(x, x['inn_id']) * x['inn'][1] / SUBMAX[x['inn_id']]
         for t, v in sub_vals:
-            ratio += self.weight(t, x['set_id'], x.get('dd'), x.get('tank')) * v / SUBMAX[t]
+            ratio += self.wt(x, t) * v / SUBMAX[t]
         return ratio / EFF_DIVISOR * 100
 
     @staticmethod
@@ -532,14 +589,20 @@ class Review:
             s = gemmed[0]
             cap = GEMMAX[pool]['legend'].get(s['stat'])
             if cap:
-                gain = (cap - s['val']) / SUBMAX[s['stat']] / EFF_DIVISOR * 100 * self.weight(s['stat'], x['set_id'], x.get('dd'), x.get('tank'))
+                gain = (cap - s['val']) / SUBMAX[s['stat']] / EFF_DIVISOR * 100 * self.wt(x, s['stat'])
                 if gain >= REGEM_MIN_GAIN:
                     gem = f"regem {s['name']} ({s['val']} now, legend gem up to {cap}, about +{gain:.0f}% eff)"
         elif x['lvl'] >= FINISHED_LEVEL:
-            dead = [s for s in x['subs'] if s['stat'] in (1, 3, 5) or (s['stat'] == 10 and (x.get('tank') or (x['set_id'] not in DAMAGE_SET_IDS and not x.get('dd'))))]
+            dead = [s for s in x['subs'] if (s['stat'] in (1, 3, 5) and not (x.get('fat') and s['stat'] == 3)) or (x.get('nocrit') and s['stat'] in (9, 10)) or (s['stat'] == 10 and (x.get('tank') or (x['set_id'] not in DAMAGE_SET_IDS and not x.get('dd'))))]
             if dead:
                 d = min(dead, key=lambda s: s['val'] / SUBMAX[s['stat']])
                 gem = f"gem out {d['name']} {d['val']} (dead line)"
+            # a fat nuker wants no SPD, HP or DEF. Flat ATK can't roll on slot 1 (its main stat) or slot 3.
+            if x.get('fat') and x['slot'] not in (1, 3) and x['main_id'] != 3 and not any(s['stat'] == 3 for s in x['subs']):
+                off = [s for s in x['subs'] if s['stat'] in (1, 2, 5, 6, 8)]
+                if off:
+                    d = min(off, key=lambda s: s['val'] / SUBMAX[s['stat']])
+                    gem = f"gem {d['name']} {d['val']} into flat ATK (slow nuker: this line does nothing for it)"
         n = self.rune_builds.get(x['id'], 0) if hasattr(self, 'rune_builds') else 0
         touches_spd = ('grind SPD' in res['grind_steps']) or ('SPD' in gem) or any(s['stat'] == 8 and s['grind'] < GRIND_STATS[8] for s in x['subs'])
         who = ', '.join(sorted(self.mname(u) for u in self.rune_build_units.get(x['id'], ()))) if n >= 2 else ''
@@ -641,7 +704,7 @@ class Review:
         if not fin:
             return 'FINISH ROLLING', [f"+{x['lvl']}: roll to +12 before judging"]
         if sl == 2 and x['main'] == 'SPD' and not (x['set'] == 'Fatal' and self.tank_rolled(x)):
-            nr, nn = max(((roll_count(x, s_), s_['name']) for s_ in x['subs'] if s_['stat'] in NONGRIND_ROLL), default=(0, ''))
+            nr, nn = max(((roll_count(x, s_), s_['name']) for s_ in x['subs'] if s_['stat'] in NONGRIND_ROLL and (s_['stat'] != 11 or x.get('res'))), default=(0, ''))
             g = sum(1 for s_ in x['subs'] if s_['stat'] in (2, 4, 6))
             pp = x['pot']
             tag = f"slot 2 SPD: {g} % grindable lines, {pp:.0f}% eff with max legend grinds" + (f", {nr:.1f} rolls into {nn}" if nr else '') + \
@@ -995,6 +1058,23 @@ class Review:
         except Exception as e:  # the CSVs are already written; a report bug must not lose them
             print(f'rune-review.html could not be written ({type(e).__name__}: {e}); the CSVs and summary are complete')
 
+    def set_notes(self, good_set):
+        """Will on RTA builds, and Violent siege defenders without a complete second set."""
+        def done(b, st):   # Intangible completes one set only when it is the build's only broken one; close enough as a count here
+            c = Counter(SETS.get(self.RAW[i]['set_id']) for i in set(b))
+            return c[st] + c['Intangible'] >= (4 if SET_ID.get(st) in FOUR_SETS else 2) and c[st] > 0
+        rta = [b for uid, bl in self.builds.items() for b, src in zip(bl, self.build_src[uid]) if src == 'RTA build']
+        L = []
+        if rta:
+            L.append(f"\nRTA: {sum(1 for b in rta if done(b, 'Will'))} of {len(rta)} RTA builds wear Will, with {good_set['Will']} good Will spares. Core units want Will first, "
+                     "except your fastest Swift monster. Supports and strippers can use Nemesis or Revenge, and monsters that go second don't need Will.")
+        bare = sorted({self.mname(uid) for uid, bl in self.builds.items() for b, src in zip(bl, self.build_src[uid])
+                       if src == 'siege defense' and done(b, 'Violent') and not any(done(b, st) for st in ('Will', 'Nemesis', 'Destroy', 'Revenge', 'Shield'))})
+        if bare:
+            L.append('\nViolent siege defenders without Will, Nemesis, Destroy, Revenge or Shield as a second set: ' + ', '.join(bare)
+                     + '. In PvP a complete second set is worth losing some stats.')
+        return L
+
     def summary(self, out, data_path):
         R, base = self.R, self.base
         wi = self.D.get('wizard_info', {})
@@ -1038,6 +1118,7 @@ class Review:
             L.append(f"\n{st}: {total} runes owned, {inuse_set[st]} in use, {spare} not in use. {st} is farmed to exact need, so a lack of spares "
                      f"is not a gap. Most players own 70 or fewer; about {cap} is an excessive maximum across all content"
                      + (f". This account is over that: {st} runes not in use are surplus." if total > cap else '.'))
+        L += self.set_notes(good_set)
         extra = [st for st in good_set if st not in inuse_set]
         if extra:
             L.append('\nGood spares in sets with none in use: ' + ', '.join(f'{st} ({good_set[st]})' for st in extra))
@@ -1054,6 +1135,9 @@ class Review:
               "grinding or gemming SPD there changes every one of those speed tunes, so check them before doing it (see 'speed tune warning' in gem-grind-targets.csv).",
               f"- CD counts at full weight on {len(self.dd_units - self.tank_units)} main damage dealers (Attack archetype or a slot 4 CD build), whatever their set.",
               f"- CD counts at half weight on {len(self.tank_units)} HP/DEF-scaling units, whatever their set: they are built as bruisers, not nukers.",
+              f"- RES counts in full on {len(self.res_runes)} runes, worn in builds with {RES_TARGET:g}+ RES. Everywhere else it counts at {RES_WEIGHT:g}.",
+              *([f"- CR and CD count as zero on {', '.join(sorted(self.mname(u) for u in self.nocrit_units))}: their teams (Haegang with dotters, or Lamiella + Amber) don't want crits."] if self.nocrit_units else []),
+              *([f"- Slow nukers, where flat ATK is a good gem: {', '.join(sorted(self.mname(u) for u in self.fat_units))}."] if self.fat_units else []),
               f"- Gem advice: {', '.join(f'{k} {n}' for k, n in Counter(x['gem'].split(' ')[0] + ' ' + x['gem'].split(' ')[1] for x in base if x['gem']).most_common()) or 'none'}.",
               '', 'Monsters with the most to gain (sum of Max Legend gain over their runes):', '']
         gain = Counter()

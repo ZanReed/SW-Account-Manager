@@ -55,11 +55,17 @@ ROUND(((HP% + ATK% + DEF% + ACC% + RES%) / 40 + (SPD + CR) / 30 + CD / 35
 ## 3. What stats are worth
 
 - Grindable stats (SPD, HP%, ATK%, DEF%) are the most valuable substats.
-- Among the rest, CR, ACC and RES are high value.
+- Among the rest, CR and ACC are high value. RES counts in full only on a build that reaches 100. Everywhere else a RES
+  substat counts at half weight (settings `RES_TARGET` and `RES_WEIGHT`; the half is this tool's number).
 - CD is worth much less outside damage dealers, since it needs CR and scales off other stats. CD substats count at
   half weight on every set except the damage sets. A slot 4 CD main stat counts in full. CD counts in full on runes
   worn by a main damage dealer, whatever the set.
-- CR benchmarks: 70 for a working bruiser, 85 for a sure crit with element advantage, 100 for endgame RTA and nukers.
+- CR benchmarks: 70 for a working bruiser, 85 for a sure crit with element advantage, 100 for endgame RTA and nukers. 70 is
+  also a sure crit once a teammate's CRIT Rate buff is up.
+- Violent siege bruisers and defenders that rely on crits are finished at 85 to 100 CR with only 50 to 65 CD (as the
+  monster screen shows it). A CD slot 4 can work too.
+- Damage over time teams with Haegang, and Lamiella with Amber, want no bonus crit rate. CR and CD count as zero on monsters
+  that only play in those teams.
 - Bombs can't crit: CR and CD do nothing for bomb damage. There are no crushing hits.
 - Stat-granting passives and HP-scaling skills use the unit's base stats, not its runed totals.
 - In RTA, DEF counts at 38.5% when scoring bulk (a DEF% roll is worth about 0.9 of an HP% roll). Units whose skills
@@ -80,6 +86,16 @@ ROUND(((HP% + ATK% + DEF% + ACC% + RES%) / 40 + (SPD + CR) / 30 + CD / 35
   speed supports, so a Swift rune is kept if it works either way.
 - **HP / DEF-scaling damage dealers** are built as bruisers even in RTA: about +20k bonus HP for DEF scalers, more for
   HP scalers. Their runes are judged as tank runes with some damage on top, CD at half weight.
+- **PvP bruisers and defenders** in siege want Violent plus a complete second set: Will, Nemesis, Destroy, Revenge or Shield.
+  Exceptions: monsters hurt by extra turns (Rina), triple Revenge (Chacha, Jultan), Despair on monsters that strip everyone. In PvP
+  a complete second set is worth losing some stats. In PvE stats come first.
+- **RTA core monsters** want Will first, except the fastest Swift monster. Nemesis or Revenge is fine on a support or stripper.
+  Monsters that go second don't need Will.
+- **Swift for speed races**: only the fastest set decides who goes first, and it can move between speed supports. Judge other
+  Swift runes for nukers, or as Swift + Will in RTA.
+- **One best damage set** goes to a slow nuker such as Lushen: 100 CR, then CD and ATK, no speed needed.
+- Gaps are weighed by the siege and arena teams the account can field. Haegang teams need Will with Violent or Despair at 286
+  combat speed; Lamiella teams are fine at 239.
 - **Fight** (and Determination, Enhance) works like a leader skill: every completed set applies to the whole team and
   stacks. Fight is farmed to need: having no spare Fight is normal, not a gap.
 
@@ -87,13 +103,15 @@ ROUND(((HP% + ATK% + DEF% + ACC% + RES%) / 40 + (SPD + CR) / 30 + CD / 35
 Despair, innate CR or ACC (RES maybe). Never a SPD innate (SPD is better as a grindable substat). Intangible can't be
 reappraised.
 
-**Slot 2 SPD runes** are good with many grindable lines, or with strong rolls (about 2.5+) into CR, ACC or RES,
-compared against the slot 2 SPD runes in use at their max grind potential.
+**Slot 2 SPD runes** are good with many grindable lines, or with strong rolls (about 2.5+) into CR or ACC. Strong
+RES rolls count only when the rune fits a build that reaches 100 RES. They are compared against the slot 2 SPD runes in use at their max grind potential.
 
 ## 5. Gems and grinds
 
 - A rune in use is a gem/grind candidate when it is under 100% now but reaches 100% at Max Hero or Max Legend.
 - "Gem out" a dead line on a finished, ungemmed rune (a flat stat, or CD outside damage sets).
+- Exception: on a slow nuker (an ATK damage dealer with 85+ CR and at most 25 speed from runes, such as Lushen) flat ATK is a good gem, in place
+  of a SPD, HP or DEF line.
 - "Regem" when a Legend gem would add about 3% efficiency or more. Regemming a line to the same stat keeps its grind.
 - Grinding or gemming speed on a rune shared by speed-tuned decks changes every one of those tunes: the review warns.
 
@@ -101,6 +119,10 @@ compared against the slot 2 SPD runes in use at their max grind potential.
 
 - A debuff lands if the skill's chance procs and then beats resistance: resist chance = max(15%, target RES - ACC).
   RES caps at 100%, so 85% ACC is the useful maximum.
+- When the enemy's RES isn't known, aim for: rift beasts 0, Rift Raid level 5 15, Labyrinth bosses on Hell 40, ToA 45, ToA Hell 55, Hall
+  of Magic and Elemental Halls 60, PvP 85.
+- Siege bruisers and defenders are fine with 20 to 40 ACC unless the enemy runs resistance. Strippers, damage over time and
+  cleave debuffers still want 85.
 - A glancing hit stops debuffs and attack bar reduction, except Despair's stun, whose chance is halved instead.
 - Only non-damaging skills can't glance. Strips and cooldown resets never fail to a glance.
 
@@ -116,7 +138,11 @@ compared against the slot 2 SPD runes in use at their max grind potential.
 - The attack bar simulator gives each monster one move per tick; a fill goes to the lowest-bar ally (whole-percent
   compare, ties to the later slot); overfill above 100% moves first.
 
-## 8. PvE speed teams
+## 8. PvE teams
+
+Judge a team as a **safe team** or a **speed team**. A safe team wins by staying alive: it needs enough effective HP, speed, CR
+and ACC, and enemies are allowed to move. For solo Rift Raid level 5 a safe start is about 220k effective HP and 1,600 DEF in front,
+120k behind, 220+ speed on healers and cleansers, and 15 ACC on debuffers. The rest of this section is about speed teams.
 
 - A team works only if every planned kill happens on your builds. A missed kill is a miss, not "close enough".
 - Damage varies about +-3% on a bell curve; a one-shot must survive the low roll (expected x 0.97 >= enemy HP).
