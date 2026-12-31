@@ -20,6 +20,8 @@ Zealand time.
   swap makes a kill more likely. You can turn this off for the team or for one monster. ([#25])
 - **Changed:** teams with planned kills get a quick search first, then a wider one only for the monsters whose kill misses.
   ([#25], [#26])
+- **Changed:** when several artifacts leave every planned kill as likely, damage dealers get the ones that do more in runs
+  where DEF break misses or lands late. You can turn this off with `"break_miss": false` in the team file. ([#28])
 - **Changed:** Liam's skill 3 ignores all DEF once the target has lost 60% of its HP. It was 58%. ([#27])
 - **Fixed:** Teshar's Tempest, the second hit on every enemy after his own attack, now counts in planned kills. ([#27])
 - **Fixed:** an ATK buff given to one ally was left out when a teammate who buffs everyone had not moved yet. ([#27])
@@ -128,3 +130,4 @@ First public version. ([#1])
 [#25]: https://github.com/ZanReed/SW-Account-Manager/pull/25
 [#26]: https://github.com/ZanReed/SW-Account-Manager/pull/26
 [#27]: https://github.com/ZanReed/SW-Account-Manager/pull/27
+[#28]: https://github.com/ZanReed/SW-Account-Manager/pull/28

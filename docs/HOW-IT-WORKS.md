@@ -290,9 +290,15 @@ new version has to prove itself against the old one, or it is thrown away.
 2. **Check the weaker skill** (`weaker_skill_pass`). On auto, a monster may use either skill. If a kill works with one skill
    but not the other, the team is built again for the skill that fails. The new build is kept only if every kill still
    works.
-3. **Give supports their usual gear back** (`usual_gear_pass`). For tanks and speed supports, it tries the runes and
+3. **Prepare for a missed DEF break** (`break_miss_pass`). The runs that fail are mostly the ones where DEF break misses or
+   lands late. Between artifacts that leave every planned kill as sure, a damage dealer gets the ones that do more in those
+   runs. The gain must be at least 3%, and no smaller than what a normal run loses.
+4. **Give supports their usual gear back** (`usual_gear_pass`). For tanks and speed supports, it tries the runes and
    artifacts they carry in most of their saved decks, then the artifacts alone. The gear is kept only when no planned kill
    gets less sure, the moves stay the same and every minimum holds. That saves you from moving gear for nothing.
+
+Passes 3 and 4 change the gear of a finished team and hold everything else still. `held_attempt` does that and refuses any
+change that breaks something.
 
 In the example, two of these do something you can see in the report:
 
@@ -406,6 +412,7 @@ quickest way to learn why a strange-looking line exists.
 | Extra turns, attack bar effects | `atb_simulate`, **and** the same code in `atb_sim.py` |
 | A new goal or a different score | The end of `fn`, inside `make_fn`, and the stats it cares about in `fn.dims` |
 | How wide the search is | `search_width`, `SEARCH_QUICK` and `SEARCH_WIDE` in `team_optimizer.py` |
+| Artifacts for runs where DEF break misses | `break_miss_pass` in `team_optimizer.py` |
 | When supports keep their own gear | `usual_gear_pass` in `team_optimizer.py` |
 | A build style | `STYLES` in `team_optimizer.py` |
 | Enemy stats | `pve.json` |
