@@ -146,6 +146,9 @@ compared against the slot 2 SPD runes in use at their max grind potential.
   tool builds again for that one and keeps the other as a minimum (`weaker_skill`).
 - Tanks and other supports keep the gear they use in most saved decks as long as no planned kill gets less sure,
   the move order holds and every minimum is met (`usual_gear`). Moving runes and artifacts for no extra kill is wasted effort.
+- Between artifacts that leave every planned kill as sure, a damage dealer gets the ones that do more in the runs where DEF break
+  misses or lands on the last hit (`break_miss`). Those are the runs that fail, and additional damage helps there because it
+  ignores DEF. The gain has to be at least 3% and no smaller than what a normal run loses.
 - The report says how much speed each monster can lose before the moves up to a planned kill change. A plan with none to
   spare breaks with one wrong rune.
 - With planned kills the search is quick first, then wider for the monsters of a kill that misses (`search`).
