@@ -62,6 +62,10 @@ const bomb = await page.evaluate(() => { const keep = JSON.stringify(state); con
   applyPreset(state.units[0], 'nuker'); render(); const tf = teamFile();
   const r = { turns: !!document.getElementById('k0et0'), hit: tf.kill_checks[0].attackers[0], cr: state.units[0].styleT.CR, m4: state.units[0].mains[4] }; state = JSON.parse(keep); attachOwned(); render(); return r; });
 check('page: a planned bomb asks for the enemy turns and passes them on', bomb.turns && bomb.hit.enemy_turns === 2 && bomb.hit.skill === 2, JSON.stringify(bomb));
+const im = await page.evaluate(() => { const keep = JSON.stringify(state); setMode('cairos'); const out = ['Abyss Hard', 'B10'].map(st => { state.dungeon = "Giant's Keep"; state.stage = st;
+  const ix = enemies().findIndex(e => e.boss); state.units = [{ name: 'Taurus', mid: findByName('Taurus', 'Wind'), goal: 'damage' }]; state.kills = [{ ei: String(ix), atk: ['Taurus|2', '', ''] }]; return teamFile().kill_checks[0].target.dot_immune; });
+  state = JSON.parse(keep); attachOwned(); render(); return out; });
+check('page: a B10 boss takes continuous damage, an Abyss boss is left to the optimizer (immune)', im[0] === undefined && im[1] === false, JSON.stringify(im));
 check('page: the nuker preset drops crit for a bomber', bomb.cr === 0 && bomb.m4.join() === 'ATK%', JSON.stringify(bomb));
 
 // stats and sets to aim for: shown per content, and the debuffer preset asks for the accuracy that content needs

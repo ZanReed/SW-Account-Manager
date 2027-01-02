@@ -379,10 +379,11 @@ DOT_RULES = {
     12614: _dots(r='hits', c=50, t=1), 5665: _dots(r='hits'), 10515: _dots(r='hits', c=100), 12813: _dots(r='hits', c=100, again=True),
     22711: _dots(r='hits'), 23211: _dots(r='hits'),
 }
-# skills that turn the continuous damage on the target into damage right away. 'use' = one tick per effect, and the effects are used
-# up (a low estimate: an effect with several turns left may pay for all of them); 'turn' = one tick each, one turn shorter;
-# 'keep' = one tick each, the effects stay, not on a boss
+# skills that turn the continuous damage on the target into damage right away: 'use' = all the turns each
+# effect has left at once (Zan 2027-01-02), and the effects are gone; 'turn' = one tick each, one turn shorter; 'keep' = fixed damage
+# of 5% of max HP each, the effects stay, not on a boss. Sath doubles the first two (my reading, not confirmed)
 DOT_BURST = {1362: 'use', 17513: 'use', 18013: 'use', 1312: 'turn', 25212: 'keep', 25712: 'keep'}
+DOT_IMMUNE_BOSS = {'dungeon', 'toa'}   # Abyss and ToA bosses are immune (Zan 2027-01-02); target "dot_immune": false overrides it (B10)
 DOT_DOUBLE = {'Living Hell (Passive)'}        # Sath: continuous damage deals twice as much to everyone
 DOT_SPREAD = {'Transfer Reaction (Passive)': 0.5}   # Groa: every other enemy loses half of what it dealt; not in boss battles, doesn't add up
 def _dot_spread(s): return DOT_SPREAD.get(s['name'], 0.5 if s.get('c2u') in (19214, 19614) else 0)
@@ -571,6 +572,7 @@ TEAM_HELP = """Team file keys (JSON):
                 after the last hit. Skills that set off bombs (Seara S3, Zibrolta S3, Carrack S3) need no enemy turn. What lands follows
                 the skill's rate and the target's RES, like any debuff
   (target) dot_pct 5: HP share one continuous damage effect takes per turn; "dot_immune": true = it never lands
+           (unset = true for a boss in content "dungeon" and "toa": Abyss and ToA bosses are immune; false for a B10 boss)
   (unit) bomb_mult {"3": 5.4}: size of a bomb (x ATK, before skill-ups) the monster data doesn't have: John S3, the bombs on
                Firecracker, Bombardment and Dancing Star, Figaro's and Thuban's passives. Without it that bomb counts for nothing
   (kill check) effects_on_target 8: harmful effects on the target when the hits land; skills whose damage grows with them
@@ -1259,12 +1261,12 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
 
     def bomb(st, s, tg=None):
         """One bomb of skill s: ATK (with the ATK buff the planter has) x multiplier x skill-ups x the artifact Bomb DMG line. Damage-taken
-        reductions of the target apply; Brand and teammates' damage boosts are not counted (not confirmed for bombs, so left low)."""
+        reductions of the target and Brand apply (Brand: Zan 2027-01-02); teammates' damage boosts are not counted (not confirmed)."""
         tgt = utg_ if tg is None else tg
         atk = st['atk'] * (buff_mult(50, L.get(204, 0) + L.get(226, 0), getattr(ctx, 'buff_effect', {}).get('atk', 0)) if 'atk_up' in buffs else 1)
         low = tgt.get('low_hp_reduction'); red = float(tgt.get('dmg_reduction') or 0) / 100 + (low[1] / 100 if low and np.mean(tgt.get('hp', 1)) < low[0] else 0)
         mult = s['mult'] if is_bomb(s) else f"{s['bomb_mult']}*{{ATK}}" if s.get('bomb_mult') else ''
-        return eval_mult(mult, atk, st['df'], st['hp'], st['spd']) * (1 + skill_ups(s)[0]) * (1 + L.get(210, 0) / 100) * (1 - min(0.7, red))
+        return eval_mult(mult, atk, st['df'], st['hp'], st['spd']) * (1 + skill_ups(s)[0]) * (1 + L.get(210, 0) / 100) * (1 - min(0.7, red - (0.25 if tgt.get('brand') else 0)))
 
     def damage(st, skills, hit='expected', tg=None, coop=False, lead=None):
         """Skill damage averaged over `skills`. hit: 'expected' (glancing and crit chance), 'crit' or 'noncrit'.
@@ -2504,7 +2506,8 @@ def dot_bomb_text(r):
     if d:
         if d['ticks']: out.append(f"continuous damage ticks on {T(d['ticks'])} of the target ({', '.join(f'{x:.1f}' for x in d['effects'])} effects on it) for about {d['expected'] - d['spread']:,.0f} in all, {(d['expected'] - d['spread']) / mhp:.0%} of its HP" + (', doubled by Sath' if d['double'] else ''))
         if d['spread']: out.append(f"Groa's spread from the other enemies adds about {d['spread']:,.0f}")
-        if d['burst']: out.append(f"setting off the continuous damage adds about {d['burst']:,.0f} (one tick per effect)")
+        if d['burst']: out.append(f"setting off the continuous damage adds about {d['burst']:,.0f}")
+    elif r.get('dots_blocked'): out.append('its continuous damage does nothing here: this target is immune to it' + (' (Abyss and Trial of Ascension bosses are)' if (r.get('target') or {}).get('boss') else ''))
     elif r.get('dots_left'): out.append(f"{r['dots_left']:.1f} continuous damage effects are on it at the end, but it takes no turn in this plan, so they do nothing yet")
     return list(dict.fromkeys(out))
 
@@ -2564,18 +2567,21 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
         # Steel Will's damage cut (-20% per buff) only once its buffs are up: from the first attack on, never with buff block first
         steel_n_ = float(tg.get('steel_will_buffs') or 0); steel_f_ = max(0.0, 1 - 0.2 * steel_n_); sbuf_ = np.zeros(samples, bool); bb_next_ = np.zeros(samples, bool)
         # bombs and continuous damage on the target: D[:, enemy, turns left - 1] = effects, enemy 0 is this target (the others only
-        # matter for Groa's spread); bombs_ = [planted?, damage, enemy turns left, source row]. Their own random stream keeps
+        # matter for Groa's spread); bombs_ = [planted?, damage, enemy turns left, source row, damage with Brand, and both without the roll]. Their own random stream keeps
         # the rolls of the hits as they were.
         rngd_ = np.random.default_rng(seed + 1); names_ = [p_ for u_ in units for p_ in u_.passives]
         sath_ = 2.0 if any(p_['name'] in DOT_DOUBLE for p_ in names_) else 1.0
         spread_ = 0.0 if tg.get('boss') else max([_dot_spread(p_) for p_ in names_] or [0])
         pct_ = float(tg.get('dot_pct', DOT_PCT)) / 100 * sath_; ne_ = max(1, int(tg.get('count') or 1)) if spread_ else 1
-        D = np.zeros((samples, ne_, 6), int); bombs_ = []; bomb_rows_ = []; dot_ = dict(ticks=0, expected=0.0, effects=[], spread=0.0, burst=0.0, double=sath_ > 1)
+        D = np.zeros((samples, ne_, 6), int); bombs_ = []; bomb_rows_ = []; dot_ = dict(ticks=0, expected=0.0, effects=[], spread=0.0, burst=0.0, double=sath_ > 1, blocked=False)
+        immune_ = tg['dot_immune'] if tg.get('dot_immune') is not None else bool(tg.get('boss')) and ctx.content in DOT_IMMUNE_BOSS
         def soft_dmg(left, dealt): return hit_(left, dealt, attack=False)   # bombs and continuous damage are no attacks: no shield refresh, no hit counted
         def explode(left, which):
             go_ = [b_ for b_ in bombs_ if which(b_)]; bombs_[:] = [b_ for b_ in bombs_ if not any(b_ is g_ for g_ in go_)]
             for b_ in go_:
-                d_ = np.where(b_[0] & (left > floor_), b_[1], 0.0)
+                d_ = np.where(b_[0] & (left > floor_), np.where(on['brand'], b_[4], b_[1]), 0.0)   # Brand counts when it goes off
+                hit_s_ = d_ > 0
+                if hit_s_.any(): b_[3]['damage'] = b_[5] + (b_[6] - b_[5]) * float(on['brand'][hit_s_].mean())   # without the +-3% roll
                 b_[3]['expected'] += float(d_.mean()); b_[3]['after_turns'] = turns_[0]; left = soft_dmg(left, d_)
             return left
         turns_ = [0]
@@ -2600,8 +2606,9 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
             here = np.ones(samples, bool) if present is None else present.astype(bool)
             def land(src, c, bonus=0): return c / 100 * (1 - max(0.15, (res_ - acc0 - bonus - L.get({1: 407, 2: 408, 3: 409}.get(s['slot'], 0), 0)) / 100))
             crit_gate = tg.get('debuff_needs_crit') and s['mult'] and not is_bomb(s)
-            if not tg.get('dot_immune'):
-                for src, r in dot_sources(u, s, pulled):
+            srcs_ = dot_sources(u, s, pulled); dot_['blocked'] |= bool(immune_ and srcs_)
+            if not immune_:
+                for src, r in srcs_:
                     rolls = nh if r['r'] == 'hits' else int(r['r']); p_ = land(src, r['c']); had = (D[:, 0].sum(1) > 0) | on['def_break'] | on['brand']
                     for j in range(rolls):
                         h_ = min(j, nh - 1); ok_ = here & (rngd_.random(samples) < p_)
@@ -2625,14 +2632,15 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
                     known_ = is_bomb(src) and src['mult'] or src.get('bomb_mult')
                     p_ = land(src, c_, BOMB_ACC.get(src.get('c2u'), 0)); ok_ = here & (rngd_.random(samples) < p_)
                     if not is_bomb(src) and s['mult']: ok_ &= ~glances[:, -1] & (crits.any(1) if crit_gate else True)
-                    dmg_ = float(np.ravel(fn.bomb(st, src, dict(tg, hp=float(np.clip(left.mean() / mhp_, 0, 1)))))[0]) if known_ else 0.0
+                    dmg_, dbr_ = (float(np.ravel(fn.bomb(st, src, dict(tg, brand=x_, hp=float(np.clip(left.mean() / mhp_, 0, 1)))))[0]) if known_ else 0.0 for x_ in (False, True))
                     b_row = dict(unit=u.name, skill=src['slot'], skill_name=src['name'], chance=float(ok_.mean()), damage=dmg_, expected=0.0, fuse=t_, known=bool(known_))
                     bomb_rows_.append(b_row)
                     roll_ = rngd_.triangular(1 - DAMAGE_ROLL, 1.0, 1 + DAMAGE_ROLL, samples) if DAMAGE_ROLL > 0 else 1.0
-                    bombs_.append([ok_, dmg_ * roll_, t_, b_row])
+                    bombs_.append([ok_, dmg_ * roll_, t_, b_row, dbr_ * roll_, dmg_, dbr_])
             bu_ = DOT_BURST.get(s.get('c2u'))
             if bu_ and D[:, 0].any() and not (bu_ == 'keep' and tg.get('boss')):
-                x_ = np.minimum(D[:, 0].sum(1), DOT_CAP) * float(tg.get('dot_pct', DOT_PCT)) / 100 * mhp_ * here; left = soft_dmg(left, x_); dot_['burst'] += float(x_.mean())
+                n_ = (D[:, 0] * (np.arange(6) + 1)).sum(1) if bu_ == 'use' else D[:, 0].sum(1)   # turns paid out at once
+                x_ = n_ * (pct_ if bu_ != 'keep' else pct_ / sath_) * mhp_ * here; left = soft_dmg(left, x_); dot_['burst'] += float(x_.mean())
                 if bu_ == 'use': D[here, 0] = 0
                 elif bu_ == 'turn': D[here, 0, :-1] = D[here, 0, 1:]; D[here, 0, -1] = 0
             if s.get('c2u') in BOMB_TRIGGER: left = explode(left, lambda b_: True)
@@ -2847,6 +2855,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
         if turns_[0] or bomb_rows_: row['target_turns'] = turns_[0]
         if bomb_rows_: row['bombs'] = [dict(b_, off='after_turns' in b_) for b_ in bomb_rows_]
         if dot_['ticks'] or dot_['spread'] or dot_['burst']: row['dots'] = dot_
+        elif dot_['blocked']: row['dots_blocked'] = True
         elif D[:, 0].any(): row['dots_left'] = float(D[:, 0].sum(1).mean())   # left on the target with no turn to tick on
         # the enemy survives the planned hits: it gets a turn before the team can finish it (Zan 2026-12-23: in Dragons that
         # is usually a slower run, not a lost one; in Giant's Keep a crystal turn loses the run). How much HP it keeps then,
