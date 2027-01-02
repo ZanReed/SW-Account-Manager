@@ -42,6 +42,11 @@ Zealand time.
 - **Added:** a deep search (`"search": "deep"`, or "Deep" under Search in the Team builder). After the normal search it looks for the
   very best build of every monster, tries trades between teammates, and says how much better each build could still get. It
   takes minutes per monster, so the normal search stays the default. ([#36])
+- **Changed:** the deep search now proves the best runes for most bruisers, in seconds where it used to run out of time, and it
+  finds better builds for monsters that only just reach their speed minimum. ([#38])
+- **Added:** when a deep search still runs out of time, the result card says why and offers to search that one monster again:
+  for longer, or for longer with its main stats kept. Team files can set the time per monster (`"deep_seconds"`) and a build to
+  start from (`"deep_start"`). ([#38])
 - **Changed:** artifact verdicts now count rolls in the lines a monster really wants. Efficiency, score and grade no longer decide,
   so many verdicts come out differently. New verdicts: surplus, and likely sell as a duplicate. ([#31])
 - **Changed:** the artifact numbers in the review settings are new. Your saved changes to the old ones are dropped. ([#31])
@@ -181,3 +186,4 @@ First public version. ([#1])
 [#34]: https://github.com/ZanReed/SW-Account-Manager/pull/34
 [#35]: https://github.com/ZanReed/SW-Account-Manager/pull/35
 [#36]: https://github.com/ZanReed/SW-Account-Manager/pull/36
+[#38]: https://github.com/ZanReed/SW-Account-Manager/pull/38

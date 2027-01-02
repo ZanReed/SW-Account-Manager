@@ -186,7 +186,7 @@ SETTINGS = [
     ('STYLE_LEAN', 0.5, 2, 'Build styles', 'How hard "Lean" pushes toward a style target', 'A build missing a target by 10% loses this x 10% of its score (Lean strength).', 0, 5, 0.1, 'x'),
     ('STYLE_FIRM', 1.5, 2, 'Build styles', 'How hard "Firm" pushes toward a style target', 'A build missing a target by 10% loses this x 10% of its score (Firm strength, the default).', 0, 10, 0.1, 'x'),
     ('DEEP_SECONDS', 90, 1, 'Deep search', 'Longest time per search, in seconds', 'The deep search stops sooner when nothing better is left. Each monster is searched twice: with the runes its teammates leave, and with first pick of everything. When it takes runes from a teammate, that one is searched again too.', 5, 3600, 5, 's'),
-    ('DEEP_PAIRS', 8, 2, 'Deep search', 'Other artifact pairs to try', 'After the best pair, this many more artifact and relic combinations each get their own best runes.', 0, 200, 1, 'pairs'),
+    ('DEEP_PAIRS', 8, 2, 'Deep search', 'Other artifact pairs to try', 'After the best pair, up to this many more artifact and relic combinations each get their own best runes.', 0, 200, 1, 'pairs'),
     ('TURN_SIM_TURNS', 12, 2, 'Turn order', 'Moves simulated in the turn order', 'How many moves of the opening the turn order shows and checks.', 4, 40, 1, 'moves'),
 ]
 SETTING_KEYS = {s[0]: s for s in SETTINGS}
@@ -525,7 +525,9 @@ TEAM_HELP = """Team file keys (JSON):
                that misses. "normal": one search at the normal width, as teams without kill_checks always get
                "deep": after "auto", look for the very best builds: a full search of each unit's runes that stops only when nothing
                better is left or the time is up (setting DEEP_SECONDS), other artifact and relic pairs, and trades between
-               units. The notes say how much better each build could still get. Takes minutes per unit
+               units. The notes say how much better each build could still get, and what kept the search from finishing. Takes
+               minutes per unit. (unit) deep_seconds 300: another time limit than DEEP_SECONDS for this unit.
+               (unit) deep_start {"runes": [ids], "arts": [ids]}: a build of an earlier run to start from, so it can't come out worse
   usual_gear   false: always give supports the best free gear. By default, with kill_checks, a tank or other support keeps the
                runes and artifacts of most of its saved decks (or its artifacts alone) when no planned kill gets less sure,
                the move order holds and every minimum is met. (unit) usual_gear true / false: add or leave out that monster
@@ -2045,39 +2047,40 @@ class ExactRunes:
             if v[i] < bv: bv, best = float(v[i]), Q[i].copy()
         return bv, best
 
-    def level_min(self, w, T_, fights, tol, found, evals=3_000_000, end=np.inf):
-        """A sure lower bound of w.x over every point that reaches T_, aimed at "tol" under the best point found. Boxes are shrunk to
-        what the surface can touch (the score only rises, so a box's top corner decides), then split. Stopped early, the bound is
-        lower but still sure."""
+    def level_min(self, w, T_, fights, tol, found, evals=30_000_000, end=np.inf, batch=3000):
+        """A sure lower bound of w.x over every point that reaches T_, aimed at "tol" under the best point found. Boxes are split and
+        shrunk to what the surface can touch (the score only rises, so a box's top corner decides), always the ones with the lowest
+        w.x first: they are what holds the bound down, so it keeps rising and can be read off whenever the time is up."""
         d = len(w); whole = self.whole; done = found - tol; wi = np.maximum(w, 1e-12); e0 = self.evals
         if not self.reach(self.top[None], T_, fights)[0]: return np.inf
-        stack = [(np.zeros((1, d)), self.top[None].copy(), 0)]
-        while stack:
-            L, U, it = stack.pop()
-            if self.evals - e0 > evals or time.time() > end: return min([done, float((L @ w).min())] + [float((a @ w).min()) for a, _, _ in stack])
-            for _ in range(3 if it < 3 else 1):
-                lb = L @ w; k = lb < done; L, U = L[k], U[k]
-                if not len(L): break
-                U = np.minimum(U, L + (done - lb[k])[:, None] / wi); U[:, whole] = np.floor(U[:, whole] + 1e-9)
-                k = (U >= L).all(1) & self.reach(U, T_, fights); L, U = L[k], U[k]
-                if not len(L): break
+        L, U, low = np.zeros((1, d)), self.top[None].copy(), np.zeros(1)
+        while len(L):
+            if self.evals - e0 > evals or time.time() > end: return min(done, float(low.min()))
+            if len(L) > batch: q = np.argpartition(low, batch); take, rest = q[:batch], q[batch:]
+            else: take, rest = np.arange(len(L)), np.zeros(0, int)
+            l, u = L[take], U[take]; L, U, low = L[rest], U[rest], low[rest]
+            i = np.arange(len(l)); j = np.argmax(w * (u - l), 1); mid = (l[i, j] + u[i, j]) / 2; mid = np.where(whole[j], np.floor(mid), mid)
+            u1 = u.copy(); u1[i, j] = mid; l2 = l.copy(); l2[i, j] = np.where(whole[j], mid + 1, mid); l, u = np.concatenate([l, l2]), np.concatenate([u1, u])
+            for _ in range(2):
+                v = l @ w; k = (v < done) & (u >= l).all(1); l, u, v = l[k], u[k], v[k]
+                if not len(l): break
+                u = np.minimum(u, l + (done - v)[:, None] / wi); u[:, whole] = np.floor(u[:, whole] + 1e-9)
+                k = (u >= l).all(1); l, u = l[k], u[k]
+                if len(l): k = self.reach(u, T_, fights); l, u = l[k], u[k]
+                if not len(l): break
                 for j in range(d):
-                    lo = L[:, j].copy(); hi = U[:, j].copy(); Q = U.copy(); Q[:, j] = lo; hi = np.where(self.reach(Q, T_, fights), lo, hi)
-                    for _ in range(6):
+                    lo = l[:, j].copy(); hi = u[:, j].copy(); Q = u.copy(); Q[:, j] = lo; hi = np.where(self.reach(Q, T_, fights), lo, hi)
+                    for _ in range(5):
                         ix = np.flatnonzero(hi - lo > 1e-9)
                         if not len(ix): break
                         mid = (lo[ix] + hi[ix]) / 2; mid = np.floor(mid) if whole[j] else mid
-                        Q = U[ix]; Q[:, j] = mid; good = self.reach(Q, T_, fights)
+                        Q = u[ix]; Q[:, j] = mid; good = self.reach(Q, T_, fights)
                         hi[ix[good]] = mid[good]; lo[ix[~good]] = mid[~good] + whole[j]
-                    L[:, j] = np.maximum(L[:, j], np.minimum(lo, hi))
-            if not len(L): continue
-            k = L @ w < done; L, U = L[k], U[k]; gap = w * (U - L); point = gap.max(1) < 1e-12 if len(L) else np.zeros(0, bool)
-            if point.any(): done = min(done, float((L[point] @ w).min())); L, U, gap = L[~point], U[~point], gap[~point]
-            if not len(L): continue
-            i = np.arange(len(L)); j = np.argmax(gap, 1); mid = (L[i, j] + U[i, j]) / 2; mid = np.where(whole[j], np.floor(mid), mid)
-            U1 = U.copy(); U1[i, j] = mid; L2 = L.copy(); L2[i, j] = np.where(whole[j], mid + 1, mid)
-            L = np.concatenate([L, L2]); U = np.concatenate([U1, U])
-            for q in range(0, len(L), 6000): stack.append((L[q:q + 6000], U[q:q + 6000], it + 1))
+                    l[:, j] = np.maximum(l[:, j], np.minimum(lo, hi))
+            if not len(l): continue
+            v = l @ w; k = v < done; point = k & ((w * (u - l)).max(1) < 1e-12)   # a box that is one point: a real minimum under "done"
+            if point.any(): done = min(done, float(v[point].min())); k &= ~point & (v < done)
+            L, U, low = np.concatenate([L, l[k]]), np.concatenate([U, u[k]]), np.concatenate([low, v[k]])
         return done
 
     def togo(self, w, m):
@@ -2117,13 +2120,25 @@ class ExactRunes:
             last = room; w = w * np.exp(-step * diff / max(1e-9, np.abs(diff).max()))
         return sorted(out, key=lambda o: o[0])
 
-    def confirm(self, T_, tuned, tol, keep, end):
+    def tighten(self, T_, w, x0, end, again=8):
+        """tune() over and over from its own best weights, for as long as that still takes a fifth off the room. Hard cases (a speed
+        the build only just reaches) need it: there one go stops far too wide, and then the search drowns in builds. It stops as soon as few enough builds are left."""
+        tuned = self.tune(T_, w, x0, end)
+        for _ in range(again):
+            if not tuned or tuned[0][0] < 0 or time.time() > end or self.enum([(q, m - 0.002) for _, q, m in tuned[:2]], end, 500_000)[0]: break
+            more = self.tune(T_, tuned[0][1], x0, end)
+            if not more: return more
+            was = tuned[0][0]; tuned = sorted(tuned + more, key=lambda o: o[0])
+            if more[0][0] > 0.8 * was: break
+        return tuned
+
+    def confirm(self, T_, tuned, tol, keep, end, evals):
         """The tuned weights with their minimum made sure: [(w, minimum per Fight count)]."""
         out = []
         for _, w, m in tuned[:keep]:
             m = m.copy()
             for n in self.kinds:
-                if np.isfinite(m[n]): m[n] = self.level_min(w, T_, n, tol, m[n], end=end)
+                if np.isfinite(m[n]): m[n] = self.level_min(w, T_, n, tol, m[n], evals, end)
             out.append((w, m))
         return out
 
@@ -2171,40 +2186,58 @@ class ExactRunes:
             if new: stack.append((k + 1,) + tuple(np.concatenate([x[i] for x in new]) for i in range(4)))
         return (True,) + best
 
-    def solve(self, rs, end, steps=(0.02, 0.0, 0.01, 0.005, 0.05, 0.1), floor=-1e18):
+    def climb(self, rs, end, floor=-1e18):
+        """The best runes as far as the found minima tell: the same search as solve() without making the minima sure, so it takes
+        seconds and proves nothing. (score, runes)."""
+        inc = max(floor, float(score_many([rs], self.fn, [3])[0])); x0, n0 = self.point(rs); w = self.slope(x0, n0) if self.w is None else self.w
+        while time.time() < end:
+            T_ = inc + (1e-9 if self.unit.goal == 'speed' else 1e-6) * abs(inc); tuned = self.tighten(T_, w, x0, end)
+            if not tuned: break
+            w = self.w = tuned[0][1]; done, sc, got = self.enum([(q, m) for _, q, m in tuned[:4]], end, 10_000_000)   # no slack: even 0.003 multiplies the builds to go through
+            if got is None or sc <= inc: break
+            inc, rs = sc, got; x0 = self.point(rs)[0]
+            if done: break   # every build from T_ up was scored
+        return inc, rs
+
+    def solve(self, rs, end, steps=(0.0, 0.05, 0.02, 0.01, 0.005, 0.1)):
         """Improves the build rs until time.time() = end. (score, runes, bound): bound = no other runes score more than that share
-        higher, 0 = nothing does, None = not worked out (out of time, or the score is not steady). floor = a score from elsewhere that a
-        build has to beat to count."""
-        inc = max(floor, float(score_many([rs], self.fn, [3])[0])); bound = None; x0, n0 = self.point(rs); w = self.slope(x0, n0) if self.w is None else self.w
+        higher, 0 = nothing does, None = not worked out (out of time, or the score is not steady)."""
+        inc, rs = self.climb(rs, end); bound = None; x0, n0 = self.point(rs); w = self.slope(x0, n0) if self.w is None else self.w
+        if not self.steady: return inc, rs, None
         todo = list(steps); failed = -1.0
         while todo:
             eps = todo.pop(0)
             if eps <= failed or (bound is not None and eps >= bound): continue
+            cut = time.time() + (end - time.time()) * 0.6   # a step that gets nowhere leaves time for an easier one
             while True:
-                if time.time() > end: return inc, rs, bound if self.steady else None
+                if time.time() > end: return inc, rs, bound
+                if time.time() > cut: failed = eps; break
                 T_ = inc + (eps + (1e-9 if self.unit.goal == 'speed' else 1e-6)) * abs(inc)   # speed counts in 10 millions, bulk in thousands
-                tuned = self.tune(T_, w, x0, end)
-                if not tuned: done, sc, got = True, -1e18, None
+                tuned = self.tighten(T_, w, x0, cut)
+                if not tuned: done, sc, got = time.time() <= cut, -1e18, None
                 else:
                     w = self.w = tuned[0][1]
-                    for tol, most, keep in ((0.05, 300_000, 2), (0.015, 3_000_000, 3), (0.004, 30_000_000, 4)):
-                        done, sc, got = self.enum(self.confirm(T_, tuned, tol, keep, end), end, most)
-                        if done or sc > inc: break
+                    # how sure a minimum has to be goes by the room: more slack than that only lets in builds that can't win
+                    fine = min(0.02, max(0.001, 0.9 * abs(tuned[0][0])))
+                    for tol, evals, most, keep in ((0.04, 300_000, 1_000_000, 2), (fine, 6_000_000, 3_000_000, 2), (fine / 4, 30_000_000, 30_000_000, 2), (fine / 12, 100_000_000, 100_000_000, 3)):
+                        done, sc, got = self.enum(self.confirm(T_, tuned, tol, keep, cut, evals), cut, most)
+                        if done or sc > inc or time.time() > cut: break
                 if got is not None and sc > inc:
                     inc, rs = sc, got; x0 = self.point(rs)[0]
-                    if done and sc >= T_: return inc, rs, 0.0 if self.steady else None   # every build from T_ up was scored
+                    if done and sc >= T_: return inc, rs, 0.0   # every build from T_ up was scored
                     if not done: continue
                 if done: bound = eps
                 else: failed = eps
                 break
-        return inc, rs, bound if self.steady else None
+        return inc, rs, bound
 
 def deep_gear(unit, factory, pool, slot_ok, sides, relics, repick, start, end):
     """The deep search for one monster. start = (score, runes, artifacts, relic). First the best runes for its artifacts and relic,
-    then the best artifacts and relic for those runes, until neither changes. Then the next best artifact pairs and relics each
-    get their own best runes, because a pair that looks worse on these runes can win with others. Returns (score, runes, artifacts,
-    relic, info): info["bound"] is about runes with the artifacts and relic held (see ExactRunes.solve)."""
-    score, rs, arts, relic = start
+    then the best artifacts and relic for those runes, until neither changes. Then the next best artifact pairs and relics are tried
+    with runes of their own, because a pair that looks worse on these runes can win with others. The time left goes to the proof
+    for the build that won. Returns (score, runes, artifacts, relic, info): info["bound"] is about runes with the artifacts and
+    relic held (see ExactRunes.solve)."""
+    score, rs, arts, relic = start; t0 = time.time()
     f, L = art_flat(arts); X = ExactRunes(unit, factory(f, L, relic), factory(f, L, None), pool, slot_ok); info = dict(bound=None, tried=0)
     if X.empty or any(r['set'] not in DEEP_SETS for r in rs): return start + (info,)
     build = lambda a, r: factory(*art_flat(a), r)
@@ -2213,14 +2246,13 @@ def deep_gear(unit, factory, pool, slot_ok, sides, relics, repick, start, end):
     def settle():   # runes, then artifacts and relic, until both stand still
         nonlocal score, rs, arts, relic
         for _ in range(8):
-            seen.add(tag(arts, relic)); X.aim(build(arts, relic)); sc, got, info['bound'] = X.solve(rs, end)
+            seen.add(tag(arts, relic)); X.aim(build(arts, relic)); sc, got = X.climb(rs, end)
             if sc > score: score, rs = sc, got
             a, r = repick(rs, arts, relic); sc = worth(a, r, rs)
             if tag(a, r) == tag(arts, relic) or sc <= score * (1 + 1e-9): return
             score, arts, relic = sc, a, r
-        info['bound'] = None   # the last change of artifacts was not followed by a rune search
-    settle()
-    while len(arts) == 2 and not any(unit.spec.get(k) for k in ARTIFACT_AIMS) and info['tried'] < DEEP_PAIRS and time.time() < end:
+    settle(); half = t0 + (end - t0) / 2
+    while len(arts) == 2 and not any(unit.spec.get(k) for k in ARTIFACT_AIMS) and info['tried'] < DEEP_PAIRS and time.time() < half:
         # the artifact pairs and relics that do best on these runes, the ones tried before left out
         top = [sorted(c, key=lambda a: worth([a, arts[1]] if k == 0 else [arts[0], a], relic, rs), reverse=True)[:12] for k, c in enumerate(sides)]
         pairs = sorted((((worth([a, b], relic, rs)), i, j, a, b) for i, a in enumerate(top[0]) for j, b in enumerate(top[1])), key=lambda p: -p[0])[:12]
@@ -2228,9 +2260,16 @@ def deep_gear(unit, factory, pool, slot_ok, sides, relics, repick, start, end):
         gear = [g for g in gear if tag(g[1], g[2]) not in seen and g[0][0] > -1e17]
         if not gear: break
         _, a, r = gear[0]; seen.add(tag(a, r)); info['tried'] += 1; X.aim(build(a, r))
-        sc, got, _ = X.solve(rs, min(end, time.time() + max(5.0, (end - time.time()) / 6)), (0.0,), floor=score)
+        sc, got = X.climb(rs, min(end, time.time() + max(5.0, (end - time.time()) / 6)), floor=score)
         if sc > score * (1 + 1e-9):
             score, rs, arts, relic = sc, got, a, r; seen.discard(tag(a, r)); settle()
+    for _ in range(3):   # a proof that turns up better runes can call for other artifacts, and then it starts over
+        X.aim(build(arts, relic)); sc, got, info['bound'] = X.solve(rs, end)
+        if sc <= score: break
+        score, rs = sc, got; a, r = repick(rs, arts, relic); sc = worth(a, r, rs)
+        if tag(a, r) == tag(arts, relic) or sc <= score * (1 + 1e-9): break
+        score, arts, relic, info['bound'] = sc, a, r, None; settle()
+    info['ran_out'] = X.steady and info['bound'] != 0
     return score, rs, arts, relic, info
 
 # ---------------------------------------------------------------- speed / turn order
@@ -3501,17 +3540,33 @@ def widen_pass(team, first, acc, data, log=print):
     out[1].widened = info; out[3].append(info['text'])
     return out
 
+def deep_wide(u):
+    """Why the deep search of one monster ran out of time, and what would let it finish: {why: list of causes, mains: {slot: main stat
+    to keep} or None}. Measured 2027-01-02 on bruisers with 20 seconds each: a speed minimum the build only just reaches is what
+    makes the proof long. Fixing the three main stats and three times the time together finished 7 of 8 searches, either one alone
+    about a third. Fixing only the sets, a crit rate minimum or a speed cap made no clear difference."""
+    r, sp = u.result, u.spec; why = []
+    if not (r.get('deep') or {}).get('held_spd'):
+        if r.get('lo', 0) > u.m['spd'] and r['spd'] <= r['lo'] + 3: why.append(f"it only just reaches the {r['lo']:.0f} speed it has to have")
+        plus = r.get('rune_spd', 0) + r.get('swift_b', 0); lim = sp.get('speed') or {}   # limits on the "+" speed the game shows
+        if not why and lim.get('min_plus') and plus <= lim['min_plus'] + 3: why.append(f"it only just reaches the +{lim['min_plus']:.0f} speed it has to have")
+    fixed = {int(k): v for k, v in (sp.get('slot_main') or {}).items()}; free = [k for k in (2, 4, 6) if len(fixed.get(k) or ()) != 1]
+    if free: why.append('any main stat is allowed on slot' + 's ' * (len(free) > 1) + ' ' * (len(free) == 1) + (', '.join(map(str, free[:-1])) + ' and ' if len(free) > 1 else '') + str(free[-1]))
+    return dict(why=why, mains={str(x['slot']): ST[x['main']] for x in r['runes'] if x['slot'] in (2, 4, 6)} if free else None)
+
 def deep_text(u):
     """What the deep search can say about one monster's build, in a few sentences."""
-    d = u.result['deep']; pct = lambda x: f'{x:.1%}'; b = d.get('bound'); mate = 'first_pick' in d
+    d = u.result['deep']; pct = lambda x: f'{x:.1%}'; b = d.get('bound'); mate = d.get('mates', 'first_pick' in d)
     held = ['these artifacts'] + ['this relic'] * bool(u.result.get('relic')) + ['the runes teammates left'] * mate
     held = ', '.join(held[:-1]) + ' and ' + held[-1] if len(held) > 1 else held[0]
-    out = ('its runes are the best there are for this goal' if b == 0 else f'other runes could add at most {max(b, 0.001):.1%}' if b is not None else 'no better runes turned up, but that is not proven') + f' with {held}'
-    if mate and d.get('auras'): out += ', keeping the aura sets it brings'
+    if mate and d.get('auras'): held += ', keeping the aura sets it brings'
+    out = f'its runes are the best there are for this goal with {held}' if b == 0 else f'other runes could add at most {max(b, 0.001):.1%} with {held}' if b is not None else f'no better runes turned up with {held}, but that is not proven'
     if d.get('held_spd'): out += f", at the {u.result['spd']} speed it has (the speed rules of this team leave it no other)"
     if u.goal == 'speed': out += ' (speed first, then bulk)'
-    if d.get('tried'): out += f". {d['tried']} other artifact and relic combination{'s' if d['tried'] > 1 else ''} got {'their' if d['tried'] > 1 else 'its'} own best runes, and none did better"
-    if mate:
+    if d.get('tried'): out += f". {d['tried']} other artifact and relic combination{'s were' if d['tried'] > 1 else ' was'} tried with {'their' if d['tried'] > 1 else 'its'} own runes, and none did better"
+    if d.get('wide'):
+        w = d['wide']['why']; out += '. The time ran out before the proof was finished' + (', because ' + ' and '.join(w) if w else '')
+    if 'first_pick' in d:
         g, top = d['first_pick'], d['first_pick_limit']
         out += '. With first pick of every rune, no better build turned up' if g < 5e-4 else f'. With first pick of every rune it would gain at least {pct(g)}, which its teammates would pay for'
         if top is not None and top >= g + 5e-4: out += f' (at most {pct(top)} with those artifacts)'
@@ -4189,11 +4244,17 @@ def _optimise(team, acc, data, log=print):
             def factory_(f, L, rel): cur_rel[0] = rel; return fn_factory(f, L)
             def repick_(rs, arts_, rel): cur_rel[0] = rel; a_ = pick_arts(u, rs, fn_factory, apool) or arts_; return a_, pick_relic(rs, a_)
             old = deep.get('start')
+            if best[1] is not None and u.spec.get('deep_start'):   # the build of an earlier run, when it still meets every rule
+                pr_ = [next((r for r in pool if r['id'] == i), None) for i in u.spec['deep_start'].get('runes') or ()]; pa_ = [next((a for a in apool if a['id'] == i), None) for i in u.spec['deep_start'].get('arts') or ()]
+                if len(pr_) == 6 and all(pr_) and all(slot_ok(r) for r in pr_):
+                    for a_ in ([pa_] if len(pa_) == len(best[2]) and all(pa_) else []) + [best[2]]:
+                        rl_ = pick_relic(pr_, a_); sc0 = score_many([pr_], factory_(*art_flat(a_), rl_), tracked)[0]
+                        if sc0 > best[0]: best = (sc0, pr_, a_, rl_)
             if old:   # the build it has now, scored under today's rules
                 sc0 = score_many([old['runes']], factory_(*art_flat(old['arts']), old.get('relic')), tracked)[0]
                 if sc0 >= best[0]: best = (sc0, old['runes'], old['arts'], old.get('relic'))
             if best[1] is not None and best[0] > -1e17:
-                got = deep_gear(u, factory_, pool, slot_ok, (c1, c2), rcands, repick_, best, time.time() + DEEP_SECONDS)
+                got = deep_gear(u, factory_, pool, slot_ok, (c1, c2), rcands, repick_, best, time.time() + max(5.0, float(u.spec.get('deep_seconds') or DEEP_SECONDS)))
                 best, deep_info = got[:4], dict(got[4], held_spd=held_spd)
         if best[1] is None:
             return None
@@ -4342,7 +4403,7 @@ def _optimise(team, acc, data, log=print):
             new = dig(u, others(u, 'runes'), others(u, 'arts'), u.result)
             if new and new['score'] >= u.result['score'] * (1 - 1e-9): u.result = new
         limit_ = {}
-        if len([u for u in units if u.result]) > 1:
+        if len(free_) > 1:   # with every teammate held, first pick is the search it just had
             held_r = {r['id'] for o in units if o not in free_ and o.result for r in o.result['runes']}; held_a = {a['id'] for o in units if o not in free_ and o.result for a in o.result['arts']}
             for u in reversed(free_):
                 log(f'Deep search: {u.name} with first pick')
@@ -4376,7 +4437,8 @@ def _optimise(team, acc, data, log=print):
                 same_ = u.name in limit_ and limit_[u.name][1] is not None and limit_[u.name][2:] == (gear_tag(u.result), ts_now(u))
                 own['bound'] = max(0.0, limit_[u.name][0] * (1 + limit_[u.name][1]) / u.result['score'] - 1) if same_ else None
                 if own['bound'] is not None and own['bound'] < 1e-9: own['bound'] = 0
-            own['auras'] = bool(any(aura_pairs(u.result)))
+            own['auras'] = bool(any(aura_pairs(u.result))); own['mates'] = len([o for o in units if o.result]) > 1
+            if own.pop('ran_out', False) and own['bound'] != 0: own['wide'] = deep_wide(u)
             own['text'] = deep_text(u)
         used_r.clear(); used_r.update(others(None, 'runes')); used_a.clear(); used_a.update(others(None, 'arts'))
         for tsid in (19, 20, 21, 22, 23): team_sets[tsid] = 0
