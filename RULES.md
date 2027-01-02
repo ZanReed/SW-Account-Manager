@@ -137,6 +137,8 @@ RES rolls count only when the rune fits a build that reaches 100 RES. They are c
   5 = 286, 4 = 358, 3 = 477.
 - Speed buff % = 30% x (1 + Speed Increasing Effect %), cut to a whole number. The buffed speed itself is not rounded
   for turn order.
+- Chilling gains about 15 speed for each buff on him, before the speed buff multiplies: his own skill 2 (speed and crit rate)
+  is worth (speed + 30) x 1.3. Will and Shield count from the start of the battle, so he moves earlier than his listed speed.
 - Towers apply in RTA too, speed totem included.
 - RTA speed leads aren't guaranteed (bans, leader pick): a team must move in the planned order with towers only and
   with towers plus its lead.

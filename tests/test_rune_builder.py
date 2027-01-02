@@ -480,6 +480,18 @@ check('atb_sim: with attack bar effects off, a fill does nothing', [t['name'] fo
 _sq = A.simulate_plan({"units": [{"name": "Fast", "spd": 300, "skills": [_N]}, {"name": "Mid", "spd": 200, "skills": [_N]}], "turns": 4, "spd_cap": 150})
 check('atb_sim: a speed cap makes faster units move in turn with each other', [t['name'] for t in _sq], ['Fast', 'Mid', 'Fast', 'Mid'])
 
+# ---- Chilling: +15 speed per buff (Zan 2027-01-02), before the speed buff multiplies (SWGT: 39 for his own two)
+_CH = [T.atb_skill_effects(s_) for s_ in next(m_ for m_ in json.load(gzip.open(os.path.join(os.path.dirname(A.__file__), 'team-data.json.gz'), 'rt', encoding='utf-8')).values() if isinstance(m_, dict) and m_.get('name') == 'Chilling')['skills']]
+check('Chilling: the passive is not read as a permanent speed buff', [s_['self_spd'] for s_ in _CH if s_['passive']], [0])
+def _ch(foe, turns=3, **k_): return A.simulate_plan({"units": [dict({"name": "Chilling", "spd": 250, "skills": _CH}, **k_)], "enemies": [{"name": "E", "spd": foe}], "turns": turns})
+check('Chilling: skill 2 gives two buffs, +30 speed', '2 buffs: +30 SPD' in _ch(100)[0]['notes'], True)
+# 7% x (250 + 30) x 1.3 = 25.48 a tick after skill 2, so his next turn comes 4 ticks later
+_b = _ch(100)
+check('Chilling: speed after skill 2 is (250 + 30) x 1.3', round(_b[1]['bars']['Chilling'], 2), round(7 * 3.64 * 4, 2))
+check('Chilling: with Will he starts 15 faster and beats a 260 enemy', [_ch(260, 1)[0]['name'], _ch(260, 1, start_buffs={"Immunity": 1})[0]['name']], ['E', 'Chilling'])
+check('Chilling: Will is gone after his first turn', _ch(100, 1, start_buffs={"Immunity": 1})[0]['notes'], 'team SPD buff; Chilling has 2 buffs: +30 SPD')
+check('Chilling: no change for a monster without the passive', A.simulate_plan({"units": [{"name": "X", "spd": 250, "skills": [dict(slot=1)], "start_buffs": {"Immunity": 1}}], "enemies": [{"name": "E", "spd": 260}], "turns": 1})[0]['name'], 'E')
+
 # ---- the optimizer carries a copy of atb_sim's model: the two must stay the same
 import inspect, re as _re
 def _norm(src_):

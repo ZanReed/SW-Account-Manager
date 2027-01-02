@@ -62,6 +62,9 @@ Zealand time.
 - **Fixed:** Teshar's Tempest, the second hit on every enemy after his own attack, now counts in planned kills. ([#27])
 - **Fixed:** an ATK buff given to one ally was left out when a teammate who buffs everyone had not moved yet. ([#27])
 - **Fixed:** the "Pure" enemies in Spiritual Realm have no element. ([#27])
+- **Changed:** Chilling's speed grows by 15 for each buff on him in the simulated turn order: his own speed and crit buffs,
+  teammates' buffs that always land, Will and Shield sets. The turn order lists the change. His damage doesn't count it, and
+  neither do stolen buffs. `atb_sim.py` also no longer gives him a permanent speed buff. ([#35])
 
 ## [0.5.0] (2026-12-25)
 
@@ -173,3 +176,4 @@ First public version. ([#1])
 [#32]: https://github.com/ZanReed/SW-Account-Manager/pull/32
 [#33]: https://github.com/ZanReed/SW-Account-Manager/pull/33
 [#34]: https://github.com/ZanReed/SW-Account-Manager/pull/34
+[#35]: https://github.com/ZanReed/SW-Account-Manager/pull/35
