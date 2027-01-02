@@ -195,6 +195,18 @@ and ACC, and enemies are allowed to move. For solo Rift Raid level 5 a safe star
 
 ## 9. Artifacts and relics
 
+- Judge an artifact by the rolls in the one or two lines a monster really wants. Efficiency, score and grade don't decide: a
+  green one with a roll in the right line beats a Legend without one. Most lines do nothing for a given monster.
+- The bar is the account's own quality in that line. Starting out, one or two rolls are worth keeping. Spares that are as good
+  as what is worn but outclassed by better ones with the same line are marked as surplus.
+- Lines only a few monsters want (Bomb, co-op, many skill lines): keep only the best few per element or type.
+- Key for many: damage dealt on and taken from an element, additional damage by SPD, HP and ATK on multi-hit skills, and CRIT
+  DMG of the main attack skill on Attack types. ATK UP effect is key on the type side when the team brings the buff.
+- Skill Accuracy is key when one skill needs it. A monster that needs accuracy on every skill gets it from runes.
+- Never key: Life Drain, CRIT DMG taken, own-turn single-target CRIT DMG, and the lines that no longer drop (stats by lost HP,
+  HP and attack bar when revived).
+- The main stat comes after the lines, except that a nuker's type artifact wants ATK. On the element side the right main stat is
+  worth about 2 to 3% of an element line.
 - Artifact lines are scored as the sum of all lines, not the best single line. Additional damage lines ignore DEF
   for the added part; units that deal damage mainly through artifacts get artifacts picked for that.
 - Every hit carries the additional damage, so multi-hit skills get the most from those lines. Single-hit monsters can still

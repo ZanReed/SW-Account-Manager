@@ -26,7 +26,7 @@ skill-up amounts. Code that adds them must assume units in use are max skilled (
 and stack them as the game does: heal, shield, buff and attack bar skill-ups = base x (1 + sum), so
 30% ATB with +5%, +10% = 34.5%; harmful effect rate = base + sum; Damage +X% = added to CRIT DMG.
 """
-import argparse, csv, glob, gzip, json, os, statistics, sys
+import argparse, csv, glob, gzip, json, os, re, statistics, sys
 from collections import Counter, defaultdict
 
 # ---------------------------------------------------------------- tunable rules
@@ -70,44 +70,25 @@ SETTINGS = [
     ('SCORE_FLAT_HP_DIV', 1875, 2, 'Rune score', 'Rune score: flat HP divided by', 'Part of the rune score formula.', 100, 5000, 25, ''),
     ('SCORE_FLAT_AD_DIV', 100, 2, 'Rune score', 'Rune score: flat ATK and DEF divided by', 'Part of the rune score formula.', 10, 500, 5, ''),
     ('SCORE_FLAT_WEIGHT', 0.35, 2, 'Rune score', 'Rune score: weight of flat stats', 'Part of the rune score formula.', 0, 1, 0.05, 'weight'),
-    ('FAST_UNIT', 200, 2, 'Artifacts: who wants what', 'Built fast from this speed', 'At or above this speed a monster counts as built fast, so speed-based artifact lines are worth more to it.', 100, 400, 5, 'spd'),
     ('DD_CR', 70, 2, 'Artifacts: who wants what', 'Damage dealer from this crit rate', 'A monster with at least this crit rate counts as a damage dealer for artifact lines.', 0, 100, 5, '% CR'),
-    ('PART_DD_CR', 50, 2, 'Artifacts: who wants what', 'Partial damage dealer from this crit rate', 'Between this and the damage dealer line, crit artifact lines count at 0.4.', 0, 100, 5, '% CR'),
-    ('ACC_USER', 25, 2, 'Artifacts: who wants what', 'Accuracy user from this ACC', 'A monster with at least this accuracy gets full value from skill accuracy lines.', 0, 100, 5, '% ACC'),
-    ('OBS_FLOOR', 0.7, 2, 'Artifacts: who wants what', 'Lines you already rolled count at least', 'An artifact line the monster already wears with 2+ rolls is weighted at least this much.', 0, 1, 0.05, 'weight'),
-    ('AW_CRIT_PART', 0.4, 3, 'Artifact weights', 'Crit lines on a part damage dealer', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_CRIT_NONE', 0.1, 3, 'Artifact weights', 'Crit lines on a monster that is not a damage dealer', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_SPDUP_BOOSTED_DD', 0.1, 3, 'Artifact weights', 'SPD UP effect on a damage dealer in an attack bar boost team', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_SPDUP_OTHER', 0.3, 3, 'Artifact weights', 'SPD UP effect on a monster with no speed buff in its teams', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_LINE_202', 0.3, 3, 'Artifact weights', 'SPD+ per lost HP on monsters that are not slow', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ADDSPD_FAST', 0.5, 3, 'Artifact weights', 'Added damage by SPD on a fast monster that is not a damage dealer', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ADDSPD_MID', 0.3, 3, 'Artifact weights', 'Added damage by SPD on a mid-speed monster', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ADD_SECOND', 0.6, 3, 'Artifact weights', 'Added damage by a stat that is close to the main stat', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ADD_SECOND_SHARE', 0.7, 3, 'Artifact weights', 'How close a second stat must be to the main stat (share)', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ADD_OFFSTAT', 0.15, 3, 'Artifact weights', 'Added damage by a stat the monster does not build', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_S1_SHARE', 0.6, 3, 'Artifact weights', 'Skill 1 lines, as a share of the same line for skills 2 to 4', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_CD_ENEMY_HP_GOOD', 0.8, 3, 'Artifact weights', 'Crit damage when the enemy HP is good (before the crit factor)', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_CD_ENEMY_HP_BAD', 0.5, 3, 'Artifact weights', 'Crit damage when the enemy HP is bad (before the crit factor)', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_CD_SINGLE', 0.6, 3, 'Artifact weights', 'Single-target crit damage on its own turn (before the crit factor)', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ACC_NONUSER', 0.25, 3, 'Artifact weights', 'Accuracy lines on a monster that builds no accuracy', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_HEAL_HEALER', 0.6, 3, 'Artifact weights', 'Recovery lines on a healer that has not rolled them', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_HEAL_SUPPORT', 0.4, 3, 'Artifact weights', 'Recovery lines on a Support monster that is not a healer', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_HEAL_OTHER', 0.1, 3, 'Artifact weights', 'Recovery lines on other monsters', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ATKUP_DD', 0.8, 3, 'Artifact weights', 'ATK UP effect on an ATK damage dealer', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ATKUP_OTHER', 0.3, 3, 'Artifact weights', 'ATK UP effect on other monsters', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_DEFUP_DEF', 0.6, 3, 'Artifact weights', 'DEF UP effect on a DEF-built monster', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_BOMB_UNROLLED', 0.2, 3, 'Artifact weights', 'Bomb damage on a monster that has not rolled it', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_LINES_208', 0.3, 3, 'Artifact weights', 'Counter and Co-op damage when not already rolled', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_CDRECV_DD', 0.3, 3, 'Artifact weights', 'Crit damage received on a damage dealer', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_CDRECV_OTHER', 0.5, 3, 'Artifact weights', 'Crit damage received on other monsters', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_DRAIN_ROLLED', 0.8, 3, 'Artifact weights', 'Life Drain when already rolled', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_DRAIN_UNROLLED', 0.2, 3, 'Artifact weights', 'Life Drain when not rolled', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_LINES_200', 0.3, 3, 'Artifact weights', 'ATK+ and DEF+ per lost HP', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ACC_SKILL_MIN', 15, 3, 'Artifact weights', 'Accuracy a monster needs for full weight on its skill accuracy lines', 'How much this artifact line counts when the review decides which artifact suits a monster.', 0, 85, 1, 'acc'),
-    ('AW_ACC_SKILL_LOW', 0.6, 3, 'Artifact weights', 'Skill accuracy lines on a monster under that accuracy', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ADD_OFFSTAT_SKILLS', 0.3, 3, 'Artifact weights', 'Added damage by a stat the monster does not build, when its skills deal damage', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ADDSPD_MID_SKILLS', 0.5, 3, 'Artifact weights', 'Added damage by SPD on a mid-speed monster with damage skills', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
-    ('AW_ADD_NO_DMG', 0.1, 3, 'Artifact weights', 'Added damage lines on a monster with no damage skills', 'How much this artifact line counts when the review decides which artifact suits a monster. 0 = ignored, 1 = full.', 0, 1, 0.05, 'weight'),
+    ('AW_BONUS', 0.35, 3, 'Artifact weights', 'Bonus lines (own-turn CRIT DMG, CRIT DMG as enemy HP is less)', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_SECOND_SKILL', 0.5, 3, 'Artifact weights', "CRIT DMG on a skill that is not the monster's main damage", 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_ADD_TWO_HITS', 0.7, 3, 'Artifact weights', 'Additional damage on a monster whose best multi-hit skill has 2 hits', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_ADD_ONE_HIT', 0.15, 3, 'Artifact weights', 'Additional damage on a monster with no multi-hit skill', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_ACC_MANY', 0.35, 3, 'Artifact weights', 'Skill accuracy on a monster that needs it on several skills', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_DEALT_OTHER', 0.5, 3, 'Artifact weights', 'Damage on an element, on a monster that is not a damage dealer', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_TAKEN_DD', 0.6, 3, 'Artifact weights', 'Damage taken from an element, on a damage dealer', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_WRONG_ELEMENT', 0.67, 3, 'Artifact weights', 'Less useful element lines (e.g. damage on Water on a fire artifact)', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_ATKUP_LEFT', 0.5, 3, 'Artifact weights', 'ATK UP effect on an attribute artifact, for a monster with the buff', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_SPDUP_TEAM', 0.7, 3, 'Artifact weights', 'SPD UP effect in a saved deck with a speed buffer', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_COOP_TEAM', 0.8, 3, 'Artifact weights', 'Co-op damage on a damage dealer saved in a deck with a team-up monster', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('AW_GARBAGE', 0.1, 3, 'Artifact weights', 'Lines nobody wants (Life Drain, CRIT DMG taken, counter damage)', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
+    ('KEY_LINE', 0.65, 3, 'Artifact weights', 'A line is a key line from this weight', 'Artifacts are kept or sold by their rolls in key lines only.', 0.1, 1, 0.05, 'weight'),
+    ('ARTS_MANY', 5, 2, 'Artifacts: who wants what', 'Spares to keep per widely wanted line', 'Per element or type and line (element damage, additional damage). Worse spares beyond this many are marked as duplicates.', 1, 30, 1, 'artifacts'),
+    ('ARTS_FEW', 2, 2, 'Artifacts: who wants what', 'Spares to keep per line only a few monsters want', 'Per element or type and line (bomb, co-op, skill lines and so on).', 1, 30, 1, 'artifacts'),
+    ('KEY_SELL_ROLLS', 1, 2, 'Artifacts: who wants what', 'Sell under this many rolls in a key line', 'The lowest the sell line can go when the artifacts you use are weak. 1 = the top of a single roll.', 0, 4, 0.1, 'rolls'),
+    ('KEY_REVIEW_ROLLS', 1.5, 2, 'Artifacts: who wants what', 'Likely sell under this many rolls in a key line', 'The lowest the likely sell line can go when the artifacts you use are weak.', 0, 4, 0.1, 'rolls'),
+    ('ACC_SKILL_MIN', 15, 2, 'Artifacts: who wants what', 'Accuracy a monster builds before a skill accuracy line counts as key', 'A monster with less accuracy than this is taken not to need its debuffs.', 0, 85, 5, '% ACC'),
 ]
 SETTING_KEYS = {s[0]: s for s in SETTINGS}
 for _s in SETTINGS:
@@ -239,7 +220,10 @@ def load_monsters(path):
         out[int(k)] = dict(name=name if names[name] == 1 else f'{elem} {name}', element=elem, archetype=arch, speed=spd,
                            team_spd='T' in flags, booster='B' in flags, self_spd='S' in flags,
                            skills={int(s[0]): dict(dmg='d' in s[1], heal='h' in s[1], deb='x' in s[1], bomb='b' in s[1],
-                                                   passive='p' in s[1], sw=s[2], name=s[3]) for s in skills})
+                                                   passive='p' in s[1], sw=s[2], name=s[3],
+                                                   hits=s[4] if len(s) > 4 else None, aoe='o' in s[5] if len(s) > 5 else False,
+                                                   atkbuff=len(s) > 5 and 'A' in s[5], defbuff=len(s) > 5 and 'D' in s[5],
+                                                   teamup=len(s) > 5 and 'u' in s[5], igndef=len(s) > 5 and 'i' in s[5], formula=s[6] if len(s) > 6 else '') for s in skills})
     return out
 
 
@@ -803,87 +787,177 @@ class Review:
         return dict(HP=hp, ATK=atk, DEF=df, SPD=spd, CR=u['critical_rate'] + t['CR'], CD=u['critical_damage'] + t['CD'],
                     ACC=u['accuracy'] + t['ACC'], RES=u['resist'] + t['RES'], rHP=hp / b['HP'] - 1, rATK=atk / b['ATK'] - 1, rDEF=df / b['DEF'] - 1)
 
-    def profile(self, uid, arts, spdteam, boostteam):
+    # Lines by how widely they are wanted (the artifact guide of 2027-01-02). Lines not listed are bonus or dead lines.
+    ADDL = (218, 219, 220, 221)
+    MANY_LINES = set(range(300, 310)) | {218, 219, 221}
+    DEAD_LINES = (200, 201, 202, 203, 207, 211, 212, 213, 216, 217)
+    # attribute artifacts: element -> (damage ON these, damage FROM these) that are useful; the others need a higher roll.
+    # Light and Dark have no weak element among the other three, so every line counts in full there.
+    EL_USEFUL = {1: ({301, 300, 303, 304}, {307, 306, 308, 309}), 2: ({302, 300, 303, 304}, {306, 305, 308, 309}), 3: ({301, 302, 303, 304}, {305, 307, 308, 309})}
+    # monsters the guide's chart names for a skill line: (name, element or None) -> lines. Two entries are left out because
+    # they are unclear: "Pung" (its text says to take accuracy from runes) and the "howls" / "totemists" groups.
+    CHART = {
+        'Odin': (400,), 'Carcano': (400, 409), 'Kahli': (401,), 'Claire': (401,), 'Sonia': (401,), 'Iunu': (401,), 'Christina': (403,), 'Kaki': (407,),
+        'Raoq': (407,), 'Theomars': (408,), 'Masha': (408,), 'Poseidon': (409,), 'Iris': (409, 406), 'Icares': (405,), 'Jamire': (400,), 'Tiana': (401,),
+        'Khmun': (401, 407), 'Shren': (401,), 'Cichlid': (402, 410), 'Elucia': (407, 405), 'Triana': (407, 405), 'Bernard': (408,), 'Delphoi': (408,),
+        'Vanessa': (408,), 'Orion': (409,), 'Chacha': (409,), 'Ganymede': (409,), 'Harmonia': (405,), 'Rina': (405,), 'Konamiya': (406,), 'Teon': (406,),
+        'Tetra': (406,), 'Racuni': (406,), 'Helena': (401, 408), 'Bulldozer': (402, 410), 'Rakan': (402, 410, 409), 'Bolverk': (407, 406), 'Kinki': (407,),
+        'Ophilia': (407,), 'Camilla': (408, 406), 'Galleon': (409,), 'Tesarion': (409,), 'Jeanne': (404,), 'Vigor': (405,), 'Ritesh': (405,),
+        'Kumar': (405,), 'Talc': (405,), 'Perna': (406,), 'Taranys': (401,), 'Abellio': (401,), 'Copper': (402, 410), 'Ramahan': (402, 410),
+        'Icaru': (407,), 'Jubelle': (407,), 'Feng Yan': (407,), 'Malite': (408,), 'Verad': (409,), 'Mei Hou Wang': (405,), 'Belladeon': (406,)}
+    # deal their damage mainly through additional damage lines (Zan 2026-12-16)
+    ADD_DMG_UNITS = {'Ganymede', 'Ramael and Judiah', 'Karuel and Lanoah'}
+
+    def power(self, v, s, slot):
+        """Rough damage of one use of a skill on one target's share of a fight: hits x formula, AoE and ignoring DEF each doubled."""
+        f = (v.get('formula') or '').replace('(Fixed)', '')
+        val = {'{ATK}': s['ATK'], '{DEF}': s['DEF'], '{MAX HP}': s['HP'], '{SPD}': s['SPD'], '{Target MAX HP}': 30000, '{Current HP}': s['HP'],
+               '{Missing HP}': 0, '{Relative SPD}': 50, '{Target SPD}': 200, "{Attacker's Level}": 40, '{Alive Enemies}': 3}
+        for k, x in val.items():
+            f = f.replace(k, str(x))
+        f = re.sub(r'\{[^}]*\}', '0.7', f)
+        try:
+            x = float(eval(f, {'__builtins__': {}})) if f and re.fullmatch(r'[\d.+\-*/() e]+', f) else 0.0
+        except Exception:
+            x = 0.0
+        return x * max(1, v.get('hits') or 1) * (2 if v.get('aoe') else 1) * (2 if v.get('igndef') else 1)
+
+    def profile(self, uid, arts, spdteam, boostteam, atkteam=(), defteam=(), coopteam=()):
+        """What each artifact line is worth to this monster. W = {line: 0 to 1}; W2 = the same for type artifacts, where
+        ATK UP effect and CRIT DMG as enemy HP is more are worth more, because damage on an element doesn't exist there."""
         u = self.units[uid]
-        b = max(self.builds[uid], key=len)
-        s = self.stats(uid, b)
+        s = self.stats(uid, max(self.builds[uid], key=len))
         m = self.MON.get(u['unit_master_id'])
         styles = [a['unit_style'] for a in arts if a['type'] == 2 and a['unit_style'] in (1, 2, 3, 4)]
         arch = m['archetype'] if m and m['archetype'] in self.ARCH_ID else (
             {v: k for k, v in self.ARCH_ID.items()}[Counter(styles).most_common(1)[0][0]] if styles else None)
-        obs = {x[0] for a in arts for x in a['sec_effects'] if x[0] in self.LINES and x[1] >= 2 * self.LINES[x[0]][1]}
-        speed = 'slow' if s['SPD'] < SLOW_UNIT else 'fast' if s['SPD'] >= FAST_UNIT else 'mid'
-        rr = {'HP': s['rHP'], 'ATK': s['rATK'], 'DEF': s['rDEF']}
+        si = (m or {}).get('skills') or {}
+        plain = (m or {}).get('name', '').removeprefix((m or {}).get('element', '') + ' ')   # some names carry the element ("Fire Carcano")
+        rr = {'H': s['rHP'], 'A': s['rATK'], 'D': s['rDEF']}
         prim = max(rr, key=rr.get)
-        dd = s['CR'] >= DD_CR
-        cw = 1 if dd else AW_CRIT_PART if s['CR'] >= PART_DD_CR else AW_CRIT_NONE
-        nsk = len(u['skills'])
-        W = {i: 1.0 for i in range(300, 310)}
-        name = self.mname(uid)
-        buffed = uid in spdteam or (m and m['self_spd'])
-        W[206] = 0 if speed == 'slow' or name == 'Leo' else 1 if buffed else AW_SPDUP_BOOSTED_DD if (uid in boostteam and dd) else AW_SPDUP_OTHER
-        W[202] = 0 if speed == 'slow' else AW_LINE_202
-        W[221] = 0 if speed == 'slow' else (1 if speed == 'fast' and dd else AW_ADDSPD_FAST if speed == 'fast' else AW_ADDSPD_MID)
-        for i, k in ((218, 'HP'), (219, 'ATK'), (220, 'DEF')):
-            W[i] = 1 if k == prim else AW_ADD_SECOND if rr[k] >= AW_ADD_SECOND_SHARE * rr[prim] else AW_ADD_OFFSTAT
-        for i in self.CRIT:
-            W[i] = cw * (AW_S1_SHARE if i == 400 else 1)
-        W[222], W[223], W[224] = AW_CD_ENEMY_HP_GOOD * cw, AW_CD_ENEMY_HP_BAD * cw, AW_CD_SINGLE * cw
-        aw = 1 if s['ACC'] >= ACC_USER else AW_ACC_NONUSER
-        W[407], W[408], W[409] = AW_S1_SHARE * aw, aw, aw
-        healer = any(i in obs for i in (404, 405, 406))
-        for i in (404, 405, 406):
-            W[i] = (1 if i in obs else AW_HEAL_HEALER) if healer else (AW_HEAL_SUPPORT if arch == 'Support' else AW_HEAL_OTHER)
-        W[204] = W[226] = AW_ATKUP_DD if prim == 'ATK' and dd else AW_ATKUP_OTHER
-        W[205] = AW_DEFUP_DEF if prim == 'DEF' else 0
-        W[210] = 1 if 210 in obs else AW_BOMB_UNROLLED
-        for i in (208, 209, 225):
-            W[i] = 1 if i in obs else AW_LINES_208
-        W[214] = AW_CDRECV_DD if dd else AW_CDRECV_OTHER
-        W[215] = AW_DRAIN_ROLLED if 215 in obs else AW_DRAIN_UNROLLED
-        W[200] = W[201] = AW_LINES_200
-        for i in (203, 207, 211, 212, 213, 216, 217):
-            W[i] = 0
-        if nsk < 4:
-            W[403] = 0
-        if nsk < 3:
-            W[402] = W[410] = W[406] = W[409] = 0
-        primtxt = prim
-        if m and m['skills']:  # skill-based weights
-            si = m['skills']
-            dmg = lambda sl: si.get(sl, {}).get('dmg', False)
-            for sl, i in ((1, 400), (2, 401), (3, 402), (4, 403)):
-                W[i] = cw * (AW_S1_SHARE if sl == 1 else 1) if dmg(sl) else 0
-            W[410] = cw if (dmg(3) or dmg(4)) else 0
-            W[411] = cw if any(dmg(k) for k in si) else 0
-            for sl, i in ((1, 404), (2, 405), (3, 406)):
-                W[i] = 1 if si.get(sl, {}).get('heal') else 0
-            aw = 1 if s['ACC'] >= AW_ACC_SKILL_MIN else AW_ACC_SKILL_LOW
-            for sl, i in ((1, 407), (2, 408), (3, 409)):
-                W[i] = aw * (AW_S1_SHARE if sl == 1 else 1) if si.get(sl, {}).get('deb') else 0
-            sws = Counter(c for v in si.values() for c in v['sw'])
-            rr2 = {'H': s['rHP'], 'A': s['rATK'], 'D': s['rDEF']}
-            top = max(rr2.values())
-            if any(v['dmg'] for v in si.values()):
-                for k, i in (('H', 218), ('A', 219), ('D', 220)):
-                    W[i] = 1 if (rr2[k] == top or sws.get(k)) else AW_ADD_SECOND if rr2[k] >= AW_ADD_SECOND_SHARE * top else AW_ADD_OFFSTAT_SKILLS
-                W[221] = {'slow': 0, 'mid': AW_ADDSPD_MID_SKILLS, 'fast': 1}[speed]
-                primtxt = '/'.join(n for k, n in (('H', 'HP'), ('A', 'ATK'), ('D', 'DEF')) if W[{'H': 218, 'A': 219, 'D': 220}[k]] == 1)
+        slow = s['SPD'] < SLOW_UNIT or plain == 'Leo'
+        nocrit = uid in self.nocrit_units
+        dd = s['CR'] >= DD_CR and not nocrit
+        W = {i: 0.0 for i in self.LINES}
+        for i in (208, 209, 214, 215, 225):
+            W[i] = AW_GARBAGE
+        # element lines
+        on, frm = self.EL_USEFUL.get(u.get('attribute'), (set(range(300, 305)), set(range(305, 310))))
+        for i in range(300, 305):
+            W[i] = (1 if dd else AW_DEALT_OTHER) * (1 if i in on else AW_WRONG_ELEMENT)
+        for i in range(305, 310):
+            W[i] = (AW_TAKEN_DD if dd and uid not in self.tank_units else 1) * (1 if i in frm else AW_WRONG_ELEMENT)
+        # additional damage: real damage of one roll per hit, and it needs a skill with several hits
+        acts = {k: v for k, v in si.items() if v.get('formula')}
+        hits = [v.get('hits') or 1 for v in acts.values()]
+        mh = max(hits, default=0) if si else 2
+        hf = 1 if mh >= 3 or plain in self.ADD_DMG_UNITS else AW_ADD_TWO_HITS if mh == 2 else AW_ADD_ONE_HIT if mh else 0
+        per = {218: s['HP'] * .003, 219: s['ATK'] * .04, 220: s['DEF'] * .04, 221: 0 if slow else s['SPD'] * .4}
+        top = max(per.values())
+        for i in per:
+            W[i] = hf * per[i] / top
+        # crit damage
+        pw = {k: self.power(v, s, k) * (0.6 if k == 1 else 1) for k, v in acts.items()}
+        mx = max(pw.values(), default=0)
+        best = max(pw, key=pw.get) if mx else None
+        if dd:
+            share = lambda k: 0 if not mx or k not in pw else 1 if pw[k] >= .8 * mx else AW_SECOND_SKILL if pw[k] >= .4 * mx else AW_GARBAGE
+            if si:
+                for k, i in ((1, 400), (2, 401), (3, 402), (4, 403)):
+                    W[i] = share(k)
+                W[410] = max(share(3), share(4))
             else:
-                for i in (218, 219, 220, 221):
-                    W[i] = AW_ADD_NO_DMG
-                primtxt = 'no damage skills'
-            if any(v['bomb'] for v in si.values()):
-                W[210] = 1
-            healer = any(v['heal'] for v in si.values())
-        for i in obs:  # lines the player already chose with 2+ rolls stay at least 0.7
-            if W.get(i, 0) < OBS_FLOOR and not (speed == 'slow' and i in (206, 221, 202)):
-                W[i] = OBS_FLOOR
-        return dict(uid=uid, name=name, elem=u.get('attribute'), arch=arch, s=s, speed=speed, prim=primtxt, dd=dd,
-                    acc=s['ACC'] >= ACC_USER, healer=healer, W=W, arts=arts, skills=m['skills'] if m else None)
+                W.update({400: .5, 401: 1, 402: 1, 403: .5, 410: 1})
+            single = best is not None and not si[best].get('aoe')
+            one = best is not None and (si[best].get('hits') or 1) <= 1
+            # first hit only, so it is not for monsters whose damage comes from a multi-hit skill
+            W[411] = .8 if all((si[k].get('hits') or 1) <= 1 for k in pw if pw[k] >= .4 * mx) else AW_GARBAGE
+            W[222] = W[223] = AW_BONUS
+            W[224] = AW_BONUS if single else AW_GARBAGE
+        else:
+            single = one = False
+        # buff effects: only with the buff, from its own skills or a saved team
+        atkb = uid in atkteam or any(v.get('atkbuff') for v in si.values())
+        defb = uid in defteam or any(v.get('defbuff') for v in si.values())
+        scales = ''.join(v['sw'] for v in si.values()) or prim
+        if atkb and dd and 'A' in scales and prim == 'A':
+            W[204] = W[226] = AW_ATKUP_LEFT
+        elif plain in ('Copper', 'Bulldozer') and defb:
+            W[205] = W[226] = 1
+        W[206] = 0 if slow else AW_SPDUP_TEAM if uid in spdteam else AW_BONUS if m and m['self_spd'] else AW_GARBAGE
+        # bombs and joint attacks
+        if any(v['bomb'] for v in si.values()):
+            W[210] = 1
+        if any(v.get('teamup') for v in si.values()):
+            W[209] = W[225] = 1
+        elif uid in coopteam and dd:
+            W[209] = W[225] = AW_COOP_TEAM
+        # skill recovery and accuracy
+        for k, i in ((1, 404), (2, 405), (3, 406)):
+            if si.get(k, {}).get('heal'):
+                W[i] = 1
+        deb = [k for k, v in si.items() if v['deb'] and k <= 3]
+        main = [k for k in deb if k > 1] or deb
+        for k in deb:   # worth most when one skill needs it; a monster that needs it on all three gets accuracy from runes
+            W[406 + k] = (AW_GARBAGE if s['ACC'] < ACC_SKILL_MIN else (1 if k > 1 else .7) if main == [k] else AW_ACC_MANY if len(deb) >= 3
+                          else {3: .7, 2: .5}.get(k, AW_GARBAGE))
+        for i in self.CHART.get(plain, ()):
+            if i in self.CRIT and not dd:
+                continue
+            W[i] = 1
+        # a high roll the player already chose stays a key line when the monster can use it at all
+        for x in (x for a in arts for x in a['sec_effects']):
+            if self.rolls(x) >= 2.6 and ((x[0] in self.ADDL and mh >= 2 and W[x[0]] >= .3) or (x[0] in (407, 408, 409) and x[0] - 406 in deb and s['ACC'] >= ACC_SKILL_MIN)):
+                W[x[0]] = max(W[x[0]], KEY_LINE)
+        W2 = dict(W)
+        if W[204] == AW_ATKUP_LEFT:
+            W2[204] = W2[226] = 1
+        if dd and single and (one or plain in ('Covenant', 'Odin', 'Kahli', 'Copper')):
+            W2[222] = 1
+        txt = {'H': 'HP', 'A': 'ATK', 'D': 'DEF'}
+        adds = [n for i, n in ((221, 'SPD'), (218, 'HP'), (219, 'ATK'), (220, 'DEF')) if W[i] >= KEY_LINE]
+        return dict(uid=uid, name=self.mname(uid), elem=u.get('attribute'), arch=arch, s=s, speed='slow' if slow else 'fast' if s['SPD'] >= 200 else 'mid',
+                    prim=txt[prim], dd=dd, acc=s['ACC'] >= ACC_SKILL_MIN, healer=any(v['heal'] for v in si.values()), W=W, W2=W2, arts=arts,
+                    skills=si or None, nuker=dd and prim == 'A' and uid not in self.tank_units, hits=mh, adds=adds)
 
-    def pscore(self, a, W):
-        return sum(W.get(x[0], 0) * x[1] / self.LINES.get(x[0], ('', 1))[1] for x in a['sec_effects']) / 8 * 100
+    @staticmethod
+    def weights(a, p):
+        return p['W2'] if a['type'] == 2 else p['W']
+
+    def rolls(self, x):
+        """A line's value in maximum single rolls."""
+        return x[1] / self.LINES.get(x[0], ('', 1))[1]
+
+    def keyrolls(self, a, p):
+        """(rolls in the best key line, that line). Additional damage lines add up, because every one hits."""
+        W = self.weights(a, p)
+        best, add, addl = (0.0, None), 0.0, []
+        for x in a['sec_effects']:
+            w, r = W.get(x[0], 0), self.rolls(x)
+            if x[0] in self.ADDL:
+                if w >= KEY_LINE / 2:
+                    add += w * r
+                    addl.append((w * r, x[0]))
+            elif w >= KEY_LINE and w * r > best[0]:
+                best = (w * r, x[0])
+            elif 300 <= x[0] < 310 and W is p['W'] and w * r > best[0]:
+                best = (w * r, x[0])   # a less useful element line counts once it is rolled high
+        if addl and max(W[i] for _, i in addl) >= KEY_LINE and add > best[0]:
+            best = (add, max(addl)[1])
+        return best
+
+    def mainrolls(self, a, p):
+        """Main stat in rolls: about 2 on a nuker's type artifact, about half a roll on the attribute side."""
+        m = a['pri_effect'][0]
+        if p['nuker']:
+            return (2.0 if a['type'] == 2 else .5) if m == 101 else 0.0
+        if not p['dd']:
+            return .5 if m in (100, 102) else 0.0
+        return 0.0
+
+    def pscore(self, a, p):
+        W = self.weights(a, p)
+        return (sum(W.get(x[0], 0) * self.rolls(x) for x in a['sec_effects']) + self.mainrolls(a, p)) / 8 * 100
 
     def compat(self, a, p):
         if a['type'] == 1:
@@ -905,38 +979,54 @@ class Review:
                     uarts[uid].add(aid)
         self.art_used = {i for s in uarts.values() for i in s}
         self.art_stale = {i for i in self.art_build_units if i in ARTS} - self.art_used
-        # speed buff teams
+        # teams that bring a speed, ATK or DEF buff, or joint attacks
         mid = lambda uid: self.units[uid]['unit_master_id'] if uid in self.units else None
-        spdteam, boostteam = set(), set()
+        spdteam, boostteam, atkteam, defteam, coopteam = set(), set(), set(), set(), set()
         for t in self.teams:
-            ms = [self.MON.get(mid(u)) for u in t]
-            if any(m and m['team_spd'] for m in ms):
-                spdteam |= set(t)
-            if any(m and m['booster'] for m in ms):
-                boostteam |= set(t)
-        self.PROF = {uid: self.profile(uid, [ARTS[i] for i in ids], spdteam, boostteam) for uid, ids in uarts.items()}
+            ms = [self.MON.get(mid(u)) or {} for u in t]
+            sk = [v for m in ms for v in (m.get('skills') or {}).values()]
+            for on, grp in ((any(m.get('team_spd') for m in ms), spdteam), (any(m.get('booster') for m in ms), boostteam),
+                            (any(v.get('atkbuff') for v in sk), atkteam), (any(v.get('defbuff') for v in sk), defteam), (any(v.get('teamup') for v in sk), coopteam)):
+                if on:
+                    grp |= set(t)
+        self.PROF = {uid: self.profile(uid, [ARTS[i] for i in ids], spdteam, boostteam, atkteam, defteam, coopteam) for uid, ids in uarts.items()}
         key = lambda a: 'Attribute' if a['type'] == 1 else 'Type'
         U = [ARTS[i] for i in self.art_used]
         for a in ARTS.values():
             a['zscore'], a['zeff'] = self.art_score(a), self.art_eff(a)
-            fits = [(p['name'], self.pscore(a, p['W'])) for p in self.PROF.values() if a['type'] in (1, 2) and self.compat(a, p)]
-            a['bestfit'] = max(fits, key=lambda f: f[1]) if fits else None
-            a['fit'] = a['bestfit'][1] if a['bestfit'] else 0
+            fits = [(self.keyrolls(a, p), self.pscore(a, p), p) for p in self.PROF.values() if a['type'] in (1, 2) and self.compat(a, p)]
+            b = max(fits, key=lambda f: (f[0][0] + f[1] / 50, f[1])) if fits else None
+            a['bestfit'] = (b[2]['name'], b[1]) if b else None
+            a['fit'] = b[1] if b else 0
+            a['key'], a['keyline'] = b[0] if b else (0.0, None)
+            # every line that is a key line for somebody, with the rolls it is worth there
+            kl = {}
+            for f in fits:
+                if f[0][1] is not None:
+                    kl[f[0][1]] = max(kl.get(f[0][1], 0), f[0][0])
+            a['keys'] = kl
         for a in U:  # in-use artifacts are judged by the monster wearing them
-            uid = next(u for u in self.art_build_units[a['rid']] if u in self.PROF)
-            a['fit'] = self.pscore(a, self.PROF[uid]['W'])
-        self.AP = {k: {p: q([a['fit'] for a in U if key(a) == k], p) for p in (LIKELY_SELL_PCT, REVIEW_PCT, GOOD_SPARE_PCT)} for k in ('Attribute', 'Type')}
-        self.AS = {k: {p: q([a['zscore'] for a in U if key(a) == k], p) for p in (LIKELY_SELL_PCT, REVIEW_PCT, GOOD_SPARE_PCT)} for k in ('Attribute', 'Type')}
+            p = self.PROF[next(u for u in self.art_build_units[a['rid']] if u in self.PROF)]
+            a['fit'] = self.pscore(a, p)
+            a['key'], a['keyline'] = self.keyrolls(a, p)
+        PCTS = (LIKELY_SELL_PCT, REVIEW_PCT, GOOD_SPARE_PCT)
+        self.AP = {k: {p: q([a['fit'] for a in U if key(a) == k], p) for p in PCTS} for k in ('Attribute', 'Type')}
+        self.AS = {k: {p: q([a['zscore'] for a in U if key(a) == k], p) for p in PCTS} for k in ('Attribute', 'Type')}
+        self.AK = {k: {p: q([a['key'] for a in U if key(a) == k], p) for p in PCTS} for k in ('Attribute', 'Type')}
+        # one roll of a wanted line is the least worth keeping, however weak the artifacts in use are
+        for d in self.AK.values():
+            d[LIKELY_SELL_PCT], d[REVIEW_PCT] = max(d[LIKELY_SELL_PCT], KEY_SELL_ROLLS), max(d[REVIEW_PCT], KEY_REVIEW_ROLLS)
+            d[GOOD_SPARE_PCT] = max(d[GOOD_SPARE_PCT], d[REVIEW_PCT])
         spares = [a for a in ARTS.values() if a['rid'] not in self.art_used]
-        # swaps
+        # swaps: a better piece for a monster, one to one
         pairs = []
         for p in self.PROF.values():
             for cur in p['arts']:
-                cs = self.pscore(cur, p['W'])
+                cs, ck = self.pscore(cur, p), self.keyrolls(cur, p)[0]
                 for a in spares:
                     if a['type'] == cur['type'] and self.compat(a, p):
-                        g = self.pscore(a, p['W']) - cs
-                        if g >= UPGRADE_MIN_GAIN:
+                        g = self.pscore(a, p) - cs
+                        if g >= UPGRADE_MIN_GAIN and self.keyrolls(a, p)[0] >= ck:
                             pairs.append((g, p['uid'], cur['rid'], a['rid'], cs))
         pairs.sort(reverse=True)
         tu, ts, self.UP = set(), set(), []
@@ -946,28 +1036,45 @@ class Review:
             tu.add(cr); ts.add(sr)
             self.UP.append((g, uid, cr, sr, cs))
         fit = {sr: (self.PROF[uid]['name'], g) for g, uid, cr, sr, cs in self.UP}
+        # duplicates: per element or type and line, only the best few spares are worth the space
+        rank = defaultdict(list)
         for a in spares:
-            k, P, S = key(a), self.AP[key(a)], self.AS[key(a)]
-            why = []
-            intang = a['attribute'] == 98 or a['unit_style'] == 98
+            for i, r in a['keys'].items():
+                rank[key(a), a['attribute'] if a['type'] == 1 else a['unit_style'], i].append((r, a['fit'], a['rid']))
+        room = {}
+        for (k, e, i), xs in rank.items():
+            cap = int(ARTS_MANY if i in self.MANY_LINES else ARTS_FEW)
+            for n, (r, _, rid) in enumerate(sorted(xs, reverse=True)):
+                room[rid] = room.get(rid, False) or n < cap
+        for a in spares:
+            k = key(a)
+            P, K = self.AP[k], self.AK[k]
+            r, line = a['key'], a['keyline']
+            tag = (f"{r:.1f} rolls in {'additional damage lines' if line in self.ADDL else self.lname(line)}, best on {a['bestfit'][0]}"
+                   if line is not None else '')
+            rest = max((x for x in a['sec_effects'] if x[0] not in self.MANY_LINES and x[0] not in self.DEAD_LINES and x[0] not in (205, 206, 208, 214, 215, 223, 224)
+                        and not (a['type'] == 1 and x[0] in (204, 222, 226))),
+                       key=self.rolls, default=None)
             if a['rid'] in fit:
-                v = 'UPGRADE for ' + fit[a['rid']][0]
-                why.append(f"+{fit[a['rid']][1]:.0f} points over the piece that monster wears now")
-            elif a['zscore'] >= S[GOOD_SPARE_PCT] and (a['fit'] >= P[GOOD_SPARE_PCT] or intang):
-                v = 'GOOD SPARE'
-                why.append(f"score {a['zscore']} (in-use {pct_name(GOOD_SPARE_PCT)} {S[GOOD_SPARE_PCT]})" + (f", fits {a['bestfit'][0]} at {a['fit']:.0f}%" if a['bestfit'] else ''))
-            elif a['fit'] < P[LIKELY_SELL_PCT] and a['zscore'] < S[REVIEW_PCT]:
-                v = 'SELL'
-                why.append(f"best fit {a['fit']:.0f}% (in-use {pct_name(LIKELY_SELL_PCT)}: {P[LIKELY_SELL_PCT]:.0f}%) and score {a['zscore']} under in-use {pct_name(REVIEW_PCT)} ({S[REVIEW_PCT]})")
-            elif a['fit'] < P[LIKELY_SELL_PCT] or a['zscore'] < S[LIKELY_SELL_PCT]:
-                v = 'LIKELY SELL'
-                why.append(f"best fit {a['fit']:.0f}% / score {a['zscore']}, under the in-use {pct_name(LIKELY_SELL_PCT)} ({P[LIKELY_SELL_PCT]:.0f}% / {S[LIKELY_SELL_PCT]})")
-            elif a['fit'] < P[REVIEW_PCT] or a['zscore'] < S[REVIEW_PCT]:
-                v = 'REVIEW'
-                why.append(f"best fit {a['fit']:.0f}% / score {a['zscore']}, under the in-use {pct_name(REVIEW_PCT)} ({P[REVIEW_PCT]:.0f}% / {S[REVIEW_PCT]})")
+                v, why = 'UPGRADE for ' + fit[a['rid']][0], [f"+{fit[a['rid']][1]:.0f} points over the piece that monster wears now"]
+            elif r < K[REVIEW_PCT] and rest and self.rolls(rest) >= 3:
+                v, why = 'REVIEW', [f"{self.rolls(rest):.1f} rolls in {self.lname(rest[0])}, but no monster in your saved builds has it as a key line"]
+            elif r < K[LIKELY_SELL_PCT] and a['fit'] < P[GOOD_SPARE_PCT]:
+                v, why = 'SELL', [(tag + f', under your bar of {K[LIKELY_SELL_PCT]:.1f}') if tag else 'no line that any monster you use really wants']
+            elif r < K[REVIEW_PCT]:
+                syn = a['fit'] >= P[GOOD_SPARE_PCT]
+                v, why = 'REVIEW' if syn else 'LIKELY SELL', [(tag or 'no key line') + f', under your bar of {K[REVIEW_PCT]:.1f}' +
+                                                             (', but several lines fit together' if syn else '')]
+            elif not room.get(a['rid']):
+                # worse than what you use and outclassed by your own spares: sell. As good as what you use: only too many of them.
+                v, why = ('SURPLUS' if r >= K[GOOD_SPARE_PCT] else 'LIKELY SELL (duplicate)'), [tag + '; you hold enough better spares with the same line']
+            elif r >= K[GOOD_SPARE_PCT]:
+                v, why = 'GOOD SPARE', [tag]
             else:
-                v = 'KEEP (middling)'
-            if a.get('locked') and v in ('SELL', 'LIKELY SELL', 'REVIEW'):
+                v, why = 'KEEP (middling)', [tag]
+            if a.get('level', 15) < 12 and v.startswith(('SELL', 'LIKELY SELL')):
+                v, why = 'REVIEW', [f"only +{a.get('level', 0)}: power it up before judging" ] + why
+            if a.get('locked') and v.startswith(('SELL', 'LIKELY SELL', 'REVIEW')):
                 v += ' (locked: check)'
                 why.append('locked in game; locks can be out of date')
             a['verdict'], a['why'] = v, '; '.join(why)
@@ -1012,19 +1119,19 @@ class Review:
                 w.writerow([self.mname(self.user[x['id']]), x['set'], x['slot'], x['main'], 'yes' if x['anc'] else '', x['lvl'],
                             f"{x['inn'][0]} {x['inn'][1]}" if x['inn'] else '', *subs(x), f1(x['eff']), f1(x['effmax']), f1(x['max_hero']),
                             f1(x['max_legend']), f1(x['max_legend'] - x['eff']), f1(x['with_held']), flag, x['grind_steps'], x['gem'], x['spd_warn']])
-        aorder = {'SELL': 0, 'LIKELY SELL': 1, 'REVIEW': 2}
-        sp = sorted(self.spares, key=lambda a: (aorder.get(a['verdict'], 9), a['verdict'], a['zscore']))
+        aorder = {'SELL': 0, 'LIKELY SELL': 1, 'LIKELY SELL (duplicate)': 2, 'REVIEW': 3}
+        sp = sorted(self.spares, key=lambda a: (aorder.get(a['verdict'], 9), a['verdict'], a['key'], a['zscore']))
         GR = {5: 'Legend', 4: 'Hero', 3: 'Rare', 2: 'Magic', 1: 'Normal'}
         MAIN = {100: 'HP', 101: 'ATK', 102: 'DEF'}
         eo = lambda a: self.ATTR.get(a['attribute']) if a['type'] == 1 else self.STYLE.get(a['unit_style'])
         with open(os.path.join(out, 'artifact-verdicts.csv'), 'w', newline='', encoding='utf-8') as f:
             w = csv.writer(f)
-            w.writerow(['verdict', 'artifact score', 'efficiency %', 'reason', 'where', 'kind', 'element / archetype', 'main', 'original grade',
+            w.writerow(['verdict', 'rolls in key line', 'key line', 'artifact score', 'efficiency %', 'reason', 'where', 'kind', 'element / archetype', 'main', 'original grade',
                         'line1', 'line2', 'line3', 'line4', 'best fit monster', 'fit score %', 'locked'])
             for a in sp:
                 ls = ([f"{self.lname(s[0])} {s[1]:g}" for s in a['sec_effects']] + [''] * 4)[:4]
                 bf = a['bestfit']
-                w.writerow([a['verdict'], a['zscore'], f1(a['zeff']), a['why'], self.art_where(a), 'Attribute' if a['type'] == 1 else 'Type', eo(a),
+                w.writerow([a['verdict'], f1(a['key']), self.lname(a['keyline']) if a['keyline'] is not None else '', a['zscore'], f1(a['zeff']), a['why'], self.art_where(a), 'Attribute' if a['type'] == 1 else 'Type', eo(a),
                             MAIN.get(a['pri_effect'][0], ''), GR.get(a['natural_rank'], ''), *ls, bf[0] if bf else '', f"{bf[1]:.0f}" if bf else '',
                             'yes' if a.get('locked') else ''])
         with open(os.path.join(out, 'artifact-upgrades.csv'), 'w', newline='', encoding='utf-8') as f:
@@ -1037,16 +1144,16 @@ class Review:
         with open(os.path.join(out, 'monster-artifact-preferences.csv'), 'w', newline='', encoding='utf-8') as f:
             w = csv.writer(f)
             w.writerow(['monster', 'element', 'archetype', 'SPD', 'CR', 'CD', 'ACC', 'HP', 'ATK', 'DEF', 'speed read', 'scales off',
-                        f'damage dealer (CR {DD_CR:g}+)', 'heals', 'skills', 'wants (0.8+)', 'fine (0.4-0.7)', 'avoid (0.15 or less)'])
+                        f'damage dealer (CR {DD_CR:g}+)', 'heals', 'skills', 'key lines', 'bonus lines', 'skip'])
             for p in sorted(self.PROF.values(), key=lambda p: p['name']):
-                W, s = p['W'], p['s']
-                keys = [i for i in W if not 300 <= i < 310 and W[i] is not None]
+                W, s = {i: max(p['W'][i], p['W2'][i]) for i in p['W']}, p['s']
+                keys = [i for i in W if not 300 <= i < 310]
                 srt = sorted(keys, key=lambda i: -W[i])
                 sk = ' | '.join(f"S{k} {v['name']}: " + ('damage' if v['dmg'] else 'no damage') + (', heals' if v['heal'] else '') +
                                 (', debuffs' if v['deb'] else '') + (', passive' if v['passive'] else '') for k, v in sorted((p['skills'] or {}).items()))
                 w.writerow([p['name'], self.ATTR.get(p['elem']), p['arch'] or '?', round(s['SPD']), s['CR'], s['CD'], s['ACC'], round(s['HP']),
                             round(s['ATK']), round(s['DEF']), p['speed'], p['prim'], 'yes' if p['dd'] else 'no', 'yes' if p['healer'] else 'no', sk,
-                            '; '.join(self.lname(i) for i in srt if W[i] >= 0.8), '; '.join(self.lname(i) for i in srt if 0.4 <= W[i] < 0.8),
+                            '; '.join(self.lname(i) for i in srt if W[i] >= KEY_LINE), '; '.join(self.lname(i) for i in srt if 0.3 <= W[i] < KEY_LINE),
                             '; '.join(self.lname(i) for i in keys if W[i] <= 0.15 and i not in (203, 207, 211, 212, 213, 216, 217))])
         self.summary(out, data_path)
         self.html = None
@@ -1151,6 +1258,8 @@ class Review:
         # artifacts
         avc = Counter(a['verdict'] if not a['verdict'].startswith('UPGRADE') else 'UPGRADE for a monster' for a in self.spares)
         L += ['', '## Artifacts', '',
+              'Artifacts are judged by rolls in the lines a monster really wants (1 roll = the top of a single roll), not by efficiency or grade.', '',
+              f"Rolls in the key line of the artifacts you use, {pct_name(GOOD_SPARE_PCT)}: attribute {self.AK['Attribute'][GOOD_SPARE_PCT]:.1f}, type {self.AK['Type'][GOOD_SPARE_PCT]:.1f}. "
               f"In-use artifact score {pct_name(GOOD_SPARE_PCT)}: attribute {self.AS['Attribute'][GOOD_SPARE_PCT]}, type {self.AS['Type'][GOOD_SPARE_PCT]}. "
               f"In-use fit {pct_name(GOOD_SPARE_PCT)}: attribute {self.AP['Attribute'][GOOD_SPARE_PCT]:.0f}%, type {self.AP['Type'][GOOD_SPARE_PCT]:.0f}%.", '',
               'Spare artifacts: ' + ', '.join(f'{v} {n}' for v, n in avc.most_common()) + '.', '',

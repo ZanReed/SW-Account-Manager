@@ -110,10 +110,10 @@ def review_data(R):
         prof = R.PROF.get(uid)
         pref = None
         if prof:
-            W = prof['W']
+            W = {i: max(prof['W'][i], prof['W2'][i]) for i in prof['W']}
             keys = [i for i in W if not 300 <= i < 310]
             srt = sorted(keys, key=lambda i: -W[i])
-            pref = dict(want=[R.lname(i) for i in srt if W[i] >= 0.8], fine=[R.lname(i) for i in srt if 0.4 <= W[i] < 0.8],
+            pref = dict(want=[R.lname(i) for i in srt if W[i] >= 0.65], fine=[R.lname(i) for i in srt if 0.3 <= W[i] < 0.65],
                         avoid=[R.lname(i) for i in keys if W[i] <= 0.15 and i not in (203, 207, 211, 212, 213, 216, 217)],
                         speed=prof['speed'], prim=prof['prim'])
         skills = [[k, v['name'], ', '.join(t for t, f in (('damage', v['dmg']), ('heals', v['heal']), ('debuffs', v['deb']),
@@ -136,7 +136,7 @@ def review_data(R):
                          eo=(R.ATTR.get(a['attribute']) if a['type'] == 1 else R.STYLE.get(a['unit_style'])) or '',
                          main=MAIN.get(a['pri_effect'][0], ''), mv=a['pri_effect'][1], q=GR.get(a.get('natural_rank'), ''), rk=a.get('rank', 0),
                          lvl=a.get('level', 0), lines=[[R.lname(s[0]), s[1], '' if s[0] in (200, 201, 202) else '%'] for s in a['sec_effects']], qn=a.get('natural_rank', 1), sc=a['zscore'], eff=_r1(a['zeff']),
-                         fit=round(a.get('fit', 0)), bf=bf[0] if bf else '', lk=1 if a.get('locked') else 0))
+                         key=round(a.get('key', 0), 1), fit=round(a.get('fit', 0)), bf=bf[0] if bf else '', lk=1 if a.get('locked') else 0))
     ups = [dict(uid=uid, cur=cr, spare=sr, gain=round(g), now=round(cs)) for g, uid, cr, sr, cs in R.UP]
     relics = relic_data(D, R.units, {uid: R.mname(uid) for uid in R.units})
     for m in mons:
@@ -471,10 +471,10 @@ const vclass = v => { v = v || ''; for (const [c, p] of VG) if (v.startsWith(p))
 const vgroup = v => { v = v || ''; if (v.startsWith('LIKELY SELL')) return 'lsell'; if (v.startsWith('SELL')) return 'sell';
   if (v.startsWith('REVIEW')) return 'review'; if (v.startsWith('KEEP')) return 'keep'; if (v.startsWith('GOOD')) return 'good';
   if (v.startsWith('FINISH')) return 'roll'; if (v.startsWith('EQUIPPED')) return 'equip'; if (v.startsWith('IN USE')) return 'use';
-  if (v.startsWith('UPGRADE')) return 'up'; return 'other'; };
+  if (v.startsWith('UPGRADE')) return 'up'; if (v.startsWith('SURPLUS')) return 'extra'; return 'other'; };
 const chip = v => `<span class="chip ${vclass(v)}">${esc(v)}</span>`;
-const GROUPS = {sell:'Sell', lsell:'Likely sell', review:'Review', keep:'Keep', roll:'Finish rolling', good:'Good spare', equip:'Equipped, no saved build', use:'In use', up:'Upgrade'};
-const GCOL = {sell:'var(--sell)', lsell:'var(--lsell)', review:'var(--review)', keep:'var(--keep)', roll:'var(--roll)', good:'var(--good)', equip:'var(--panel2)', use:'var(--use)', up:'var(--good)'};
+const GROUPS = {sell:'Sell', lsell:'Likely sell', review:'Review', keep:'Keep', roll:'Finish rolling', good:'Good spare', equip:'Equipped, no saved build', use:'In use', up:'Upgrade', extra:'Surplus: good, but you hold enough'};
+const GCOL = {sell:'var(--sell)', lsell:'var(--lsell)', review:'var(--review)', keep:'var(--keep)', roll:'var(--roll)', good:'var(--good)', equip:'var(--panel2)', use:'var(--use)', up:'var(--good)', extra:'var(--keep)'};
 
 const RUNE = {}; (D.runes || []).forEach(r => RUNE[r.id] = r);
 const MON = {}; (D.mons || []).forEach(m => MON[m.uid] = m);
@@ -677,7 +677,7 @@ function artCard(a, o = {}) {
     <div class="hd">${icon}<div class="ttl">${esc(a.eo)} ${attr ? 'attribute' : 'type'} +${a.lvl}<small>${esc(a.q)}${a.lk ? ' · locked' : ''}</small></div></div>
     <div class="mn">${esc(a.main)} +${esc(a.mv)}</div>
     <ul>${a.lines.map(l => `<li><span>${esc(l[0])}</span><span>+${esc(l[1])}${esc(l[2] || '')}</span></li>`).join('')}</ul>
-    ${a.sc != null ? `<div class="ft"><span>Score ${a.sc} · Eff ${n1(a.eff)}% · fit ${a.fit}%</span>${o.verdict === false ? '' : chip(a.v)}</div>` : ''}${a.from ? `<div class="small">from ${esc(a.from)}${a.also ? ' · also in ' + esc(a.also) : ''}</div>` : ''}</div>`;
+    ${a.sc != null ? `<div class="ft"><span>${a.key != null ? `Key rolls ${n1(a.key)} · ` : ''}Score ${a.sc} · Eff ${n1(a.eff)}% · fit ${a.fit}%</span>${o.verdict === false ? '' : chip(a.v)}</div>` : ''}${a.from ? `<div class="small">from ${esc(a.from)}${a.also ? ' · also in ' + esc(a.also) : ''}</div>` : ''}</div>`;
 }
 const artLine = a => artCard(a);
 function artDialog(id) {
@@ -751,9 +751,9 @@ function gemsView() {
 function artifactsView() {
   const q = qs();
   const A = D.arts;
-  app.innerHTML = `<h1>Artifacts</h1><p class="sub">Spare artifacts with a verdict, judged by artifact score and by how well they fit your built monsters. In-use ${esc(D.ov.lab[2])} score: attribute ${esc(D.ov.amed[0])}, type ${esc(D.ov.amed[1])}.</p>
+  app.innerHTML = `<h1>Artifacts</h1><p class="sub">Spare artifacts with a verdict, judged by the rolls in the lines your monsters really want. One roll is the top of a single roll; efficiency and grade don't decide it. In-use ${esc(D.ov.lab[2])} score: attribute ${esc(D.ov.amed[0])}, type ${esc(D.ov.amed[1])}.</p>
   <div class="tools"><label>Search<input type="search" id="f-q" placeholder="line, monster…" value="${esc(q.q || '')}"></label>
-  <label>Verdict<select id="f-g"><option value="">All spares</option>${['sell','lsell','review','keep','good','up','use'].map(g => `<option value="${g}" ${q.g === g ? 'selected' : ''}>${GROUPS[g]}</option>`).join('')}</select></label>
+  <label>Verdict<select id="f-g"><option value="">All spares</option>${['sell','lsell','review','extra','keep','good','up','use'].map(g => `<option value="${g}" ${q.g === g ? 'selected' : ''}>${GROUPS[g]}</option>`).join('')}</select></label>
   <label>Kind<select id="f-k">${opts(['Attribute','Type'], q.k, 'Both kinds')}</select></label>
   <label>Element / type<select id="f-e">${opts(uniq(A.map(a => a.eo)), q.e, 'Any')}</select></label>
   <div class="seg" role="group" aria-label="Layout"><button class="btn ${q.view !== 'table' ? 'on' : ''}" id="f-card">Cards</button><button class="btn ${q.view === 'table' ? 'on' : ''}" id="f-tab">Table</button></div></div><div id="out"></div>`;
@@ -764,19 +764,19 @@ function artifactsView() {
       (!t || `${a.v} ${a.why} ${a.w} ${a.bf} ${a.lines.map(l => l[0]).join(' ')}`.toLowerCase().includes(t)));
     if (q.view !== 'table') {
       const good = f.g === 'good' || f.g === 'up' || f.g === 'use';
-      const srt = as.slice().sort((a, b) => good ? b.sc - a.sc : a.sc - b.sc);
+      const srt = as.slice().sort((a, b) => (good ? -1 : 1) * (a.key - b.key || a.sc - b.sc));
       let shown = 120;
-      const draw = () => { $('#out').innerHTML = `<p class="small">${as.length.toLocaleString()} artifacts, ${good ? 'highest' : 'lowest'} artifact score first. Click one for the reason and any upgrade it gives.</p><div class="cards">${srt.slice(0, shown).map(a => artCard(a)).join('')}</div>` +
+      const draw = () => { $('#out').innerHTML = `<p class="small">${as.length.toLocaleString()} artifacts, ${good ? 'highest' : 'lowest'} rolls in a key line first. Click one for the reason and any upgrade it gives.</p><div class="cards">${srt.slice(0, shown).map(a => artCard(a)).join('')}</div>` +
         (as.length > shown ? `<button class="btn more" id="am">Show more</button>` : ''); const m = $('#am'); if (m) m.onclick = () => { shown += 240; draw(); }; };
       draw(); return;
     }
     table($('#out'), [
-      {k: 'v', l: 'Verdict', f: a => chip(a.v), s: a => ['sell','lsell','review','keep','good','up','use'].indexOf(vgroup(a.v))},
+      {k: 'v', l: 'Verdict', f: a => chip(a.v), s: a => ['sell','lsell','review','extra','keep','good','up','use'].indexOf(vgroup(a.v))},
       {k: 'eo', l: 'Artifact', f: a => `<b>${esc(a.eo)}</b> ${esc(a.kind)} · ${esc(a.main)}<div class="small">${esc(a.q)} +${a.lvl}${a.lk ? ' · locked' : ''}</div>`},
       {k: 'lines', l: 'Lines', f: a => `<span class="small">${a.lines.map(l => `${esc(l[0])} ${esc(l[1])}`).join(' · ')}</span>`, s: a => a.lines.length},
-      {k: 'sc', l: 'Score', n: 1}, {k: 'eff', l: 'Eff', n: 1, f: a => n1(a.eff)}, {k: 'fit', l: 'Best fit', n: 1, f: a => `${a.fit}%<div class="small">${esc(a.bf)}</div>`},
+      {k: 'key', l: 'Key rolls', n: 1, f: a => n1(a.key)}, {k: 'sc', l: 'Score', n: 1}, {k: 'eff', l: 'Eff', n: 1, f: a => n1(a.eff)}, {k: 'fit', l: 'Best fit', n: 1, f: a => `${a.fit}%<div class="small">${esc(a.bf)}</div>`},
       {k: 'w', l: 'Where / why', f: a => `${a.uid && MON[a.uid] ? mlink(a.uid) : esc(a.w)}<div class="small">${esc(a.why)}</div>`},
-    ], as, {sort: 'sc', dir: f.g === 'good' || f.g === 'up' ? -1 : 1, click: a => `data-art="${a.id}" tabindex="0"`});
+    ], as, {sort: 'key', dir: f.g === 'good' || f.g === 'up' ? -1 : 1, click: a => `data-art="${a.id}" tabindex="0"`});
   };
   ['q','g','k','e'].forEach(k => $('#f-' + k).addEventListener(k === 'q' ? 'input' : 'change', run));
   $('#f-tab').onclick = () => { setq('artifacts', {...qs(), view: 'table'}); artifactsView(); }; $('#f-card').onclick = () => { setq('artifacts', {...qs(), view: ''}); artifactsView(); };

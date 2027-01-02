@@ -24,6 +24,9 @@ Zealand time.
   in full and the other elements' don't count. ([#31])
 - **Added:** the left (element) and right (type) artifact can each be picked for damage or bulk on their own, and the right one also
   for accuracy, weighed by how much it helps debuffs land. ([#31])
+- **Changed:** artifact verdicts now count rolls in the lines a monster really wants. Efficiency, score and grade no longer decide,
+  so many verdicts come out differently. New verdicts: surplus, and likely sell as a duplicate. ([#31])
+- **Changed:** the artifact numbers in the review settings are new. Your saved changes to the old ones are dropped. ([#31])
 - **Changed:** builds for additional damage now count how many times each skill hits, so single-hit monsters get less out of those
   lines and may pick other damage instead. ([#31])
 - **Changed:** in teams with planned kills, tanks and speed supports keep the gear from most of their saved decks, unless a

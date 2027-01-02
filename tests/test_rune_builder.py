@@ -301,6 +301,28 @@ _ac = R.Review({'unit_list': _us, 'runes': [], 'deck_list': [_dk(1), _dk(2, 3, 4
 check('slow nuker: Lushen at 85+ crit rate, not Amber with speed on her runes', _ac.fat_units, {1})
 check('teams without crits: Haegang with dotters, and Lamiella (Amber also plays elsewhere)', _ac.nocrit_units, {2, 3, 4, 6})
 check('RES counts in full only on the build at 100+ RES', ({x_['id'] for x_ in _ac.R if x_['res']} == {r_['rune_id'] for r_ in _us[4]['runes']}, len(_ac.res_runes)), (True, 6))
+# ---- artifact key lines (the artifact guide of 2027-01-02), with its own examples
+def _art(rid, typ, main, grade, *lines, elem=0, style=0):
+    return dict(rid=rid, type=typ, attribute=elem, unit_style=style, natural_rank=grade, rank=5, pri_effect=[main, 100], sec_effects=[[i_, v_, 0, 0, 0] for i_, v_ in lines], level=15)
+_crit = _six(_sub, 5)
+_ku = {n_: _unit(20 + i_, next(k_ for k_, m_ in _MD.items() if m_['name'].split(' ', 1)[-1 if m_['name'].startswith(m_['element'] + ' ') else 0] == n_.replace('Fire ', '') or m_['name'] == n_), _six(_sub, 5), critical_rate=85, accuracy=acc_, spd=spd_, artifacts=[_art(900 + i_, 1, 101, 4, (215, 8), elem=el_)], attribute=el_)
+       for i_, (n_, acc_, spd_, el_) in enumerate((('Lushen', 0, 103, 3), ('Juno', 30, 250, 2), ('Perna', 0, 210, 2), ('Carcano', 60, 200, 2), ('Cheongpung', 60, 220, 1), ('Fire Raoq', 0, 190, 2), ('Megan', 30, 220, 1)))}
+_ka = R.Review({'unit_list': list(_ku.values()), 'runes': [], 'deck_list': [dict(deck_type=1, equip=[dict(unit_id=_ku[n_]['unit_id'], rune_id_list=[], artifact_id_list=[_ku[n_]['artifacts'][0]['rid']]) for n_ in t_])
+                for t_ in (('Lushen', 'Megan'), ('Juno', 'Perna', 'Carcano', 'Cheongpung', 'Fire Raoq'))]}, _MD); _ka.runes(); _ka.artifacts()
+_P = {n_: _ka.PROF[u_['unit_id']] for n_, u_ in _ku.items()}
+check('artifacts: additional damage is key on Juno (3 hits), not on Perna (1 hit)', [_P[n_]['W'][221] >= R.KEY_LINE for n_ in ('Juno', 'Perna')], [True, False])
+_st = _ka.stats; _ka.stats = lambda u_, i_: dict(_st(u_, i_), HP=31370, ATK=1303, DEF=1281, SPD=250)   # the guide's average Juno
+_jw = _ka.profile(_ku['Juno']['unit_id'], [], set(), set())['W']; _ka.stats = _st
+check('artifacts: average Juno, one roll by SPD / HP / ATK / DEF is worth about 100 / 90 / 50 / 50', [round(_jw[i_] * 100) for i_ in (221, 218, 219, 220)], [100, 94, 52, 51])
+check('artifacts: S3 Accuracy is key on Carcano, not on Cheongpung (needs it everywhere)', [_P[n_]['W'][409] >= R.KEY_LINE for n_ in ('Carcano', 'Cheongpung')], [True, False])
+check('artifacts: ATK UP effect is key on the type side for Lushen with Megan, less on the attribute side', (_P['Lushen']['W2'][226], _P['Lushen']['W'][226] < R.KEY_LINE), (1, True))
+check('artifacts: First Attack CRIT DMG is not for Lushen (S3 hits three times)', _P['Lushen']['W2'][411] < R.KEY_LINE, True)
+check('artifacts: Life Drain, CRIT DMG taken and lost-HP lines are never key', max(p_['W2'][i_] for p_ in _P.values() for i_ in (200, 201, 202, 214, 215, 216, 217)) < R.KEY_LINE, True)
+_gr, _or = _art(1, 1, 100, 2, (209, 8), (208, 4), (224, 4), (219, 6), elem=2), _art(2, 1, 100, 5, (300, 4), (215, 24), (217, 12), (214, 8), elem=2)
+check('artifacts: a green one with a roll in co-op damage beats a Legend with no roll in its good line (Raoq)', _ka.keyrolls(_gr, _P['Fire Raoq'])[0] > _ka.keyrolls(_or, _P['Fire Raoq'])[0], True)
+check('artifacts: damage on Wind counts more than damage on Water on a fire artifact', _ka.keyrolls(_art(3, 1, 100, 4, (302, 15), elem=2), _P['Perna'])[0] > _ka.keyrolls(_art(4, 1, 100, 4, (301, 15), elem=2), _P['Perna'])[0], True)
+_lw = lambda m_, v_: _ka.pscore(_art(5, 1, m_, 4, (301, v_), elem=3), _P['Lushen'])
+check('artifacts: on Lushen, ATK main with 10% on Water sits between HP main with 12% and 13%', _lw(100, 12) <= _lw(101, 10) <= _lw(100, 13), True)
 _g = {x_['slot']: x_['gem'] for x_ in _ac.R if _ac.user.get(x_['id']) == 1}
 check('slow nuker: flat ATK advice on slots that can roll it, none on slots 1 and 3', ('into flat ATK' in _g[2], 'flat ATK' in _g[1], 'flat ATK' in _g[3]), (True, False, False))
 check('no-crit teams: crit lines are the dead ones', all('CR' in x_['gem'] or 'CD' in x_['gem'] for x_ in _ac.R if _ac.user.get(x_['id']) == 3), True)

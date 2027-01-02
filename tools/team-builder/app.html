@@ -700,7 +700,8 @@ function drawOptSettings() {
   const n = Object.keys(optSettings()).length; $('osetsum').textContent = `Optimizer numbers (${OPTSET.settings.length}${n ? ', ' + n + ' changed' : ''})`;
 }
 const RS_KEY = 'sw-review-settings-v1';
-let rset = (() => { try { const s = JSON.parse(localStorage.getItem(RS_KEY)); if (s && s.vals) return { preset: REVSET.presets && REVSET.presets[s.preset] ? s.preset : 'standard', vals: s.vals }; } catch (e) {} return { preset: 'standard', vals: {} }; })();
+let rset = (() => { try { const s = JSON.parse(localStorage.getItem(RS_KEY)); if (s && s.vals) for (const k of Object.keys(s.vals)) if (!(REVSET.settings || []).some(x => x.key === k)) delete s.vals[k];   // numbers an older version had
+  if (s && s.vals) return { preset: REVSET.presets && REVSET.presets[s.preset] ? s.preset : 'standard', vals: s.vals }; } catch (e) {} return { preset: 'standard', vals: {} }; })();
 const RS_PRESETS = [['lenient', 'Lenient', 'Keeps more: lower lines and less speed needed. A starting point for a newer account.'], ['standard', 'Standard', 'The rules as written: good spare at your median, likely sell under your bottom 10%.'], ['strict', 'Strict', 'Sells more: higher lines and more speed needed. A starting point for an endgame account.']];
 const rsDef = s => s.default, rsBase = s => { const p = (REVSET.presets || {})[rset.preset] || {}; return s.key in p ? p[s.key] : s.default; };
 const rsVal = s => s.key in rset.vals ? rset.vals[s.key] : rsBase(s);

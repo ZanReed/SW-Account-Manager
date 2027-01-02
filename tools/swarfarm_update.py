@@ -123,7 +123,12 @@ def compact(m, skills):
             ('b', any(n == 'Bomb' for n, _, _ in effs)),
             ('p', k['passive'])) if on)
         sw = ''.join(SW[x] for x in (k['scales_with'] or []) if x in SW) if dmg else ''
-        sk.append([k['slot'], flags, sw, k['name']])
+        # hits, then o = hits all enemies, A / D = gives an ATK / DEF buff to allies or itself, u = attacks together with an ally, i = ignores DEF,
+        # then the damage formula of one hit: used to work out each monster's key artifact lines
+        more = ''.join(c for c, on in (('o', k.get('aoe')), ('A', any(n == 'Increase ATK' for n, _, _ in effs)),
+                                       ('D', any(n == 'Increase DEF' for n, _, _ in effs)), ('u', any(n == 'Ally Attack' for n, _, _ in effs)),
+                                       ('i', any(n == 'Ignore DEF' for n, _, _ in effs))) if on)
+        sk.append([k['slot'], flags, sw, k['name'], k.get('hits') or 0, more, k['multiplier_formula'] or ''])
         team_spd |= any(n == 'Increase ATK SPD' and not s for n, _, s in effs)
         booster |= any(n == 'Increase ATB' and not s for n, _, s in effs)
         self_spd |= any(n == 'Increase ATK SPD' and s for n, _, s in effs)
