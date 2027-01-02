@@ -46,7 +46,7 @@ What it does, for each unit in the order the team file lists them (first listed 
 Writes team-report.md, team-runes.csv, team-report.json and team-report.html (one offline page, needs sw_html.py) to --out (default team-optimizer-output next to the export,
 or /mnt/user-data/outputs/team-optimizer when that folder exists).
 """
-import random, argparse, csv, gzip, itertools, json, math, os, re, sys, warnings
+import random, argparse, csv, gzip, itertools, json, math, os, re, sys, time, warnings
 from collections import Counter
 
 try:
@@ -185,6 +185,8 @@ SETTINGS = [
     ('DEBUFF_DEFAULT_RES', 15, 2, 'Success rate', 'Enemy resistance for debuff odds when none is given', '15 is an enemy with no resistance built.', 0, 100, 5, '% RES'),
     ('STYLE_LEAN', 0.5, 2, 'Build styles', 'How hard "Lean" pushes toward a style target', 'A build missing a target by 10% loses this x 10% of its score (Lean strength).', 0, 5, 0.1, 'x'),
     ('STYLE_FIRM', 1.5, 2, 'Build styles', 'How hard "Firm" pushes toward a style target', 'A build missing a target by 10% loses this x 10% of its score (Firm strength, the default).', 0, 10, 0.1, 'x'),
+    ('DEEP_SECONDS', 90, 1, 'Deep search', 'Longest time per search, in seconds', 'The deep search stops sooner when nothing better is left. Each monster is searched twice: with the runes its teammates leave, and with first pick of everything. When it takes runes from a teammate, that one is searched again too.', 5, 3600, 5, 's'),
+    ('DEEP_PAIRS', 8, 2, 'Deep search', 'Other artifact pairs to try', 'After the best pair, this many more artifact and relic combinations each get their own best runes.', 0, 200, 1, 'pairs'),
     ('TURN_SIM_TURNS', 12, 2, 'Turn order', 'Moves simulated in the turn order', 'How many moves of the opening the turn order shows and checks.', 4, 40, 1, 'moves'),
 ]
 SETTING_KEYS = {s[0]: s for s in SETTINGS}
@@ -221,7 +223,7 @@ def settings_schema():
     return {'settings': [dict(zip(f, s)) for s in SETTINGS]}
 BRUISER_CR_FLOOR = 70; RELIABLE_RATE = 0.99; TRADE_MIN_GAIN = 1.0; TRADE_MAX_LOSS = 5.0; DAMAGE_ROLL = 0.03; BREAK_MISS_GAIN = 0.03
 KILL_SAMPLES = 20000; KILL_DEFAULT_RES = 50; DEBUFF_DEFAULT_RES = 15; TURN_SIM_TURNS = 12
-STYLE_LEAN = 0.5; STYLE_FIRM = 1.5
+STYLE_LEAN = 0.5; STYLE_FIRM = 1.5; DEEP_SECONDS = 90; DEEP_PAIRS = 8
 PVE_CONTENT = ('dungeon', 'raid', 'toa', 'pve')
 # Build styles (Zan 2026-12-21): the player picks a direction for a monster without typing numbers. The same list is offered
 # for every monster and the tool never says which one a unit should use. Each style = a goal, a bulk/damage tilt (bruiser
@@ -521,6 +523,9 @@ TEAM_HELP = """Team file keys (JSON):
                skill that fails (its own Brand counted), and kept only if every planned kill still works
   search       "auto" (default): with kill_checks, a quick search first, then a wider one only for the monsters of a planned kill
                that misses. "normal": one search at the normal width, as teams without kill_checks always get
+               "deep": after "auto", look for the very best builds: a full search of each unit's runes that stops only when nothing
+               better is left or the time is up (setting DEEP_SECONDS), other artifact and relic pairs, and trades between
+               units. The notes say how much better each build could still get. Takes minutes per unit
   usual_gear   false: always give supports the best free gear. By default, with kill_checks, a tank or other support keeps the
                runes and artifacts of most of its saved decks (or its artifacts alone) when no planned kill gets less sure,
                the move order holds and every minimum is met. (unit) usual_gear true / false: add or leave out that monster
@@ -1213,11 +1218,14 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         res = m['res'] + V[:, RES] + 20 * two(7) + 10 * (two(23) + team_sets.get(23, 0)) + 100 * lead('res') + ps_['res']
         accv = m['acc'] + V[:, ACC] + 20 * two(6) + 10 * (two(22) + team_sets.get(22, 0)) + 100 * lead('acc') + ps_['acc']
         ok = np.ones(len(V), bool)
-        if four_allowed:
+        bound = getattr(fn, 'bound', False)   # deep search: an upper limit for any sets, which are checked on their own
+        # there a Swift set's speed comes with V, rounded for the combat speed: without the leader or on the card it can be 1 more
+        up_ = 1 if bound else 0; spd0 = spd0 + up_
+        if four_allowed and not bound:
             ok &= np.any([four[s] for s in four_allowed], axis=0)
-        if two_allowed:
+        if two_allowed and not bound:
             ok &= np.any([two(s) >= 1 for s in two_allowed], axis=0)
-        for s_, n_ in min_sets.items():   # "min_sets": {"Fight": 3} = at least 3 completed Fight sets (aura sets on supports)
+        for s_, n_ in min_sets.items() if not bound else ():   # "min_sets": {"Fight": 3} = at least 3 completed Fight sets (aura sets on supports)
             ok &= two(s_) >= n_
         rdmg = np.zeros_like(atk); rred = np.zeros_like(atk)
         if relic and relic.get('kind'):
@@ -1243,7 +1251,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
                     atk=m['atk'] * (V[:, ATKP] / 100 + 0.35 * four[8]) + V[:, ATK] + arts_flat['ATK'])
         return dict(fight=two(19) * np.ones(len(V)), hp=hp, df=df, atk=atk, spd=spd, spd0=spd0, cr=cr, cd=cd, res=res, acc=accv, rdmg=rdmg, rred=rred,
                     hp_plus=card['hp'], df_plus=card['df'], atk_plus=card['atk'],
-                    spd_plus=V[:, SPD] + math.ceil(m['spd'] * 0.25 - 1e-9) * four[3], cr_plus=m['cr'] + V[:, CR] + 12 * two(4),
+                    spd_plus=V[:, SPD] + up_ + math.ceil(m['spd'] * 0.25 - 1e-9) * four[3], cr_plus=m['cr'] + V[:, CR] + 12 * two(4),
                     cd_plus=m['cd'] + V[:, CD] + 40 * four[5], res_plus=m['res'] + V[:, RES] + 20 * two(7),
                     acc_plus=m['acc'] + V[:, ACC] + 20 * two(6)), ok
 
@@ -1526,6 +1534,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     def fn(V, counts, nint, S, detail=False):
         st, ok = stats(V, counts, nint)
         if detail: return st
+        open_ = getattr(fn, 'partial', False) or getattr(fn, 'bound', False)   # more runes can follow: no upper limits yet
         for k, v in floors.items():
             k = k.upper()
             if k == 'ACC': ok &= (st['acc'] + acc_line) >= v
@@ -1534,10 +1543,10 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             else: ok &= st[{'HP': 'hp', 'DEF': 'df', 'ATK': 'atk', 'CR': 'cr', 'CD': 'cd', 'RES': 'res'}[k]] >= v
         ok &= st['spd'] >= spd_lo
         if plus_lo > 0: ok &= st['spd_plus'] >= plus_lo
-        if plus_hi < 10_000 and not getattr(fn, 'partial', False): ok &= st['spd_plus'] <= plus_hi
-        if not getattr(fn, 'partial', False): ok &= st['spd'] <= spd_hi
+        if plus_hi < 10_000 and not open_: ok &= st['spd_plus'] <= plus_hi
+        if not open_: ok &= st['spd'] <= spd_hi
         if spd0_lo > 0: ok &= st['spd0'] >= spd0_lo
-        if spd0_hi < 10_000 and not getattr(fn, 'partial', False): ok &= st['spd0'] <= spd0_hi
+        if spd0_hi < 10_000 and not open_: ok &= st['spd0'] <= spd0_hi
         if goal == 'speed':
             sc = st['spd'] * 1e7 + ehp(st) / 10 * (1 + fight_w_) ** st['fight']
         elif goal == 'damage':
@@ -1573,7 +1582,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         if fight_w_ and goal != 'speed':   # what its Fight sets add to the teammates; never at the cost of its own planned kill
             fm_ = (1 + fight_w_) ** st['fight']
             sc = sc * (np.where(sc > sole_ * (1 + DAMAGE_ROLL), fm_, 1.0) if sole_ and dsk and not getattr(fn, 'partial', False) else fm_)
-        if getattr(unit, 'full_hp', None) and not getattr(fn, 'partial', False):
+        if getattr(unit, 'full_hp', None) and not open_:
             # must be back at full HP when it uses its full-HP skill again: a build that isn't loses clearly to any that is
             sh_ = full_hp_walk(st['hp'], reflect_steps(unit.full_hp, damage, st, ctx.target), unit.full_hp['shield'] + SHIELD_SET * m['hp'] * two_shield(counts, nint), unit.full_hp['heal'])
             sc = sc * np.where(sh_ > 1e-9, np.clip(0.6 - 2 * sh_, 0.05, 1), 1.0)
@@ -1661,6 +1670,10 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         return (st['spd'] <= spd_hi) & (st['spd0'] <= spd0_hi)
     fn.hi_ok = hi_ok
     fn.spd_hi = spd_hi if spd_hi < 10_000 else spd0_hi   # only read as "is there a speed cap"
+    # the stats (as in DEEP_KEYS) that a hard minimum reads
+    fn.need = {{'HP': 0, 'DEF': 1, 'ATK': 2, 'SPD': 3, 'CR': 4, 'CD': 5, 'RES': 6, 'ACC': 7}[str(k).upper().rstrip('+')] for k, v in floors.items() if v > 0}
+    if spd_lo > m['spd'] or plus_lo > 0 or spd0_lo > m['spd']: fn.need.add(3)
+    fn.caps = (spd_hi, spd0_hi)
     fn.def_w = def_w
     return fn
 
@@ -1883,6 +1896,342 @@ def refine(rs, pool, fn, tracked, slot_ok, k=40):
                     cur, rs, improved = sc[mi], new, True
         if not improved: break
     return cur, rs
+
+# ---------------------------------------------------------------- deep search ("search": "deep")
+# The normal search is a beam: fast, but it can drop the best build on the way. The deep search starts from its result and
+# looks for anything better in a way that can also say "nothing else is". For one monster with its artifacts and relic fixed:
+#   * A build is a point x: its HP, ATK, DEF, SPD, CR, CD, RES and ACC from runes and completed sets. The score never drops
+#     when a stat goes up, so the builds that reach a wanted score T are the points above a surface.
+#   * For any weights w, that surface has a smallest weighted sum (level_min, worked out with boxes, so it is a sure lower
+#     bound). A build whose weighted sum stays under it can't reach T, whatever its runes are.
+#   * tune() looks for the weights that come closest to ruling out every build at once, and enum() walks through the runes slot
+#     by slot, keeping only the partial builds that no set of weights rules out. Those few are scored exactly.
+# When the walk finishes, every build has been ruled out or scored, so the best one left is the best there is.
+DEEP_SETS = [s for s in SETS if s not in (99, INTANG)] + [INTANG]
+DEEP_KEYS = ('hp', 'df', 'atk', 'spd', 'cr', 'cd', 'res', 'acc')
+_SET_STATES = []
+
+def set_states():
+    """Every way six runes can be spread over the sets, slot by slot: (set counts per level, next state per state and set; -1 = a
+    second Intangible rune). Made once, used for every monster."""
+    if not _SET_STATES:
+        n = len(DEEP_SETS); key_ = np.random.default_rng(1).integers(1, 2 ** 58, n)
+        lev = [np.zeros((1, n), np.int8)]; nxt = []
+        for _ in range(6):
+            # the key of a state is the sum of its runes' set keys, so the (large) table of counts is only made for the new states
+            K = (lev[-1].astype(np.int64) @ key_)[:, None] + key_; K[lev[-1][:, -1] > 0, -1] = -1; good = K >= 0
+            _, first, inv = np.unique(K.ravel(), return_index=True, return_inverse=True); par, z = np.divmod(first, n)
+            A = lev[-1][par]; A[np.arange(len(A)), z] += 1
+            off = int(not good.all())   # the smallest key, -1, is the "not allowed" group
+            lev.append(A[off:]); nxt.append((inv - off).reshape(-1, n).astype(np.int32))
+        _SET_STATES.extend((lev, nxt))
+    return _SET_STATES
+
+def rune_points(unit, V):
+    """Rune stat rows (n x 11) as points: % and flat HP / DEF / ATK taken together at the monster's base stats."""
+    m = unit.m
+    return np.stack([V[:, HP] + m['hp'] * V[:, HPP] / 100, V[:, DEF] + m['def_'] * V[:, DEFP] / 100, V[:, ATK] + m['atk'] * V[:, ATKP] / 100,
+                     V[:, SPD], V[:, CR], V[:, CD], V[:, RES], V[:, ACC]], 1).astype(float)
+
+class ExactRunes:
+    """One monster's runes, ready for the exact search. fn = its score with the artifacts and relic in question, bare = the same
+    without the relic (only read for what each set adds)."""
+    def __init__(self, unit, fn, bare, pool, slot_ok):
+        self.unit, self.fn = unit, fn; m = unit.m
+        lev, self.next = set_states(); C = lev[6]
+        counts = {s: C[:, i].astype(np.int64) for i, s in enumerate(DEEP_SETS)}; zero = {s: np.zeros(1, np.int64) for s in DEEP_SETS}
+        st0 = bare.stats(np.zeros((1, 11)), zero, zero[INTANG])[0]; st, self.set_ok = bare.stats(np.zeros((len(C), 11)), counts, counts[INTANG])
+        sets = np.stack([st[k] - st0[k][0] for k in DEEP_KEYS], 1)
+        # a Fight set can also multiply the score (what it gives the teammates): then each number of Fight sets has its own surface,
+        # and the function adds the sets' ATK itself
+        self.fights = np.round(st['fight']).astype(int) if getattr(unit, 'fight_w', 0) else np.zeros(len(C), int)
+        sets[:, 2] -= 0.08 * m['atk'] * self.fights
+        self.set_gain = sets; self.st0 = {k: float(st0[k][0]) for k in ('spd', 'spd0')}
+        self.skipped = any(r['set'] not in DEEP_SETS for r in pool if slot_ok(r))   # a set this tool doesn't know: nothing can be proven
+        self.runes = [[r for r in pool if r['slot'] == k + 1 and slot_ok(r) and r['set'] in DEEP_SETS] for k in range(6)]
+        self.empty = any(not c for c in self.runes)
+        if self.empty: return
+        self.V = [np.array([r['v'] for r in c]) for c in self.runes]; self.S = [np.array([r['set'] for r in c]) for c in self.runes]
+        self.P8 = [rune_points(unit, v) for v in self.V]
+        self.aim(fn)
+
+    def aim(self, fn):
+        """Points the search at another score of the same monster (other artifacts or another relic)."""
+        was = getattr(self, 'dims', None); self.fn = fn; X, sets = self.P8, self.set_gain
+        hi, hi0 = fn.caps; self.capped = min(hi, hi0) < 10_000
+        self.spd_room = min(hi, hi0 + 1 + self.st0['spd'] - self.st0['spd0'] if hi0 < 10_000 else hi) - self.st0['spd']; self.set_spd = sets[:, 3]
+        top = sum(x.max(0) for x in X) + sets.max(0)
+        # which stats this score reads, and does it ever drop when one goes up? (an enemy passive that kicks in at 50% HP can do that;
+        # the search still works then, but it proves nothing)
+        rng = np.random.default_rng(5); P = sum(x[rng.integers(0, len(x), 300)] for x in X)
+        P = np.concatenate([P, top * rng.random((300, 8))]); s0, o0 = self._score(P, 0); self.steady = not self.skipped; dims = [d for d in range(8) if d in fn.need]
+        for d in range(8):
+            for f in (1.0, 0.3, 0.03):
+                Q = P.copy(); Q[:, d] += f * (top[d] - Q[:, d]).clip(0); s1, o1 = self._score(Q, 0)
+                if (np.abs(s1 - s0) > 1e-9 * np.abs(s0)).any() or (o1 != o0).any(): dims.append(d)
+                if (s1 < s0 - 1e-9 * np.abs(s0)).any() or (o0 & ~o1).any(): self.steady = False
+        self.dims = sorted(set(dims)) or [0]; self.whole = np.array([d >= 3 for d in self.dims])
+        if was != self.dims: self.w = None   # the weights of the last score are a good start for the next
+        self.top = top[self.dims]; self.sets = sets[:, self.dims]
+        self.pools = []   # per slot and set: the runes no other rune of that slot and set beats or ties on every stat
+        for x, sid in zip(X, self.S):
+            # more is not better under a speed cap, nor for a monster that must win back its own reflect damage ("full_hp", which
+            # fn.bound leaves out): there only equal runes are dropped
+            y = np.concatenate([x, -x], 1) if getattr(self.unit, 'full_hp', None) else np.concatenate([x[:, self.dims], -x[:, 3:4]], 1) if self.capped else x[:, self.dims]; row = []
+            for s in DEEP_SETS:
+                ii = np.flatnonzero(sid == s)
+                if len(ii) > 1:
+                    ge = (y[ii][:, None] >= y[ii][None]).all(2); eq = ge & ge.T
+                    ii = ii[~((ge & ~eq).any(0) | np.triu(eq, 1).any(0))]
+                row.append(ii)
+            self.pools.append(row)
+        self.order = list(np.argsort([sum(map(len, r)) for r in self.pools]))   # short slots first
+        self.X = [x[:, self.dims] for x in X]; self.rspd = [x[:, 3] for x in X]; self.evals = 0
+        self.kinds = sorted(set(self.fights[self.set_ok])); self.empty = not self.kinds
+
+    def _score(self, P, fights):
+        V = np.zeros((len(P), 11)); V[:, [HP, DEF, ATK, SPD, CR, CD, RES, ACC]] = P
+        zero = np.zeros(len(P), np.int64); counts = dict.fromkeys(DEEP_SETS, zero)
+        if fights: counts[19] = zero + 2 * fights
+        self.fn.bound = True
+        try: return self.fn(V, counts, zero, None)
+        finally: self.fn.bound = False
+
+    def reach(self, x, T_, fights):
+        """Which points (in the stats that matter) score at least T_."""
+        self.evals += len(x); P = np.zeros((len(x), 8)); P[:, self.dims] = x; sc, ok = self._score(P, fights)
+        return ok & (sc >= T_)
+
+    def point(self, rs):
+        """(point, completed Fight sets) of a whole build."""
+        by = {r['slot'] - 1: r for r in rs}; st = 0; x = np.zeros(len(self.dims))
+        for k, o in enumerate(self.order): st = self.next[k][st, DEEP_SETS.index(by[o]['set'])]; x = x + rune_points(self.unit, by[o]['v'][None])[0][self.dims]
+        return x + self.sets[st], int(self.fights[st])
+
+    def slope(self, x, fights):
+        """How much each stat moves the score at x, in shares of the score per point: the first guess for the weights."""
+        h = np.maximum(1, 0.03 * self.top); P = np.zeros((2 * len(x) + 1, 8)); Q = np.tile(x, (2 * len(x) + 1, 1))
+        for j in range(len(x)): Q[j, j] += h[j]; Q[len(x) + j, j] = max(0, x[j] - h[j])
+        P[:, self.dims] = Q; sc, ok = self._score(P, fights); g = sc[-1]; n = len(x)
+        down = np.where(ok[n:2 * n], sc[n:2 * n], g); w = np.maximum(0, (sc[:n] - down) / max(1e-9, abs(g)) / h / 2)
+        return np.where(w > 0, w, 0.02 / np.maximum(self.top, 1))
+
+    def local_min(self, w, T_, fights, start, rounds, seed, end=np.inf):
+        """A point that reaches T_ with a small w.x: random steps around the best point so far. (w.x, point) or (inf, None)."""
+        rng = np.random.default_rng(seed); d = len(w); top, whole = self.top, self.whole
+        if not self.reach(top[None], T_, fights)[0]: return np.inf, None
+        grid = np.linspace(0, 1, 17)
+        def first(X, way, lo, hi):
+            """The smallest step (within 1/256 of the range) along way at which each point reaches T_; hi is known to."""
+            for _ in range(2):
+                t = lo[:, None] + (hi - lo)[:, None] * grid[:-1]; Q = X[:, None, :] + np.broadcast_to(way, X.shape)[:, None, :] * t[:, :, None]
+                good = np.concatenate([self.reach(Q.reshape(-1, d), T_, fights).reshape(t.shape), np.ones((len(X), 1), bool)], 1)
+                i = np.argmax(good, 1); step = (hi - lo) / 16; top_ = lo + step * i; lo = np.where(i > 0, top_ - step, lo); hi = np.where(i > 0, top_, lo)
+            return hi
+        X = np.atleast_2d(start); best, bv, size = None, np.inf, 0.15
+        for it in range(rounds):
+            if best is not None and time.time() > end: break
+            if best is not None: X = best + rng.normal(size=(100, d)) * size * top * (rng.random((100, d)) < 0.6); size *= 0.75
+            X = np.clip(X, 0, top); X[:, whole] = np.floor(X[:, whole])
+            way = (top - X) * (rng.random(X.shape) if it else 1); way = np.where(self.reach(X + way, T_, fights)[:, None], way, top - X)
+            Q = X + way * first(X, way, np.zeros(len(X)), np.ones(len(X)))[:, None]   # up to the surface ...
+            Q[:, whole] = np.ceil(Q[:, whole] - 1e-9); Q = Q[self.reach(Q, T_, fights)]
+            if not len(Q): continue
+            Q = Q[np.argsort(Q @ w)[:12]]
+            for j in rng.permutation(d):   # ... then each stat down as far as it goes
+                only = np.zeros(d); only[j] = 1; R = Q.copy(); R[:, j] = 0; low = first(R, only, np.zeros(len(Q)), Q[:, j].copy())
+                Q[:, j] = np.minimum(Q[:, j], np.ceil(low - 1e-9)) if whole[j] else low
+            v = Q @ w; i = int(np.argmin(v))
+            if v[i] < bv: bv, best = float(v[i]), Q[i].copy()
+        return bv, best
+
+    def level_min(self, w, T_, fights, tol, found, evals=3_000_000, end=np.inf):
+        """A sure lower bound of w.x over every point that reaches T_, aimed at "tol" under the best point found. Boxes are shrunk to
+        what the surface can touch (the score only rises, so a box's top corner decides), then split. Stopped early, the bound is
+        lower but still sure."""
+        d = len(w); whole = self.whole; done = found - tol; wi = np.maximum(w, 1e-12); e0 = self.evals
+        if not self.reach(self.top[None], T_, fights)[0]: return np.inf
+        stack = [(np.zeros((1, d)), self.top[None].copy(), 0)]
+        while stack:
+            L, U, it = stack.pop()
+            if self.evals - e0 > evals or time.time() > end: return min([done, float((L @ w).min())] + [float((a @ w).min()) for a, _, _ in stack])
+            for _ in range(3 if it < 3 else 1):
+                lb = L @ w; k = lb < done; L, U = L[k], U[k]
+                if not len(L): break
+                U = np.minimum(U, L + (done - lb[k])[:, None] / wi); U[:, whole] = np.floor(U[:, whole] + 1e-9)
+                k = (U >= L).all(1) & self.reach(U, T_, fights); L, U = L[k], U[k]
+                if not len(L): break
+                for j in range(d):
+                    lo = L[:, j].copy(); hi = U[:, j].copy(); Q = U.copy(); Q[:, j] = lo; hi = np.where(self.reach(Q, T_, fights), lo, hi)
+                    for _ in range(6):
+                        ix = np.flatnonzero(hi - lo > 1e-9)
+                        if not len(ix): break
+                        mid = (lo[ix] + hi[ix]) / 2; mid = np.floor(mid) if whole[j] else mid
+                        Q = U[ix]; Q[:, j] = mid; good = self.reach(Q, T_, fights)
+                        hi[ix[good]] = mid[good]; lo[ix[~good]] = mid[~good] + whole[j]
+                    L[:, j] = np.maximum(L[:, j], np.minimum(lo, hi))
+            if not len(L): continue
+            k = L @ w < done; L, U = L[k], U[k]; gap = w * (U - L); point = gap.max(1) < 1e-12 if len(L) else np.zeros(0, bool)
+            if point.any(): done = min(done, float((L[point] @ w).min())); L, U, gap = L[~point], U[~point], gap[~point]
+            if not len(L): continue
+            i = np.arange(len(L)); j = np.argmax(gap, 1); mid = (L[i, j] + U[i, j]) / 2; mid = np.where(whole[j], np.floor(mid), mid)
+            U1 = U.copy(); U1[i, j] = mid; L2 = L.copy(); L2[i, j] = np.where(whole[j], mid + 1, mid)
+            L = np.concatenate([L, L2]); U = np.concatenate([U1, U])
+            for q in range(0, len(L), 6000): stack.append((L[q:q + 6000], U[q:q + 6000], it + 1))
+        return done
+
+    def togo(self, w, m):
+        """R[slot][set state] = the most w.x a partial build can still add from that slot on, sets included, minus the surface's minimum."""
+        R = [None] * 7; R[6] = np.where(self.set_ok, self.sets @ w - m[self.fights], -1e30)
+        M = np.array([[(self.X[o][ii] @ w).max() if len(ii) else -1e30 for ii in self.pools[o]] for o in self.order])
+        for k in range(5, -1, -1):
+            r = np.full(len(self.next[k]), -1e30)
+            for z in np.flatnonzero(M[k] > -1e29):
+                t = self.next[k][:, z]; r = np.maximum(r, np.where(t >= 0, R[k + 1][t], -1e30) + M[k, z])
+            R[k] = r
+        return R, M
+
+    def heaviest(self, w, R, M):
+        """The point of the heaviest build for w (one rune per slot, real sets) and its Fight sets."""
+        st = 0; x = np.zeros(len(w))
+        for k, o in enumerate(self.order):
+            t = self.next[k][st]; z = int(np.argmax(np.where(t >= 0, R[k + 1][t], -1e30) + M[k])); A = self.X[o][self.pools[o][z]]
+            x = x + A[int(np.argmax(A @ w))]; st = t[z]
+        return x + self.sets[st], int(self.fights[st])
+
+    def tune(self, T_, w, x0, end, rounds=18):
+        """Weights that leave the least room between the heaviest build and the surface: [(room, w, minimum per Fight count)], best
+        first. Room under 0 = no build reaches T_ (once level_min confirms the minimum). [] = not even every best rune at once does."""
+        out = []; points = {n: [x0] for n in self.kinds}; step, last = 0.5, None
+        for it in range(rounds):
+            m = np.full(4, np.inf)
+            for n in self.kinds:
+                m[n], p = self.local_min(w, T_, n, np.array(points[n][-6:]), 6 if it else 10, it, end)
+                if p is not None: points[n].append(p)
+            if not np.isfinite(m).any(): return []
+            R, M = self.togo(w, m); room = float(R[0][0]); out.append((room, w.copy(), m.copy()))
+            if room < 0 or time.time() > end: break
+            x, n = self.heaviest(w, R, M); diff = w * (x - points[n][-1])
+            if last is not None and room > last: step *= 0.6
+            if step < 0.03 or (it > 5 and min(o[0] for o in out[-4:]) > 0.9 * min(o[0] for o in out[:-4])): break   # no longer getting closer
+            last = room; w = w * np.exp(-step * diff / max(1e-9, np.abs(diff).max()))
+        return sorted(out, key=lambda o: o[0])
+
+    def confirm(self, T_, tuned, tol, keep, end):
+        """The tuned weights with their minimum made sure: [(w, minimum per Fight count)]."""
+        out = []
+        for _, w, m in tuned[:keep]:
+            m = m.copy()
+            for n in self.kinds:
+                if np.isfinite(m[n]): m[n] = self.level_min(w, T_, n, tol, m[n], end=end)
+            out.append((w, m))
+        return out
+
+    def enum(self, cuts, end, most, step=4000):
+        """Scores every build the cuts don't rule out, unless that means going through more than "most" partial builds.
+        (finished, best score, its runes)."""
+        RM = [self.togo(w, m)[0] for w, m in cuts]; W = np.array([w for w, _ in cuts]); K = len(cuts); best = (-1e18, None)
+        slow = None
+        if self.capped:   # the least speed each set state still has to add
+            lo = [[self.rspd[o][ii].min() if len(ii) else 1e30 for ii in self.pools[o]] for o in self.order]
+            slow = [None] * 6 + [np.where(self.set_ok, self.set_spd, 1e30)]
+            for k in range(5, -1, -1):
+                t = self.next[k]; slow[k] = (np.where(t >= 0, slow[k + 1][t], 1e30) + np.array(lo[k])).min(1)
+        rows = []
+        for o in self.order:
+            row = []
+            for ii in self.pools[o]:
+                v = self.X[o][ii] @ W.T; q = np.argsort(-v[:, 0]); row.append((ii[q], v[q], self.rspd[o][ii][q]))
+            rows.append(row)
+        stack = [(0, np.zeros((1, K)), np.zeros(1, int), np.zeros((1, 0), int), np.zeros(1))]
+        while stack:
+            if time.time() > end or most < 0: return (False,) + best
+            k, P, st, I, sp = stack.pop()
+            if k == 6:
+                V = sum(self.V[o][I[:, q]] for q, o in enumerate(self.order)); S = np.stack([self.S[o][I[:, q]] for q, o in enumerate(self.order)], 1)
+                sc = score_arrays(V, S, self.fn, [3]); j = int(np.argmax(sc))
+                if sc[j] > best[0]: best = (float(sc[j]), sorted((self.runes[o][I[j, q]] for q, o in enumerate(self.order)), key=lambda r: r['slot']))
+                continue
+            if len(P) > step:
+                stack.extend((k, P[a:a + step], st[a:a + step], I[a:a + step], sp[a:a + step]) for a in range(0, len(P), step)); continue
+            new = []
+            for z, (ii, v, rs) in enumerate(rows[k]):
+                if not len(ii): continue
+                t = self.next[k][st, z]; q = np.flatnonzero(t >= 0); t = t[q]
+                if not len(q): continue
+                room = P[q] + np.stack([R[k + 1][t] for R in RM], 1)
+                c = np.searchsorted(-v[:, 0], room[:, 0] + 1e-9, side='right'); n = int(c.sum())   # sorted by the first weights: a prefix fits
+                if not n: continue
+                most -= n
+                a = np.repeat(np.arange(len(q)), c); b = np.arange(n) - np.repeat(np.cumsum(c) - c, c)
+                fit = (room[a, 1:] + v[b, 1:] >= -1e-9).all(1)
+                if slow: fit &= sp[q][a] + rs[b] + slow[k + 1][t][a] <= self.spd_room + 1e-9
+                a, b = a[fit], b[fit]
+                if len(a): new.append((P[q][a] + v[b], t[a], np.concatenate([I[q][a], ii[b][:, None]], 1), sp[q][a] + rs[b]))
+            if new: stack.append((k + 1,) + tuple(np.concatenate([x[i] for x in new]) for i in range(4)))
+        return (True,) + best
+
+    def solve(self, rs, end, steps=(0.02, 0.0, 0.01, 0.005, 0.05, 0.1), floor=-1e18):
+        """Improves the build rs until time.time() = end. (score, runes, bound): bound = no other runes score more than that share
+        higher, 0 = nothing does, None = not worked out (out of time, or the score is not steady). floor = a score from elsewhere that a
+        build has to beat to count."""
+        inc = max(floor, float(score_many([rs], self.fn, [3])[0])); bound = None; x0, n0 = self.point(rs); w = self.slope(x0, n0) if self.w is None else self.w
+        todo = list(steps); failed = -1.0
+        while todo:
+            eps = todo.pop(0)
+            if eps <= failed or (bound is not None and eps >= bound): continue
+            while True:
+                if time.time() > end: return inc, rs, bound if self.steady else None
+                T_ = inc + (eps + (1e-9 if self.unit.goal == 'speed' else 1e-6)) * abs(inc)   # speed counts in 10 millions, bulk in thousands
+                tuned = self.tune(T_, w, x0, end)
+                if not tuned: done, sc, got = True, -1e18, None
+                else:
+                    w = self.w = tuned[0][1]
+                    for tol, most, keep in ((0.05, 300_000, 2), (0.015, 3_000_000, 3), (0.004, 30_000_000, 4)):
+                        done, sc, got = self.enum(self.confirm(T_, tuned, tol, keep, end), end, most)
+                        if done or sc > inc: break
+                if got is not None and sc > inc:
+                    inc, rs = sc, got; x0 = self.point(rs)[0]
+                    if done and sc >= T_: return inc, rs, 0.0 if self.steady else None   # every build from T_ up was scored
+                    if not done: continue
+                if done: bound = eps
+                else: failed = eps
+                break
+        return inc, rs, bound if self.steady else None
+
+def deep_gear(unit, factory, pool, slot_ok, sides, relics, repick, start, end):
+    """The deep search for one monster. start = (score, runes, artifacts, relic). First the best runes for its artifacts and relic,
+    then the best artifacts and relic for those runes, until neither changes. Then the next best artifact pairs and relics each
+    get their own best runes, because a pair that looks worse on these runes can win with others. Returns (score, runes, artifacts,
+    relic, info): info["bound"] is about runes with the artifacts and relic held (see ExactRunes.solve)."""
+    score, rs, arts, relic = start
+    f, L = art_flat(arts); X = ExactRunes(unit, factory(f, L, relic), factory(f, L, None), pool, slot_ok); info = dict(bound=None, tried=0)
+    if X.empty or any(r['set'] not in DEEP_SETS for r in rs): return start + (info,)
+    build = lambda a, r: factory(*art_flat(a), r)
+    worth = lambda a, r, b: float(score_many([b], build(a, r), [3])[0])
+    seen = set(); tag = lambda a, r: (tuple(x['id'] for x in a), (r or {}).get('id'))
+    def settle():   # runes, then artifacts and relic, until both stand still
+        nonlocal score, rs, arts, relic
+        for _ in range(8):
+            seen.add(tag(arts, relic)); X.aim(build(arts, relic)); sc, got, info['bound'] = X.solve(rs, end)
+            if sc > score: score, rs = sc, got
+            a, r = repick(rs, arts, relic); sc = worth(a, r, rs)
+            if tag(a, r) == tag(arts, relic) or sc <= score * (1 + 1e-9): return
+            score, arts, relic = sc, a, r
+        info['bound'] = None   # the last change of artifacts was not followed by a rune search
+    settle()
+    while len(arts) == 2 and not any(unit.spec.get(k) for k in ARTIFACT_AIMS) and info['tried'] < DEEP_PAIRS and time.time() < end:
+        # the artifact pairs and relics that do best on these runes, the ones tried before left out
+        top = [sorted(c, key=lambda a: worth([a, arts[1]] if k == 0 else [arts[0], a], relic, rs), reverse=True)[:12] for k, c in enumerate(sides)]
+        pairs = sorted((((worth([a, b], relic, rs)), i, j, a, b) for i, a in enumerate(top[0]) for j, b in enumerate(top[1])), key=lambda p: -p[0])[:12]
+        gear = sorted((([worth([a, b], r, rs), -q], [a, b], r) for _, _, _, a, b in pairs for q, r in enumerate(relics)), key=lambda g: g[0], reverse=True)
+        gear = [g for g in gear if tag(g[1], g[2]) not in seen and g[0][0] > -1e17]
+        if not gear: break
+        _, a, r = gear[0]; seen.add(tag(a, r)); info['tried'] += 1; X.aim(build(a, r))
+        sc, got, _ = X.solve(rs, min(end, time.time() + max(5.0, (end - time.time()) / 6)), (0.0,), floor=score)
+        if sc > score * (1 + 1e-9):
+            score, rs, arts, relic = sc, got, a, r; seen.discard(tag(a, r)); settle()
+    return score, rs, arts, relic, info
 
 # ---------------------------------------------------------------- speed / turn order
 def simulate(SB, followers, SE, tick, boost, spdbuff, ups):
@@ -3152,6 +3501,57 @@ def widen_pass(team, first, acc, data, log=print):
     out[1].widened = info; out[3].append(info['text'])
     return out
 
+def deep_text(u):
+    """What the deep search can say about one monster's build, in a few sentences."""
+    d = u.result['deep']; pct = lambda x: f'{x:.1%}'; b = d.get('bound'); mate = 'first_pick' in d
+    held = ['these artifacts'] + ['this relic'] * bool(u.result.get('relic')) + ['the runes teammates left'] * mate
+    held = ', '.join(held[:-1]) + ' and ' + held[-1] if len(held) > 1 else held[0]
+    out = ('its runes are the best there are for this goal' if b == 0 else f'other runes could add at most {max(b, 0.001):.1%}' if b is not None else 'no better runes turned up, but that is not proven') + f' with {held}'
+    if mate and d.get('auras'): out += ', keeping the aura sets it brings'
+    if d.get('held_spd'): out += f", at the {u.result['spd']} speed it has (the speed rules of this team leave it no other)"
+    if u.goal == 'speed': out += ' (speed first, then bulk)'
+    if d.get('tried'): out += f". {d['tried']} other artifact and relic combination{'s' if d['tried'] > 1 else ''} got {'their' if d['tried'] > 1 else 'its'} own best runes, and none did better"
+    if mate:
+        g, top = d['first_pick'], d['first_pick_limit']
+        out += '. With first pick of every rune, no better build turned up' if g < 5e-4 else f'. With first pick of every rune it would gain at least {pct(g)}, which its teammates would pay for'
+        if top is not None and top >= g + 5e-4: out += f' (at most {pct(top)} with those artifacts)'
+    return out + '.'
+
+def deep_pass(team, first, acc, data, log=print):
+    """The deep search ("search": "deep"): starts from the finished team and digs for better builds (see _optimise). With planned
+    kills the result stands only when they are at least as sure as before, and never when a monster loses its build or a rule
+    breaks. What it did is in ctx.deep = {kept, text, units: {name: info}}."""
+    units = first[0]
+    def stand(text, **info):
+        first[1].deep = dict(dict(kept=False, units={}), **info, text=text); first[3].append(text); return first
+    if team.get('_build_only'): return first
+    if any(not u.result for u in units): return stand('Deep search: skipped, because not every monster got a build. Loosen the rules of the ones without a build first.')
+    both = {u.name: u.spec['_both'] for u in units if u.spec.get('_both')}   # built for its weaker skill: the deep search does the same
+    t = pin_units(team, units); raw = {s['name']: s for s in team['units']}
+    for s in t['units']:
+        r_ = raw[s['name']]
+        if s['name'] in both: s['_both'] = both[s['name']]
+        if s.get('use_runes') and not r_.get('use_runes'): s['_deep_free'] = {k: r_.get(k) for k in ('use_arts', 'relic')}   # held only until the deep search starts
+    # the normal result is always there to fall back on, so nothing that goes wrong in here may cost the player the run
+    try: second = _optimise(dict(json.loads(json.dumps(t)), _deep=True, trade_back=False, retry_failed=False), acc, data, log=log)
+    except (Exception, SystemExit) as e:
+        log(f'Deep search stopped: {type(e).__name__}: {e}'); return stand(f'Deep search: it stopped with an error ({type(e).__name__}), so the builds are those of the normal search.')
+    rate, rate2 = kill_rate(first), kill_rate(second); kills = bool(getattr(first[1], 'kill_results', None))
+    broke = lambda res: sum('BROKEN' in n or 'BREAKS' in n for n in res[3])
+    weak = lambda res: sum(q['chance'] < RELIABLE_RATE for r in (getattr(res[1], 'kill_results', None) or ([], None))[0] for q in r.get('relies_on') or [])
+    info = dict(units={u.name: dict(u.result['deep']) for u in second[0] if u.result and u.result.get('deep')})
+    if any(not u.result for u in second[0]) or sum(u.priority * (info['units'].get(u.name) or {}).get('gain', 0) for u in second[0]) < -1e-6: return stand('Deep search: it found no better team, so the first builds stand.', **info)
+    if broke(second) > broke(first): return stand('Deep search: the stronger builds it found broke a rule of this team, so the first builds stand.', **info)
+    if kills and not (rate2[0] > rate[0] + 0.002 or (rate2[0] >= rate[0] - 0.002 and rate2[1] >= rate[1] - 1e-6)) or weak(second) > weak(first):
+        return stand('Deep search: it found builds with higher scores, but a planned kill got less sure with them, so the first builds stand.', **info)
+    up = [(n, d['gain']) for n, d in info['units'].items() if abs(d.get('gain') or 0) >= 5e-4]
+    info.update(kept=True, text='Deep search: ' + (', '.join(f'{n} {g:+.1%}' for n, g in up) + ' against the normal search.' if up else 'it found nothing better than the normal search.'))
+    second[1].deep = info; second[3].append(info['text']); second[3].extend(f"Deep search, {n}: {d['text']}" for n, d in info['units'].items() if d.get('text'))
+    for k in ('widened', 'weaker_skill'):
+        if getattr(first[1], k, None) is not None: setattr(second[1], k, getattr(first[1], k))
+    second[3].extend(n for n in first[3] if n not in second[3] and n.startswith(('Priority:', 'Build order:', 'Trade-back:', 'Wider search', 'Built for the weaker skill:')))
+    return second
+
 def usual_gear(acc, uid):
     """The runes and artifacts a monster carries in most of its saved decks (what it wears now on a tie): (runes, artifacts)."""
     u = acc.units.get(uid) or {}
@@ -3277,8 +3677,12 @@ def carry_over(first, cur, changed):
     was = {u.name: u.result for u in first[0]}
     for u in cur[0]:
         if u.name not in changed and was[u.name].get('alts'): u.result['alts'] = was[u.name]['alts']
-    for k in ('weaker_skill', 'widened', 'break_miss'):
+        if u.name not in changed and was[u.name].get('deep'): u.result['deep'] = was[u.name]['deep']
+    for k in ('weaker_skill', 'widened', 'break_miss', 'deep'):
         if getattr(first[1], k, None) is not None and getattr(cur[1], k, None) is None: setattr(cur[1], k, getattr(first[1], k))
+    stale = tuple(f'Deep search, {n}:' for n in changed)   # what it said about a build that is no longer worn
+    cur[3].extend(n for n in first[3] if n not in cur[3] and n.startswith('Deep search') and not n.startswith(stale))
+    cur[3].extend(f"Deep search, {n}: its gear was changed after the search (see the other notes), so how close it is to its best is not known." for n in changed if any(x.startswith(f'Deep search, {n}:') for x in first[3]))
     cur[3].extend(n for n in first[3] if n not in cur[3] and n.startswith(('Priority:', 'Build order:', 'Trade-back:', 'Built for the weaker skill:', 'Wider search', 'Artifacts picked for')))
 
 RANDOM_PLANS = 60   # random fights played per boss by random_skill_check
@@ -3383,13 +3787,15 @@ def usual_gear_pass(team, first, acc, data, log=print):
 
 def optimise(team, acc, data, log=print):
     """Builds the team (see _optimise). With planned kills the search is quick first and wider only where a kill misses
-    (widen_pass); then the team is built once more when a kill hangs on which skill a monster uses, and supports get their
-    usual gear back where it costs no kill."""
+    (widen_pass). Then the team is built once more when a kill hangs on which skill a monster uses. "search": "deep" digs for
+    better builds from there (deep_pass). Last, supports get their usual gear back where it costs no kill."""
     team = json.loads(json.dumps(team))
-    quick = bool(team.get('kill_checks')) and team.get('search', 'auto') == 'auto' and not team.get('_build_only')
+    deep = team.get('search') == 'deep' and not team.get('_build_only')
+    quick = bool(team.get('kill_checks')) and team.get('search', 'auto') in ('auto', 'deep') and not team.get('_build_only')
     first = _optimise(dict(json.loads(json.dumps(team)), **({'_search': 'quick'} if quick else {})), acc, data, log=log)
     if quick: first = widen_pass(team, first, acc, data, log=log)
     first = weaker_skill_pass(team, first, acc, data, log=log, quick=quick)
+    if deep: first = deep_pass(team, first, acc, data, log=log)
     first = break_miss_pass(team, first, acc, data, log=log)
     return random_skill_check(team, usual_gear_pass(team, first, acc, data, log=log))
 
@@ -3622,20 +4028,27 @@ def _optimise(team, acc, data, log=print):
             for a_, b_, g_ in SPD_PAIRS:
                 if b_ is v and a_ not in seen: hi_ = min(hi_, chain_hi(a_, seen | {v}, memo) - g_)
         memo[v] = hi_; return hi_
-    def build_unit(u, taken_r, taken_a, ts_base, quiet=False):
+    def build_unit(u, taken_r, taken_a, ts_base, quiet=False, deep=None):
         """build_once(), then again with the unit's "soft_floors" as targets when no build meets them as minimums: the stats
         first, the speed minimum ("SPD+") only if that is still not enough. The result says what was relaxed."""
         tgt_ = {str(k).upper() for k in u.spec.get('target_floors') or []}; soft = tgt_ | {str(k).upper() for k in u.spec.get('soft_floors') or []}
         tries = list(dict.fromkeys((frozenset(tgt_), frozenset(soft - {'SPD+'}), frozenset(soft))))
         n0 = len(notes)
+        if deep and any(deep.get('auras') or ()):   # the teammates count on the aura sets this monster brings: keep at least those
+            need_ = {SETS[k_]: n_ for k_, n_ in zip((19, 20, 21, 22, 23), deep['auras']) if n_}; spec_ = u.spec
+            u.spec = dict(spec_, min_sets={**{str(k_).capitalize(): v_ for k_, v_ in (spec_.get('min_sets') or {}).items()}, **{k_: max(n_, int({str(a_).capitalize(): b_ for a_, b_ in (spec_.get('min_sets') or {}).items()}.get(k_, 0))) for k_, n_ in need_.items()}})
+            try: return build_unit(u, taken_r, taken_a, ts_base, quiet, dict(deep, auras=None))
+            finally: u.spec = spec_
         for i, rel in enumerate(tries):
             if i: del notes[n0:]
-            u.relaxed = rel; res = build_once(u, taken_r, taken_a, ts_base, quiet)
+            if deep and deep.get('relaxed', rel) != rel: continue   # a deep search stays with the minimums its start met
+            u.relaxed = rel; res = build_once(u, taken_r, taken_a, ts_base, quiet, deep)
             if res: res['relaxed'] = rel; return res
         return None
-    def build_once(u, taken_r, taken_a, ts_base, quiet=False):
+    def build_once(u, taken_r, taken_a, ts_base, quiet=False, deep=None):
         """One unit's best build from the runes and artifacts nobody in taken_r / taken_a holds, under the speed rules
-        against every unit that has a result right now. Returns the result dict (nothing is reserved) or None."""
+        against every unit that has a result right now. Returns the result dict (nothing is reserved) or None.
+        deep: {"start": a result to improve or None, "auras": aura sets to keep or None} runs the deep search on top."""
         nt = [] if quiet else notes
         sp = u.spec.get('speed') or {}
         lo, hi = sp.get('min', 0), sp.get('max', 10_000)
@@ -3689,6 +4102,9 @@ def _optimise(team, acc, data, log=print):
         was_ = u.spec.get('_spd_was')
         if was_ is not None:
             u.loose = not lo <= was_ <= hi; lo, hi = min(lo, was_), max(hi, was_)
+        # the same for the deep search, which then holds it at exactly that speed, so no move can change
+        st_ = (deep or {}).get('start'); held_spd = bool(st_) and not (lo <= st_['spd'] <= hi and lo0 <= st_['spd0'] <= hi0)
+        if held_spd: lo = hi = st_['spd']; lo0 = hi0 = st_['spd0']
         buffs = set(u.spec['buffs']) if 'buffs' in u.spec else set(team_buffs)
         sm = {int(k): {STID[x] for x in v} for k, v in (u.spec.get('slot_main') or {}).items()}
         slot_ok = lambda r, sm=sm: (r['slot'] not in sm) or (r['main'] in sm[r['slot']])
@@ -3743,13 +4159,14 @@ def _optimise(team, acc, data, log=print):
         want_main = 'DEF' if ufl & {'DEF', 'DEF+'} else 'HP' if ufl & {'HP', 'HP+'} else None
         cur_arts = [max(c, key=lambda a: (a['L'].get(acc_line, 0), AMAIN[a['main']] == want_main, a['mainval'])) for c in (c1, c2) if c]
         best = (-1e18, None)
+        width_ = SEARCH_QUICK if deep else search_width(team)   # the deep search only needs a start
         for it in range(3):
             f, L = art_flat(cur_arts)
             fn = fn_factory(f, L)
-            sc, rs = beam(pool, fn, tracked, slot_ok, *search_width(team), alts=alts_now if want_alts else None)
+            sc, rs = beam(pool, fn, tracked, slot_ok, *width_, alts=alts_now if want_alts else None)
             if rs is None and getattr(fn, 'limit_prog', None) is not None:   # second search, steered toward the limits
                 fn.floor_prog = fn.limit_prog
-                sc, rs = beam(pool, fn, tracked, slot_ok, *search_width(team), alts=alts_now if want_alts else None)
+                sc, rs = beam(pool, fn, tracked, slot_ok, *width_, alts=alts_now if want_alts else None)
             if rs is None:
                 if best[1] is None:
                     nt.append(f'{u.name}: no build meets the constraints (combat speed {lo}-{hi if hi < 10_000 else "any"} from the turn order and speed rules'
@@ -3767,6 +4184,17 @@ def _optimise(team, acc, data, log=print):
             if sc2 > best[0]: best = (sc2, rs, new_arts, new_rel); alts_best = list(alts_now)
             if [a['id'] for a in new_arts] == [a['id'] for a in cur_arts] and new_rel is old_rel: break
             cur_arts = new_arts
+        deep_info = None
+        if deep:
+            def factory_(f, L, rel): cur_rel[0] = rel; return fn_factory(f, L)
+            def repick_(rs, arts_, rel): cur_rel[0] = rel; a_ = pick_arts(u, rs, fn_factory, apool) or arts_; return a_, pick_relic(rs, a_)
+            old = deep.get('start')
+            if old:   # the build it has now, scored under today's rules
+                sc0 = score_many([old['runes']], factory_(*art_flat(old['arts']), old.get('relic')), tracked)[0]
+                if sc0 >= best[0]: best = (sc0, old['runes'], old['arts'], old.get('relic'))
+            if best[1] is not None and best[0] > -1e17:
+                got = deep_gear(u, factory_, pool, slot_ok, (c1, c2), rcands, repick_, best, time.time() + DEEP_SECONDS)
+                best, deep_info = got[:4], dict(got[4], held_spd=held_spd)
         if best[1] is None:
             return None
         sc, rs, ua, urel = best
@@ -3785,7 +4213,7 @@ def _optimise(team, acc, data, log=print):
                 if len({r['id'] for r in ars_} - win_) < 1: continue
                 s_ = score_many([ars_], fn, tracked)[0]
                 if s_ > -1e17: alts_out.append(dict(label=lab_, runes=ars_, score=float(s_)))
-        return dict(alts=alts_out, score=float(sc), runes=rs, arts=ua, relic=urel, spd=int(st['spd']), spd0=int(st['spd0']), stats=st, rune_spd=int(V[0, SPD]), swift_b=max(0, swift_b), lo=lo, hi=hi, acc_art=acc_line_v,
+        return dict(deep=deep_info, alts=alts_out, score=float(sc), runes=rs, arts=ua, relic=urel, spd=int(st['spd']), spd0=int(st['spd0']), stats=st, rune_spd=int(V[0, SPD]), swift_b=max(0, swift_b), lo=lo, hi=hi, acc_art=acc_line_v,
                         buffs=sorted(buffs), skills=[s['slot'] for s in fn.skills], skill_objs=list(fn.skills), ignores_def=fn.ignores_def, def_rule=fn.def_rule, def_w=fn.def_w, ts=dict(ts_for(u)))
     def aura_pairs(res):
         # one Intangible rune finishes a set here too, when it is the build's only broken set (rule 2.13)
@@ -3809,6 +4237,14 @@ def _optimise(team, acc, data, log=print):
             for tsid, n in zip((19, 20, 21, 22, 23), aura_pairs(u.result)): team_sets[tsid] += n
             log(f"{u.name}: {u.goal} score {u.result['score']:,.0f}, in-game SPD +{u.result['rune_spd'] + u.result['swift_b']}, combat SPD {u.result['spd']}")
     build_pass(todo)
+    for s_ in team['units'] if team.get('_deep') else ():   # the builds to start from are in place: everything is free again
+        if '_deep_free' not in s_: continue
+        u = byname[s_['name'].lower()]
+        for d_ in (s_, u.spec) if u.spec is not s_ else (s_,):
+            d_.pop('use_runes', None); was_free = d_.pop('_deep_free', {})
+            for k_ in ('use_arts', 'relic'):
+                d_.pop(k_, None)
+                if was_free.get(k_) is not None: d_[k_] = was_free[k_]
     # Fallback (2026-12-22): when a monster gets no build, the whole team is built once more with the monsters that failed
     # going first (highest priority first), then everyone else in the usual order. The second try is kept only when more
     # monsters get a build (counted by priority); otherwise the first stands. Team "retry_failed": false turns it off.
@@ -3876,6 +4312,77 @@ def _optimise(team, acc, data, log=print):
             if not changed: break
         if not ntrade: notes.append('Trade-back: no swap between monsters improved the team, so the first-pass builds stand.')
         used_r.clear(); used_r.update(held(None, 'runes')); used_a.clear(); used_a.update(held(None, 'arts'))
+    # Deep search (team "_deep", set by deep_pass): every build so far is a start. First each monster gets the best build the free
+    # runes allow. Then each one is worked out with first pick of everything except what locked monsters hold: that says how far
+    # its build is from the best it could ever have, and when the difference is worth it, it takes those runes and the monsters it
+    # took them from are worked out again. A trade stands under the same rule as above, with a smaller gain needed (0.1%).
+    if team.get('_deep'):
+        pinned = {s_['name'] for s_ in team['units'] if s_.get('use_runes')}
+        free_ = [u for u in sorted(units, key=lambda x: -x.priority) if not u.locked and u.name not in pinned and u.result and u.result['score'] > 0]
+        others = lambda skip, key: {x['id'] for o in units if o is not skip and o.result for x in o.result[key]}
+        aim_ = {u.name: u.result for u in free_}; gain_ = float(team.get('trade_min_gain', CHANGED.get('TRADE_MIN_GAIN', 0.1))) / 100
+        loss_ = float(team.get('trade_max_loss', TRADE_MAX_LOSS)) / 100; was_ = {u.name: u.result['score'] for u in free_}
+        def ts_now(u):   # the aura sets its teammates bring right now
+            return {k_: sum(n_) for k_, n_ in zip((19, 20, 21, 22, 23), zip(*([(0,) * 5] + [aura_pairs(o.result) for o in units if o is not u and o.result and o.result.get('runes')])))}
+        for u in free_:   # the first builds were scored with only the sets of monsters built before them
+            if 'team_sets' in u.spec: continue
+            r = u.result; ts_ = ts_now(u); st_, sc_ = build_stats(u, r['runes'], r['arts'], r.get('relic'), set(r['buffs']), ts=ts_)[3:]
+            if np.isfinite(sc_) and sc_ > 0: r.update(ts=ts_, stats=st_, score=sc_, spd=int(st_['spd']), spd0=int(st_['spd0'])); was_[u.name] = sc_
+        gear_tag = lambda r: (tuple(sorted(a['id'] for a in r['arts'])), (r.get('relic') or {}).get('id'))
+        def dig(u, taken_r, taken_a, start):
+            """build_unit with the deep search; the speed rules read the teammates, so u has no result meanwhile."""
+            keep_ = u.result; u.result = None; ref_ = start or keep_ or aim_[u.name]
+            try:
+                got = build_unit(u, taken_r, taken_a, ts_now(u), quiet=True, deep=dict(start=start, auras=aura_pairs(ref_), **({'relaxed': start['relaxed']} if start and 'relaxed' in start else {})))
+                if got: got['deep_seen'] = (frozenset(taken_r), ts_now(u))   # what its proof counts on
+                return got
+            finally: u.result = keep_
+        for u in free_:
+            log(f'Deep search: {u.name}')
+            new = dig(u, others(u, 'runes'), others(u, 'arts'), u.result)
+            if new and new['score'] >= u.result['score'] * (1 - 1e-9): u.result = new
+        limit_ = {}
+        if len([u for u in units if u.result]) > 1:
+            held_r = {r['id'] for o in units if o not in free_ and o.result for r in o.result['runes']}; held_a = {a['id'] for o in units if o not in free_ and o.result for a in o.result['arts']}
+            for u in reversed(free_):
+                log(f'Deep search: {u.name} with first pick')
+                best_ = dig(u, held_r, held_a, u.result)
+                if not best_: continue
+                limit_[u.name] = (best_['score'], (best_['deep'] or {}).get('bound'), gear_tag(best_), ts_now(u))
+                old = u.result; ir = {r['id'] for r in best_['runes']}; ia = {a['id'] for a in best_['arts']}
+                if best_['score'] <= old['score'] * (1 + gain_): continue
+                losers = [o for o in free_ if o is not u and ({r['id'] for r in o.result['runes']} & ir or {a['id'] for a in o.result['arts']} & ia)]
+                saved = {o.name: o.result for o in [u] + losers}; u.result = best_; total = u.priority * (best_['score'] / old['score'] - 1); ok = True
+                for v in losers: aim_[v.name] = v.result; v.result = None
+                for v in losers:
+                    log(f'Deep search: {v.name} without the runes {u.name} would take')
+                    nv = dig(v, others(v, 'runes'), others(v, 'arts'), None)
+                    if nv is None or (nv.get('relaxed') or frozenset()) - (saved[v.name].get('relaxed') or frozenset()): ok = False; break
+                    v.result = nv; ch = nv['score'] / saved[v.name]['score'] - 1; total += v.priority * ch
+                    # a monster built for speed keeps its speed: 1% of it is worth more to a team than 1% of a teammate's score
+                    if ch < -loss_ * u.priority / v.priority or (v.goal == 'speed' and nv['spd'] < saved[v.name]['spd']): ok = False; break
+                if ok and total > gain_:
+                    notes.append(f"Deep search: {u.name} took runes or artifacts from {', '.join(v.name for v in losers) or 'the free pool'}: "
+                                 + '; '.join(f"{o.name} {(o.result['score'] / saved[o.name]['score'] - 1) * 100:+.1f}%" for o in [u] + losers) + f". Kept because the changes add up to {total * 100:+.1f}%.")
+                else:
+                    for o in [u] + losers: o.result = saved[o.name]
+        for u in free_:
+            own = u.result['deep'] = dict(u.result.get('deep') or dict(bound=None, tried=0)); own['gain'] = u.result['score'] / was_[u.name] - 1
+            if u.name in limit_:   # first pick, in shares of the build it ended with
+                top_, b_ = limit_[u.name][:2]; own['first_pick'] = max(0.0, top_ / u.result['score'] - 1); own['first_pick_limit'] = None if b_ is None else max(0.0, top_ * (1 + b_) / u.result['score'] - 1)
+            # a teammate has given runes back, or brings other aura sets, since this build was proven: only the first-pick limit still holds
+            seen_, ts_ = u.result.pop('deep_seen', (frozenset(), None))
+            if own.get('bound') is not None and (ts_ != ts_now(u) or seen_ - others(u, 'runes')):
+                same_ = u.name in limit_ and limit_[u.name][1] is not None and limit_[u.name][2:] == (gear_tag(u.result), ts_now(u))
+                own['bound'] = max(0.0, limit_[u.name][0] * (1 + limit_[u.name][1]) / u.result['score'] - 1) if same_ else None
+                if own['bound'] is not None and own['bound'] < 1e-9: own['bound'] = 0
+            own['auras'] = bool(any(aura_pairs(u.result)))
+            own['text'] = deep_text(u)
+        used_r.clear(); used_r.update(others(None, 'runes')); used_a.clear(); used_a.update(others(None, 'arts'))
+        for tsid in (19, 20, 21, 22, 23): team_sets[tsid] = 0
+        for u in units:
+            if u.result and u.result.get('runes'):
+                for tsid, n in zip((19, 20, 21, 22, 23), aura_pairs(u.result)): team_sets[tsid] += n
     # Aura sets from the FINAL builds (project rule: count aura sets from the final builds). Each unit was searched with only
     # the Fight / Determination / Enhance / Accuracy / Tolerance sets of the units built BEFORE it, so the first unit built
     # saw none (found 2026-12-21 on a Dragons team: its kill checks came out a few percent short). Every finished build is
@@ -4874,7 +5381,7 @@ def optimise_decks(team, acc, data, log=print):
         for k in reversed(range(len(out))):
             name, dt = out[k][0], out[k][1]
             log(f'Trade-back: checking {name}')
-            d1 = dict(dt); d1['exclude_runes'] = sorted(base_r); d1['exclude_artifacts'] = sorted(base_a); d1['trade_back'] = False   # candidates skip the in-deck pass: it is the slow part
+            d1 = dict(dt); d1['exclude_runes'] = sorted(base_r); d1['exclude_artifacts'] = sorted(base_a); d1['trade_back'] = False; d1['search'] = 'auto' if dt.get('search') == 'deep' else dt.get('search', 'auto')   # candidates skip the in-deck pass: it is the slow part
             try: ideal = optimise(d1, acc, data, log=quiet)
             except SystemExit: continue
             old = {u.name: u.result['score'] for u in out[k][2] if u.result}
@@ -4888,7 +5395,7 @@ def optimise_decks(team, acc, data, log=print):
             for j in victims:
                 cur = lambda i: new[i][2] if i in new else out[i][2]
                 oth_r = set().union(*[rids(cur(i)) for i in range(len(out)) if i != j]); oth_a = set().union(*[aids(cur(i)) for i in range(len(out)) if i != j])
-                dj = dict(out[j][1]); dj['exclude_runes'] = sorted(base_r | oth_r); dj['exclude_artifacts'] = sorted(base_a | oth_a); dj['trade_back'] = False
+                dj = dict(out[j][1]); dj['exclude_runes'] = sorted(base_r | oth_r); dj['exclude_artifacts'] = sorted(base_a | oth_a); dj['trade_back'] = False; dj['search'] = 'auto' if dj.get('search') == 'deep' else dj.get('search', 'auto')
                 try: rj = optimise(dj, acc, data, log=quiet)
                 except SystemExit: ok = False; break
                 oj = {u.name: u.result['score'] for u in out[j][2] if u.result}

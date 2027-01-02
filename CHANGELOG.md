@@ -39,6 +39,9 @@ Zealand time.
 - **Added:** continuous damage in planned kills: 5% of max HP per effect on each enemy turn, as often as it lands, at most 10
   effects. Shields soak it, Sath doubles it, and Groa's spread hits the rest of the wave outside boss battles.
   Blowing it up deals all the turns it has left. Final Abyss bosses and Trial of Ascension bosses are immune. ([#33])
+- **Added:** a deep search (`"search": "deep"`, or "Deep" under Search in the Team builder). After the normal search it looks for the
+  very best build of every monster, tries trades between teammates, and says how much better each build could still get. It
+  takes minutes per monster, so the normal search stays the default. ([#36])
 - **Changed:** artifact verdicts now count rolls in the lines a monster really wants. Efficiency, score and grade no longer decide,
   so many verdicts come out differently. New verdicts: surplus, and likely sell as a duplicate. ([#31])
 - **Changed:** the artifact numbers in the review settings are new. Your saved changes to the old ones are dropped. ([#31])
@@ -177,3 +180,4 @@ First public version. ([#1])
 [#33]: https://github.com/ZanReed/SW-Account-Manager/pull/33
 [#34]: https://github.com/ZanReed/SW-Account-Manager/pull/34
 [#35]: https://github.com/ZanReed/SW-Account-Manager/pull/35
+[#36]: https://github.com/ZanReed/SW-Account-Manager/pull/36

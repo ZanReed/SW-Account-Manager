@@ -314,6 +314,52 @@ for seed in range(6):
     worst = min(worst, float(sc) / best)
 check('beam + refine vs exhaustive search on 6 random boxes (worst ratio to the true best)', round(worst, 4), 1.0, 0.002)
 
+# deep search: on small boxes it must find the very best build, and a limit it states must hold (floors, speed limits, relics,
+# artifact lines, Intangible and wanted sets, Fight sets, and monsters that must win back their own reflect damage)
+import time as _time
+_log = dict(seen=0, proven=0, missed=[], wrong=[])
+def deep_case(tag, u, c, box, rng, lo=0, hi=10_000, L={}, rel=None):
+    mk = lambda r: T.make_fn(u, c, L, {'HP': 1500, 'ATK': 0, 'DEF': 100}, {}, set(), lo, hi, relic=r)
+    f = mk(rel); combos = [list(c_) for c_ in itertools.product(*[[r for r in box if r['slot'] == s] for s in range(1, 7)])]
+    sc = T.score_many(combos, f, [3]); best = float(sc.max())
+    if best < -1e17: return
+    start = combos[int(rng.choice(np.flatnonzero(sc > -1e17)))]   # from any legal build, not a good one
+    got = T.ExactRunes(u, f, mk(None), box, lambda r: True).solve(start, _time.time() + 60)
+    _log['seen'] += 1; _log['proven'] += got[2] == 0
+    if got[0] < best * (1 - 1e-9): _log['missed'].append((tag, got[0] / best, got[2]))
+    if abs(float(T.score_many([got[1]], f, [3])[0]) - got[0]) > 1e-9 * abs(best) or (got[2] is not None and best > got[0] * (1 + got[2]) * (1 + 1e-6)): _log['wrong'].append(tag)
+_cases = [dict(goal='damage', skill=3), dict(goal='bruiser', skill=3), dict(goal='speed'), dict(goal='tank'), dict(goal='bruiser', skill=3, floors={'CR': 40, 'ACC': 10}),
+          dict(goal='tank', min_sets={'Energy': 1}), dict(goal='bruiser', skill=3, two_sets=['Blade', 'Energy']), dict(goal='damage', skill=3, floors={'HP+': 6000})]
+_relics = [None, dict(main='atk', mainval=10, kind=('dmg', 'hp', ''), thr=5000, pct=2), dict(main='hp', mainval=10, kind=('atk', 'spd', ''), thr=30, pct=3)]
+for seed in range(16):
+    rng = np.random.default_rng(100 + seed); box = random_box(rng, 5); u = unit(abi, **_cases[seed % 8])
+    if seed % 4 == 1:   # its Fight sets also help the team
+        u.fight_w = 0.1
+        for r in box[::3]: r['set'] = 19
+    lo, hi = (0, 10_000) if seed < 8 else (u.m['spd'] + 20, u.m['spd'] + 70)
+    deep_case(seed, u, ctx(), box, rng, lo, hi, [{}, {219: 20, 221: 30}, {222: 20, 223: 20}][seed % 3], _relics[seed // 3 % 3])
+check('deep search vs every combination: enough boxes had a legal build', _log['seen'] >= 10, True)
+check('deep search vs every combination: proves most of them', _log['proven'] >= _log['seen'] * 0.8, True)
+# a "+" speed minimum only the fastest Swift build meets: Swift adds 26 on the card and 25 in combat under this lead and tower
+for seed in range(4, 15):
+    rng = np.random.default_rng(3000 + seed); box = random_box(rng, 4)
+    for r in box: r['set'] = int(rng.choice([3, 3, 3, 5, 4])); r['v'][T.SPD] = int(rng.integers(0, 8))
+    plus = max(sum(r['v'][T.SPD] for r in c_) + 26 * (sum(r['set'] == 3 for r in c_) >= 4) for c_ in itertools.product(*[[r for r in box if r['slot'] == s] for s in range(1, 7)]))
+    deep_case(f'swift {seed}', unit(abi, goal='damage', skill=3, speed={'min_plus': int(plus)}), ctx(lead=GALLEON_LEAD, tower=0.15), box, rng)
+# Julie has to be back at full HP after reflect damage, so a rune with less ATK can be the better one
+for seed in range(12):
+    rng = np.random.default_rng(9000 + seed); box = random_box(rng, 2)
+    for r in list(box):
+        weak = dict(r, id=r['id'] + 1000, v=r['v'].copy()); weak['v'][[T.ATK, T.ATKP, T.CR, T.CD]] = 0; box.append(weak)
+    u = unit(julie, goal='damage', skill=3)
+    tg = dict(defense=300, max_hp=float(rng.integers(8000, 40000)), reflect=60, element=None, def_break=False, hp=1.0, brand=False, buffed=False)
+    u.full_hp = dict(skill=3, steps=[(1, [(u.skill(3) if hasattr(u, 'skill') else None, tg, 0.60, 1)], False), (2, [], True)], heal=20.0, shield=0.0)
+    deep_case(f'full hp {seed}', u, ctx(), box, rng)
+check('deep search vs every combination: finds the best build', _log['missed'], [])
+check('deep search vs every combination: no false limit', _log['wrong'], [])
+_X = T.ExactRunes(unit(abi, goal='damage', skill=3), f := T.make_fn(unit(abi, goal='damage', skill=3), ctx(), {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(), 0, 10_000), f, [dict(r, set=98 if r['id'] == 1 else r['set']) for r in random_box(np.random.default_rng(1), 4)], lambda r: True)
+check('deep search: claims nothing when the box holds a set it does not know', _X.steady, False)
+
 # ------------------------------------------------------------------ 7. rune efficiency and rune score (efficiency doc examples)
 def rune(slot, main, level, subs, innate=(0, 0), set_id=13, cls=6, extra=5):
     return dict(rune_id=1, slot_no=slot, set_id=set_id, **{'class': cls}, extra=extra, upgrade_curr=level, pri_eff=[main, 0],
