@@ -25,6 +25,9 @@ Zealand time.
   in full and the other elements' don't count. ([#31])
 - **Added:** "Built to kill" an element for any monster (`"attack_element": "Wind"`), with a weight for monsters that also fight
   other elements (`"attack_weight": 50`). Planned kills keep their real enemy. ([#31])
+- **Added:** the number of spare artifacts to keep is a setting for each kind of line (damage dealt, damage taken, skill accuracy,
+  bomb and so on), and each element and type can keep more or fewer. The report shows how many each setting kept. Before, there
+  were two numbers for everything (`ARTS_MANY` and `ARTS_FEW`); they still work and set the new ones together. ([#32])
 - **Added:** the left (element) and right (type) artifact can each be picked for damage or bulk on their own, and the right one also
   for accuracy, weighed by how much it helps debuffs land. ([#31])
 - **Changed:** artifact verdicts now count rolls in the lines a monster really wants. Efficiency, score and grade no longer decide,
@@ -158,3 +161,4 @@ First public version. ([#1])
 [#29]: https://github.com/ZanReed/SW-Account-Manager/pull/29
 [#30]: https://github.com/ZanReed/SW-Account-Manager/pull/30
 [#31]: https://github.com/ZanReed/SW-Account-Manager/pull/31
+[#32]: https://github.com/ZanReed/SW-Account-Manager/pull/32

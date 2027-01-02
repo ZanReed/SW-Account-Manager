@@ -339,7 +339,8 @@ standard library.
    comparison with your standard. Swift and Vampire runes get a second look as damage runes. A locked rune is marked for a
    check, never as a plain sell.
 5. **Do the same for artifacts** (`Review.artifacts`). `Review.profile` works out which artifact lines each monster wants
-   from its stats and skills. Spare artifacts are then matched to the monsters they fit best.
+   from its stats and skills. Spare artifacts are then matched to the monsters they fit best. Of each line,
+   only the best few per element or type are kept: `spare_cap` adds the line's `SPARE_` setting to the one of the element or type.
 
 An example from the test account, a +15 Guard slot 2 DEF% rune with HP% 8+5, SPD 4, HP 1,044 and DEF 17:
 

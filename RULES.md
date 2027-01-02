@@ -200,6 +200,8 @@ and ACC, and enemies are allowed to move. For solo Rift Raid level 5 a safe star
 - The bar is the account's own quality in that line. Starting out, one or two rolls are worth keeping. Spares that are as good
   as what is worn but outclassed by better ones with the same line are marked as surplus.
 - Lines only a few monsters want (Bomb, co-op, many skill lines): keep only the best few per element or type.
+  The review keeps 2 per line there and 5 per widely wanted line. Each kind of line, element and type has its own number
+  (the `SPARE_` settings).
 - Key for many: damage dealt on and taken from an element, additional damage by SPD, HP and ATK on multi-hit skills, and CRIT
   DMG of the main attack skill on Attack types. ATK UP effect is key on the type side when the team brings the buff.
 - Skill Accuracy is key when one skill needs it. A monster that needs accuracy on every skill gets it from runes.
