@@ -32,7 +32,7 @@ from collections import Counter, defaultdict
 # ---------------------------------------------------------------- tunable rules
 # Every number the review judges by lives in SETTINGS, with today's rule as its default. Change them with
 # --set KEY=VALUE, --settings file.json or --preset name on the command line, or apply_settings({...}) from code.
-# Fields: key, default, level (1 = main, 2 = advanced), group, label, what it does, min, max, step, unit.
+# Fields: key, default, level (1 = main, 2 = advanced, 3 = artifact weights, 4 = artifact spares to keep), group, label, what it does, min, max, step, unit.
 # unit 'pct' = a share stored as 0-1 and shown as a percent.
 SETTINGS = [
     ('GOOD_SPARE_PCT', 0.50, 1, 'Where the lines sit', 'Good spare line', 'A spare at or above this point of the runes you use, slot by slot, is a good spare. 50% is your median.', 0.05, 0.95, 0.05, 'pct'),
@@ -84,12 +84,52 @@ SETTINGS = [
     ('AW_COOP_TEAM', 0.8, 3, 'Artifact weights', 'Co-op damage on a damage dealer saved in a deck with a team-up monster', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
     ('AW_GARBAGE', 0.1, 3, 'Artifact weights', 'Lines nobody wants (Life Drain, CRIT DMG taken, counter damage)', 'How much this artifact line counts when the review decides which artifact suits a monster. 1 = a line it really wants, 0 = ignored.', 0, 1, 0.05, 'weight'),
     ('KEY_LINE', 0.65, 3, 'Artifact weights', 'A line is a key line from this weight', 'Artifacts are kept or sold by their rolls in key lines only.', 0.1, 1, 0.05, 'weight'),
-    ('ARTS_MANY', 5, 2, 'Artifacts: who wants what', 'Spares to keep per widely wanted line', 'Per element or type and line (element damage, additional damage). Worse spares beyond this many are marked as duplicates.', 1, 30, 1, 'artifacts'),
-    ('ARTS_FEW', 2, 2, 'Artifacts: who wants what', 'Spares to keep per line only a few monsters want', 'Per element or type and line (bomb, co-op, skill lines and so on).', 1, 30, 1, 'artifacts'),
     ('KEY_SELL_ROLLS', 1, 2, 'Artifacts: who wants what', 'Sell under this many rolls in a key line', 'The lowest the sell line can go when the artifacts you use are weak. 1 = the top of a single roll.', 0, 4, 0.1, 'rolls'),
     ('KEY_REVIEW_ROLLS', 1.5, 2, 'Artifacts: who wants what', 'Likely sell under this many rolls in a key line', 'The lowest the likely sell line can go when the artifacts you use are weak.', 0, 4, 0.1, 'rolls'),
     ('ACC_SKILL_MIN', 15, 2, 'Artifacts: who wants what', 'Accuracy a monster builds before a skill accuracy line counts as key', 'A monster with less accuracy than this is taken not to need its debuffs.', 0, 85, 5, '% ACC'),
 ]
+# How many spare artifacts to keep. Lines are counted one by one within each element or type: "damage dealt" at 5 keeps the
+# best 5 Fire artifacts with damage on Wind, the best 5 Fire ones with damage on Water, and so on.
+# (setting, standard, name, what the lines are for, line ids)
+SPARE_LINES = [
+    ('SPARE_DEALT', 5, 'Damage dealt on an element', 'Damage dealers of every kind.', range(300, 305)),
+    ('SPARE_TAKEN', 5, 'Damage taken from an element', 'Tanks and bruisers.', range(305, 310)),
+    ('SPARE_ADDL', 5, 'Additional damage by SPD, HP or ATK', 'Monsters with skills that hit several times.', (218, 219, 221)),
+    ('SPARE_ADDL_DEF', 2, 'Additional damage by DEF', 'The few multi-hit monsters built on DEF.', (220,)),
+    ('SPARE_SKILL_CD', 2, 'CRIT DMG of one skill, or of the first attack', 'Damage dealers that live off one skill.', (400, 401, 402, 403, 410, 411)),
+    ('SPARE_ACCURACY', 2, 'Accuracy of one skill', 'Monsters with one debuff that has to land.', (407, 408, 409)),
+    ('SPARE_RECOVERY', 2, 'Recovery of one skill', 'Healers.', (404, 405, 406)),
+    ('SPARE_BUFFS', 2, 'ATK, DEF and SPD UP effect', 'Teams that bring the buff.', (204, 205, 206, 226)),
+    ('SPARE_ENEMY_HP', 2, 'CRIT DMG by enemy HP, or on a single target', 'Mostly single-hit nukers on the type side.', (222, 223, 224)),
+    ('SPARE_BOMB', 2, 'Bomb damage', 'Bombers.', (210,)),
+    ('SPARE_COOP', 2, 'Co-op and counterattack damage', 'Monsters that attack together.', (208, 209, 225)),
+    ('SPARE_OTHER', 2, 'Every other line', 'Lines that only count if you raise their weight.', ()),
+]
+SPARE_OF_LINE = {i: s[0] for s in SPARE_LINES for i in s[4]}
+# (setting, name, artifact type, element or type id)
+SPARE_SIDES = [(f'SPARE_{n.upper()}', f'{n} artifacts', 1, i) for n, i in (('Fire', 2), ('Water', 1), ('Wind', 3), ('Light', 4), ('Dark', 5))] + \
+              [('SPARE_ANY_ELEMENT', 'Intangible element artifacts', 1, 98)] + \
+              [(f'SPARE_{n.upper()}', f'{n} type artifacts', 2, i) for n, i in (('Attack', 1), ('Defense', 2), ('HP', 3), ('Support', 4))] + \
+              [('SPARE_ANY_TYPE', 'Intangible type artifacts', 2, 98)]
+SPARE_OF_SIDE = {(s[2], s[3]): s[0] for s in SPARE_SIDES}
+SETTINGS += [(k, n, 4, 'Spares to keep per line', name, who, 0, 30, 1, 'per line')
+             for k, n, name, who, _ in SPARE_LINES]
+SETTINGS += [(k, 0, 4, 'More or fewer on the left side (element)' if t == 1 else 'More or fewer on the right side (type)', name,
+              '-2 keeps two fewer per line.', -10, 10, 1, 'per line')
+             for k, name, t, _ in SPARE_SIDES]
+# settings of older versions that covered several of today's: {old: today's}. A setting given by its own name wins.
+OLD_SETTINGS = {'ARTS_MANY': ['SPARE_DEALT', 'SPARE_TAKEN', 'SPARE_ADDL'],
+                'ARTS_FEW': [s[0] for s in SPARE_LINES if s[0] not in ('SPARE_DEALT', 'SPARE_TAKEN', 'SPARE_ADDL')]}
+LEVELS = {1: 'main', 2: 'advanced', 3: 'artifact weights', 4: 'artifact spares'}
+
+
+def spare_cap(typ, side, line):
+    """How many spares to keep of one line, on artifacts of this type (1 element, 2 type) and element or type id."""
+    g = globals()
+    n = g[SPARE_OF_LINE.get(line, 'SPARE_OTHER')]
+    return max(0, int(n + g.get(SPARE_OF_SIDE.get((typ, side)), 0))) if n else 0
+
+
 SETTING_KEYS = {s[0]: s for s in SETTINGS}
 for _s in SETTINGS:
     globals()[_s[0]] = _s[1]
@@ -112,7 +152,11 @@ def apply_settings(values=None, preset=None):
     if preset:
         if preset not in PRESETS: raise ValueError(f'unknown preset {preset!r}; choose from ' + ', '.join(PRESETS))
         new.update(PRESETS[preset])
-    for k, v in (values or {}).items():
+    values = dict(values or {})
+    for old, keys in OLD_SETTINGS.items():
+        if old in values:
+            v = values.pop(old); values = {**{k: v for k in keys}, **values}
+    for k, v in values.items():
         s = SETTING_KEYS.get(k)
         if not s: raise ValueError(f'unknown setting {k!r}')
         try: v = float(v)
@@ -128,10 +172,16 @@ def apply_settings(values=None, preset=None):
     return dict(CHANGED)
 
 
+def setting_name(k):
+    """A setting's name in a sentence. The spares settings are only clear together with their group."""
+    s = SETTING_KEYS[k]
+    return f'{s[3]}: {s[4]}' if s[2] == 4 else s[4]
+
+
 def settings_schema():
     """The settings as plain data for a form: [{key, default, level, group, label, help, min, max, step, unit}], plus presets."""
     f = ('key', 'default', 'level', 'group', 'label', 'help', 'min', 'max', 'step', 'unit')
-    return {'settings': [dict(zip(f, s)) for s in SETTINGS], 'presets': PRESETS}
+    return {'settings': [dict(zip(f, s)) for s in SETTINGS], 'presets': PRESETS, 'old': OLD_SETTINGS}
 
 
 def pct_name(p):
@@ -239,7 +289,7 @@ def main():
     ap.add_argument('--list-settings', action='store_true', help='print every adjustable number with its default and range, then stop')
     if '--list-settings' in sys.argv:
         for s in SETTINGS:
-            print(f"{s[0]:22} default {s[1]:<6g} range {s[6]:g} to {s[7]:g}  [{'main' if s[2] == 1 else 'advanced'}: {s[3]}] {s[4]}. {s[5]}")
+            print(f"{s[0]:22} default {s[1]:<6g} range {s[6]:g} to {s[7]:g}  [{LEVELS[s[2]]}: {s[3]}] {s[4]}. {s[5]}")
         print('\nPresets: ' + '; '.join(f"{k}: {v or 'the defaults'}" for k, v in PRESETS.items())); return
     a = ap.parse_args()
     vals = json.load(open(a.settings, encoding='utf-8')) if a.settings else {}
@@ -1043,7 +1093,7 @@ class Review:
                 rank[key(a), a['attribute'] if a['type'] == 1 else a['unit_style'], i].append((r, a['fit'], a['rid']))
         room = {}
         for (k, e, i), xs in rank.items():
-            cap = int(ARTS_MANY if i in self.MANY_LINES else ARTS_FEW)
+            cap = spare_cap(1 if k == 'Attribute' else 2, e, i)
             for n, (r, _, rid) in enumerate(sorted(xs, reverse=True)):
                 room[rid] = room.get(rid, False) or n < cap
         for a in spares:
@@ -1079,6 +1129,16 @@ class Review:
                 why.append('locked in game; locks can be out of date')
             a['verdict'], a['why'] = v, '; '.join(why)
         self.spares = spares
+        # what each spares setting kept and dropped, by the line each artifact is best at (artifacts sold or flagged for
+        # other reasons are left out: the settings don't change those)
+        kept = defaultdict(Counter)
+        for a in spares:
+            v = 'extra' if a['verdict'].startswith('SURPLUS') else 'dup' if a['verdict'].startswith('LIKELY SELL (duplicate)') else 'keep' if a['verdict'].startswith(('GOOD SPARE', 'KEEP', 'UPGRADE')) else None
+            if v and a['keyline'] is not None:
+                for s in (SPARE_OF_LINE.get(a['keyline'], 'SPARE_OTHER'), SPARE_OF_SIDE.get((a['type'], a['attribute'] if a['type'] == 1 else a['unit_style']))):
+                    kept[s][v] += 1
+        self.spare_counts = [(s[0], s[2] if s in SPARE_LINES else s[1], globals()[s[0]], s in SPARE_LINES, kept[s[0]]['keep'], kept[s[0]]['extra'], kept[s[0]]['dup'])
+                             for s in SPARE_LINES + SPARE_SIDES]
 
     def art_where(self, a):
         if a['rid'] in self.art_stale:
@@ -1191,7 +1251,7 @@ class Review:
              f"Account level {wi.get('wizard_level', '?')}, {len(self.units)} monsters ({n6} 6* level 40), {len(R)} runes, "
              f"{len(self.ARTS)} artifacts. Monster data: {'loaded' if self.MON else 'NOT FOUND (names shown as ids, artifact weights from builds only)'}.", '',
              *[f'- {x}' for x in getattr(self, 'data_note', [])], '',
-             *(['## Settings changed from the defaults', '', *[f"- {SETTING_KEYS[k][4]}: {(str(round(v * 100)) + '%') if SETTING_KEYS[k][9] == 'pct' else format(v, 'g')} (default {(str(round(SETTING_KEYS[k][1] * 100)) + '%') if SETTING_KEYS[k][9] == 'pct' else format(SETTING_KEYS[k][1], 'g')})" for k, v in CHANGED.items()], ''] if CHANGED else []),
+             *(['## Settings changed from the defaults', '', *[f"- {setting_name(k)}: {(str(round(v * 100)) + '%') if SETTING_KEYS[k][9] == 'pct' else format(v, 'g')} (default {(str(round(SETTING_KEYS[k][1] * 100)) + '%') if SETTING_KEYS[k][9] == 'pct' else format(SETTING_KEYS[k][1], 'g')})" for k, v in CHANGED.items()], ''] if CHANGED else []),
              '## In use', '',
              f"- {len(self.used)} runes in {sum(len(v) for v in self.builds.values())} saved builds on {len(self.builds)} monsters "
              f"(decks, arena and siege defense, RTA, favorited World Arena units). {self.partial} saved builds were left out because they don't reach 6 runes.",
@@ -1263,6 +1323,9 @@ class Review:
               f"In-use artifact score {pct_name(GOOD_SPARE_PCT)}: attribute {self.AS['Attribute'][GOOD_SPARE_PCT]}, type {self.AS['Type'][GOOD_SPARE_PCT]}. "
               f"In-use fit {pct_name(GOOD_SPARE_PCT)}: attribute {self.AP['Attribute'][GOOD_SPARE_PCT]:.0f}%, type {self.AP['Type'][GOOD_SPARE_PCT]:.0f}%.", '',
               'Spare artifacts: ' + ', '.join(f'{v} {n}' for v, n in avc.most_common()) + '.', '',
+              'Spares per setting (an artifact counts at its best line; change the numbers with the SPARE_ settings):', '',
+              '| artifacts | keep per line | kept | surplus | likely sell as duplicate |', '|---|---|---|---|---|',
+              *[f"| {n} | {v if line else format(v, '+g') if v else 'same'} | {k} | {x} | {d} |" for _, n, v, line, k, x, d in self.spare_counts if k or x or d], '',
               f"{len(self.UP)} upgrade swaps for {len({u[1] for u in self.UP})} monsters. Biggest:", '']
         for g, uid, cr, sr, cs in self.UP[:8]:
             L.append(f"- {self.PROF[uid]['name']}: +{g:.0f} points ({self.ldesc(self.ARTS[cr])} -> {self.ldesc(self.ARTS[sr])})")

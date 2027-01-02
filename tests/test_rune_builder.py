@@ -380,6 +380,23 @@ check('artifacts: a green one with a roll in co-op damage beats a Legend with no
 check('artifacts: damage on Wind counts more than damage on Water on a fire artifact', _ka.keyrolls(_art(3, 1, 100, 4, (302, 15), elem=2), _P['Perna'])[0] > _ka.keyrolls(_art(4, 1, 100, 4, (301, 15), elem=2), _P['Perna'])[0], True)
 _lw = lambda m_, v_: _ka.pscore(_art(5, 1, m_, 4, (301, v_), elem=3), _P['Lushen'])
 check('artifacts: on Lushen, ATK main with 10% on Water sits between HP main with 12% and 13%', _lw(100, 12) <= _lw(101, 10) <= _lw(100, 13), True)
+# how many spares to keep is a setting per kind of line, element and type
+def _kept(**vals):
+    """Six equal fire artifacts and six wind ones with damage on an element, all spare: how many of each are not extra."""
+    R.apply_settings({'UPGRADE_MIN_GAIN': 60, **vals})   # no swaps: a suggested upgrade is always kept
+    r_ = R.Review({'unit_list': list(_ku.values()), 'runes': [], 'deck_list': [dict(deck_type=1, equip=[dict(unit_id=u_['unit_id'], rune_id_list=[], artifact_id_list=[u_['artifacts'][0]['rid']]) for u_ in _ku.values()])],
+                   'artifacts': [_art(3000 + 100 * e_ + i_, 1, 100, 4, (l_, 12 + i_ / 10), (215, 8), elem=e_) for e_, l_ in ((2, 302), (3, 301)) for i_ in range(6)]}, _MD)
+    r_.runes(); r_.artifacts(); R.apply_settings()
+    return tuple(sum(1 for a_ in r_.spares if a_['attribute'] == e_ and not a_['verdict'].startswith(('SURPLUS', 'LIKELY SELL (dup'))) for e_ in (2, 3))
+check('spares: 5 per element and line as standard', _kept(), (5, 5))
+check('spares: the number of one kind of line', _kept(SPARE_DEALT=3), (3, 3))
+check('spares: another kind of line changes nothing here', _kept(SPARE_BOMB=0), (5, 5))
+check('spares: fewer for one element only', _kept(SPARE_DEALT=3, SPARE_FIRE=-2), (1, 3))
+check('spares: the two old numbers still set the new ones, and a new one wins over them', (_kept(ARTS_MANY=2), _kept(SPARE_DEALT=4, ARTS_MANY=2)), ((2, 2), (4, 4)))
+R.apply_settings({'SPARE_BOMB': 0, 'SPARE_ATTACK': 3, 'SPARE_SUPPORT': -4})
+check('spares: 0 stays 0, a type adds to the line, and it never goes under 0', (R.spare_cap(2, 1, 210), R.spare_cap(2, 1, 408), R.spare_cap(2, 4, 408), R.spare_cap(1, 1, 300)), (0, 5, 0, 5))
+R.apply_settings()
+check('spares: every artifact line belongs to a setting or to "every other line"', all(k_ in R.SETTING_KEYS for k_ in list(R.SPARE_OF_LINE.values()) + list(R.SPARE_OF_SIDE.values())) and set(R.SPARE_OF_LINE) <= set(R.Review.LINES), True)
 _g = {x_['slot']: x_['gem'] for x_ in _ac.R if _ac.user.get(x_['id']) == 1}
 check('slow nuker: flat ATK advice on slots that can roll it, none on slots 1 and 3', ('into flat ATK' in _g[2], 'flat ATK' in _g[1], 'flat ATK' in _g[3]), (True, False, False))
 check('no-crit teams: crit lines are the dead ones', all('CR' in x_['gem'] or 'CD' in x_['gem'] for x_ in _ac.R if _ac.user.get(x_['id']) == 3), True)

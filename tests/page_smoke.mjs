@@ -145,6 +145,14 @@ const arts = await page.evaluate(() => { const keep = JSON.stringify(state); Obj
   Object.assign(state, JSON.parse(keep)); render(); return { t, seen, txt: /Damage first: when/.test(txt) && /Built to face Fire/.test(txt), gone, sp }; });
 check('page: artifact choices reach the team file', arts.seen && arts.txt && arts.t.damage_first === true && arts.t.vs_element === 'Fire' && arts.t.attack_element === 'Wind' && arts.t.attack_weight === 50 && arts.t.left_artifact === 'bulk' && arts.t.right_artifact === 'accuracy', JSON.stringify(arts.t));
 check('page: damage first is for tanks and bruisers, the sides for everyone', arts.gone && !arts.sp.damage_first && arts.sp.right_artifact === 'accuracy', JSON.stringify(arts.sp));
+// artifact spares: a number per kind of line, element and type, and numbers saved by an older version carry over
+const spares = await page.evaluate(() => { const fields = document.querySelectorAll('#rsparebox .rs').length; const set = (k, v) => { const e = document.getElementById('rs-' + k); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); };
+  set('SPARE_BOMB', '4'); set('SPARE_WATER', '-2'); const got = reviewSettings(), sum = document.getElementById('rsparesum').textContent;
+  localStorage.setItem('sw-review-settings-v1', JSON.stringify({ preset: 'standard', vals: { ARTS_MANY: 7 } })); return { fields, got, sum }; });
+check('page: every spares setting has a field and reaches the review', spares.fields === 23 && spares.got.SPARE_BOMB === 4 && spares.got.SPARE_WATER === -2 && /2 changed/.test(spares.sum), JSON.stringify(spares));
+await page.reload(); await page.waitForFunction(() => document.querySelectorAll('.unit').length === 3, null, { timeout: 30000 });
+const old = await page.evaluate(() => reviewSettings());
+check('page: the old spares number carries over', JSON.stringify(old) === '{"SPARE_DEALT":7,"SPARE_TAKEN":7,"SPARE_ADDL":7}', JSON.stringify(old));
 check('page: no page errors', errors.length === 0, errors.join(' | ').slice(0, 300));
 
 await browser.close(); server.close();

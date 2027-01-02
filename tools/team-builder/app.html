@@ -239,7 +239,8 @@ main{padding-bottom:110px}
 <p>Gives every rune a verdict (sell, likely sell, keep, good spare) judged against the runes your account uses, ranks gems and grinds, and reviews artifacts. It takes a few seconds.</p>
 <div class="grp"><span>How strict should the review be?</span><div class="seg" id="rpreset" role="group" aria-label="Review strictness" style="grid-template-columns:repeat(3,1fr)"></div><span class="mut" id="rpresethelp"></span></div>
 <details id="rmain"><summary id="rmainsum">Main settings</summary><div id="rmainbox"></div></details>
-<details id="radv"><summary id="radvsum">Advanced: every number</summary><div id="radvbox"></div></details>
+<details id="rspare"><summary id="rsparesum">Artifact spares to keep</summary><p class="mut">An artifact you don't wear counts as a spare. The review keeps your best few for each line and marks the rest as surplus or duplicates. Spares it suggests as an upgrade are always kept, and count towards the number. Set the number for each kind of line. It counts per line, for each element or type on its own, and 0 keeps none. Then add or take away for an element or type. The report's Artifacts page shows how many each setting kept.</p><div id="rsparebox"></div></details>
+<details id="radv"><summary id="radvsum">Advanced: other numbers</summary><div id="radvbox"></div></details>
 <details id="rart"><summary id="rartsum">Artifact weights</summary><div id="rartbox"></div></details>
 <div class="row"><span class="mut" id="rchanged" role="status"></span><button type="button" class="ghost" id="rreset" hidden>Back to the standard rules</button></div>
 <p class="err" id="rerr" role="alert" hidden></p>
@@ -709,7 +710,8 @@ function drawOptSettings() {
   const n = Object.keys(optSettings()).length; $('osetsum').textContent = `Optimizer numbers (${OPTSET.settings.length}${n ? ', ' + n + ' changed' : ''})`;
 }
 const RS_KEY = 'sw-review-settings-v1';
-let rset = (() => { try { const s = JSON.parse(localStorage.getItem(RS_KEY)); if (s && s.vals) for (const k of Object.keys(s.vals)) if (!(REVSET.settings || []).some(x => x.key === k)) delete s.vals[k];   // numbers an older version had
+let rset = (() => { try { const s = JSON.parse(localStorage.getItem(RS_KEY)); if (s && s.vals) for (const [o, ks] of Object.entries(REVSET.old || {})) if (o in s.vals) for (const k of ks) if (!(k in s.vals)) s.vals[k] = s.vals[o];   // one older number that is several today
+  if (s && s.vals) for (const k of Object.keys(s.vals)) if (!(REVSET.settings || []).some(x => x.key === k)) delete s.vals[k];   // numbers an older version had
   if (s && s.vals) return { preset: REVSET.presets && REVSET.presets[s.preset] ? s.preset : 'standard', vals: s.vals }; } catch (e) {} return { preset: 'standard', vals: {} }; })();
 const RS_PRESETS = [['lenient', 'Lenient', 'Keeps more: lower lines and less speed needed. A starting point for a newer account.'], ['standard', 'Standard', 'The rules as written: good spare at your median, likely sell under your bottom 10%.'], ['strict', 'Strict', 'Sells more: higher lines and more speed needed. A starting point for an endgame account.']];
 const rsDef = s => s.default, rsBase = s => { const p = (REVSET.presets || {})[rset.preset] || {}; return s.key in p ? p[s.key] : s.default; };
@@ -736,7 +738,7 @@ function drawReviewSettings(focusKey) {
   try { localStorage.setItem(RS_KEY, JSON.stringify(rset)); } catch (e) {}
   $('rpreset').replaceChildren(...RS_PRESETS.map(([k, txt]) => el('button', { type: 'button', 'aria-pressed': String(rset.preset === k), text: txt, on: { click: () => { rset.preset = k; for (const p of Object.values(REVSET.presets)) for (const key of Object.keys(p)) delete rset.vals[key]; drawReviewSettings(); } } })));
   $('rpresethelp').textContent = RS_PRESETS.find(p => p[0] === rset.preset)[2] + (rset.preset === 'standard' ? '' : ' These shifts are suggestions, not rules from the guides.');
-  for (const [lvl, box, sum, title] of [[1, 'rmainbox', 'rmainsum', 'Main settings'], [2, 'radvbox', 'radvsum', 'Advanced: every number'], [3, 'rartbox', 'rartsum', 'Artifact weights: which lines suit which monster']]) {
+  for (const [lvl, box, sum, title] of [[1, 'rmainbox', 'rmainsum', 'Main settings'], [4, 'rsparebox', 'rsparesum', 'Artifact spares to keep'], [2, 'radvbox', 'radvsum', 'Advanced: other numbers'], [3, 'rartbox', 'rartsum', 'Artifact weights: which lines suit which monster']]) {
     const list = REVSET.settings.filter(s => s.level === lvl), b = $(box); b.replaceChildren(); let g = '';
     for (const s of list) { if (s.group !== g) { g = s.group; b.append(el('p', { class: 'rsg', text: g })); } b.append(rsField(s)); }
     const n = list.filter(s => rsVal(s) !== s.default).length; $(sum).textContent = `${title} (${list.length}${n ? ', ' + n + ' changed' : ''})`;
