@@ -18,6 +18,20 @@ Zealand time.
   ([#25])
 - **Added:** for a boss kill with nobody named, the report also says how often the boss dies in time when monsters pick skills
   at random, as they do on auto. The kill chance itself doesn't change. ([#29])
+- **Added:** a [kit folder](kit/README.md) with the full kit as a zip and the guide to artifact lines. ([#31])
+- **Added:** "Damage first" for tanks and bruisers (`"damage_first": true`): when damage and bulk compete, damage wins. For
+  monsters such as Tarnisha, where extra damage is worth more than a little more bulk. ([#31])
+- **Added:** "Built to face" an element for tanks and bruisers (`"vs_element": "Fire"`). Artifact lines against that element count
+  in full and the other elements' don't count. ([#31])
+- **Added:** "Built to kill" an element for any monster (`"attack_element": "Wind"`), with a weight for monsters that also fight
+  other elements (`"attack_weight": 50`). Planned kills keep their real enemy. ([#31])
+- **Added:** the left (element) and right (type) artifact can each be picked for damage or bulk on their own, and the right one also
+  for accuracy, weighed by how much it helps debuffs land. ([#31])
+- **Changed:** artifact verdicts now count rolls in the lines a monster really wants. Efficiency, score and grade no longer decide,
+  so many verdicts come out differently. New verdicts: surplus, and likely sell as a duplicate. ([#31])
+- **Changed:** the artifact numbers in the review settings are new. Your saved changes to the old ones are dropped. ([#31])
+- **Changed:** builds for additional damage now count how many times each skill hits, so single-hit monsters get less out of those
+  lines and may pick other damage instead. ([#31])
 - **Changed:** in teams with planned kills, tanks and speed supports keep the gear from most of their saved decks, unless a
   swap makes a kill more likely. You can turn this off for the team or for one monster. ([#25])
 - **Changed:** teams with planned kills get a quick search first, then a wider one only for the monsters whose kill misses.
@@ -143,3 +157,4 @@ First public version. ([#1])
 [#28]: https://github.com/ZanReed/SW-Account-Manager/pull/28
 [#29]: https://github.com/ZanReed/SW-Account-Manager/pull/29
 [#30]: https://github.com/ZanReed/SW-Account-Manager/pull/30
+[#31]: https://github.com/ZanReed/SW-Account-Manager/pull/31

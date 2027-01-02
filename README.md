@@ -4,6 +4,8 @@ Summoners War rune and team optimizer: reviews your rune box from a SWEX export,
 
 Not affiliated with or endorsed by Com2uS. Summoners War is a trademark of Com2uS.
 
+**Just want to use it?** Start with the [kit page](kit/README.md): the Team builder, the full kit as a zip, and the artifact guide.
+
 ## What's here
 
 | Path | What it does |

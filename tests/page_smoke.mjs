@@ -138,6 +138,13 @@ const sl = await page.evaluate(() => [...document.querySelectorAll('#steps artic
 check('page: change list names every piece', sl.length === fb.length && sl.every((n, i) => n === fb[i].want), JSON.stringify(sl));
 
 check('page: report has the Sonia-proof note', report.includes('Sonia-proof'), report.slice(0, 200));
+// artifact choices for a tank reach the team file, and the page explains the ones that are on
+const arts = await page.evaluate(() => { const keep = JSON.stringify(state); Object.assign(state.units[2], { goal: 'tank', locked: false, style: '', dmgFirst: true, vsElem: 'Fire', atkElem: 'Wind', atkW: '50', leftArt: 'bulk', rightArt: 'accuracy' }); render();
+  const t = teamFile().units[2], seen = ['dfirst', 'vs', 'atkel', 'atkw', 'left', 'right'].every(x => document.getElementById('u2-' + x)), txt = document.querySelectorAll('.unit')[2].textContent;
+  state.units[2].goal = 'speed'; render(); const sp = teamFile().units[2], gone = !document.getElementById('u2-dfirst') && !!document.getElementById('u2-right');
+  Object.assign(state, JSON.parse(keep)); render(); return { t, seen, txt: /Damage first: when/.test(txt) && /Built to face Fire/.test(txt), gone, sp }; });
+check('page: artifact choices reach the team file', arts.seen && arts.txt && arts.t.damage_first === true && arts.t.vs_element === 'Fire' && arts.t.attack_element === 'Wind' && arts.t.attack_weight === 50 && arts.t.left_artifact === 'bulk' && arts.t.right_artifact === 'accuracy', JSON.stringify(arts.t));
+check('page: damage first is for tanks and bruisers, the sides for everyone', arts.gone && !arts.sp.damage_first && arts.sp.right_artifact === 'accuracy', JSON.stringify(arts.sp));
 check('page: no page errors', errors.length === 0, errors.join(' | ').slice(0, 300));
 
 await browser.close(); server.close();
