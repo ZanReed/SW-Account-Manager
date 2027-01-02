@@ -180,3 +180,4 @@ First public version. ([#1])
 [#33]: https://github.com/ZanReed/SW-Account-Manager/pull/33
 [#34]: https://github.com/ZanReed/SW-Account-Manager/pull/34
 [#35]: https://github.com/ZanReed/SW-Account-Manager/pull/35
+[#36]: https://github.com/ZanReed/SW-Account-Manager/pull/36
