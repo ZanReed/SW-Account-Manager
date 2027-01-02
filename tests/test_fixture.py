@@ -245,6 +245,14 @@ check('Soul Barrier: one barrier for the whole team', br_(1)['expected'] < br_(1
       str((hits_, br_(3)['expected'] / br_(3, 0)['expected'])))
 check('Soul Barrier: it does not zero the build score', one_(bu_, target=bk_['target'])[0][0].result['score'] > 1000)
 
+# bombs and continuous damage in a whole build (2027-01-02): Taurus plants, Hemos leaves continuous damage, the enemy moves in between
+mid_ = lambda n_, a_: next(k_ for k_, m_ in DATA.items() if m_['name'] == n_ and m_['awaken'] == a_)
+bt_ = [{"name": "Taurus", "unit_master_id": mid_('Taurus', 1), "goal": "damage"}, {"name": "Hemos", "awaken": 2, "unit_master_id": mid_('Hemos', 2), "goal": "bruiser"}]
+bo_ = one_(bt_, kill_checks=[{"name": "golem", "target": {"def": 1200, "max_hp": 60000, "element": "Water", "res": 15}, "attackers": [{"unit": "Hemos", "skill": 2}, {"unit": "Taurus", "skill": 2, "enemy_turns": 2}]}])
+bk1_ = bo_[1].kill_results[0][0]; tau_ = bo_[0][0].result
+check('bombs and continuous damage reach the kill check and the report', bk1_.get('error') is None and bk1_['bombs'][0]['off'] and bk1_['dots']['ticks'] == 2 and any('bomb of Taurus S2 deals' in n_ for n_ in bo_[3]), str(bk1_))
+check('a bomber is scored on its bomb', abs(tau_['score'] / (bk1_['bombs'][0]['damage']) - 1) < 1e-6, str((tau_['score'], bk1_['bombs'][0]['damage'])))
+
 ak_ = [{"name": "Wave 1 golem", "wave": 1, "target": {"def": 800, "max_hp": 9000, "element": None, "boss": False}}, {"name": "Wave 2 boss", "wave": 2, "target": {"def": 1500, "max_hp": 110000, "element": None, "boss": True}}]
 ts_ = {"enemies": [{"name": "golem", "spd": 90}], "waves": [{"name": "Wave 1", "enemies": [{"name": "golem", "spd": 90}]}, {"name": "Wave 2", "enemies": [{"name": "boss", "spd": 100}]}]}
 au_, ac_, _, an_ = one_([{"name": "Julie", "goal": "damage"}, {"name": "Galleon", "goal": "bruiser"}], kill_checks=ak_, turn_sim=ts_)

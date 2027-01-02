@@ -66,7 +66,10 @@ ROUND(((HP% + ATK% + DEF% + ACC% + RES%) / 40 + (SPD + CR) / 30 + CD / 35
   monster screen shows it). A CD slot 4 can work too.
 - Damage over time teams with Haegang, and Lamiella with Amber, want no bonus crit rate. CR and CD count as zero on monsters
   that only play in those teams.
-- Bombs can't crit: CR and CD do nothing for bomb damage. There are no crushing hits.
+- Bombs scale off the planter's ATK. They can't crit or glance and ignore DEF and the elemental matchup, so CR and CD do nothing
+  for bomb damage. There are no crushing hits.
+- Continuous damage takes 5% of the target's max HP per effect at the start of each of its turns. Shields soak it, Sath doubles
+  it, and Groa passes half of it on to every other enemy (not in boss battles).
 - Stat-granting passives and HP-scaling skills use the unit's base stats, not its runed totals.
 - In RTA, DEF counts at 38.5% when scoring bulk (a DEF% roll is worth about 0.9 of an HP% roll). Units whose skills
   scale on DEF keep full DEF value.
