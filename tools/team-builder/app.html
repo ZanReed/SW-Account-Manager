@@ -312,7 +312,7 @@ function applyPreset(u, id) {
   const all = u.mid && DATA[String(u.mid)] ? DATA[String(u.mid)].skills : [], sk = all.filter(s => !s.passive), dmg = sk.filter(s => s.mult), txt = dmg.map(s => s.mult).join(' ');
   const main = /\{ATK\}/.test(txt) ? 'ATK%' : /MAX HP/.test(txt) ? 'HP%' : /\{DEF\}/.test(txt) ? 'DEF%' : 'ATK%';
   const bulk = ['HP%', 'DEF%'];
-  Object.assign(u, { preset: id, four: [], two: [], floors: {}, accSkill: '', crit: 'auto', artDmg: false, dmgFirst: false, vsElem: '', leftArt: '', rightArt: '', skill: '', presetNote: '', style: '', styleT: {}, styleS: '' });
+  Object.assign(u, { preset: id, four: [], two: [], floors: {}, accSkill: '', crit: 'auto', artDmg: false, dmgFirst: false, vsElem: '', atkElem: '', atkW: '', leftArt: '', rightArt: '', skill: '', presetNote: '', style: '', styleT: {}, styleS: '' });
   if (id === 'speed') Object.assign(u, { goal: 'speed', four: ['Swift', 'Violent'], mains: { 2: ['SPD'], 4: [], 6: [] }, presetNote: 'As fast as possible on Swift or Violent with a speed slot 2, then as bulky as possible.' });
   if (id === 'nuker') { const ac = alwaysCrits(u.mid), cr = state.content === 'rta' ? 100 : 85;
     Object.assign(u, { goal: dmg.length ? 'damage' : 'bruiser', style: 'slow_nuker', styleT: { CR: ac ? 0 : cr, CD: 0 }, styleS: hardIdeal() ? 'must' : 'firm', mains: { 2: [main], 4: ['CD', 'CR'], 6: [main] }, presetNote: ac ? 'Most damage from its strongest skill. No crit rate target, because it has a skill that always crits.' : `Most damage from its strongest skill, aiming for ${cr}% crit rate as the ideal (100 in RTA, 85 elsewhere, which is a sure crit with element advantage). ` + (hardIdeal() ? ' In PvE, Temple of Chaos, siege offense, arena and World Guild Battle offense it is a must (strength Must), so the team works every time.' : ' It is a soft target: type a minimum under stat floors, or set Strength to Must, to make it a must.') }); }
@@ -411,6 +411,7 @@ function unitSpec(u, view) {
     if (u.artDmg && (u.goal === 'tank' || u.goal === 'bruiser')) s.artifact_damage = true;
     if (u.dmgFirst && !u.locked && (u.goal === 'tank' || u.goal === 'bruiser')) s.damage_first = true;
     if (u.vsElem && !u.locked && (u.goal === 'tank' || u.goal === 'bruiser')) s.vs_element = u.vsElem;
+    if (u.atkElem && !u.locked) { s.attack_element = u.atkElem; if (u.atkW) s.attack_weight = +u.atkW; }
     if (u.leftArt && !u.locked) s.left_artifact = u.leftArt;
     if (u.rightArt && !u.locked) s.right_artifact = u.rightArt;
     if (u.crit === 'skills') s.crit = (u.critSkills || []).map(x => +String(x).slice(1)).sort(); else if (u.crit && u.crit !== 'auto') s.crit = u.crit;
@@ -487,7 +488,7 @@ function warnings() {
 const TEAMS_KEY = 'sw-team-builder-teams-v1';
 // standing calls: the settings a monster always gets, saved on this device and applied when the monster is added
 const CALLS_KEY = 'sw-standing-calls-v1';
-const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'dmgFirst', 'vsElem', 'leftArt', 'rightArt', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost', 'style', 'styleT', 'styleS', 'sonia', 'soniaAtk', 'gcDef', 'ownBuffs', 'enemyDebuffs', 'extraTurns', 'lv'];
+const CALL_FIELDS = ['goal', 'prio', 'artDmg', 'dmgFirst', 'vsElem', 'atkElem', 'atkW', 'leftArt', 'rightArt', 'crit', 'critSkills', 'minSet', 'minN', 'skill', 'four', 'two', 'mains', 'floors', 'accSkill', 'smin', 'smax', 'scale', 'boost', 'style', 'styleT', 'styleS', 'sonia', 'soniaAtk', 'gcDef', 'ownBuffs', 'enemyDebuffs', 'extraTurns', 'lv'];
 function calls() { try { return JSON.parse(localStorage.getItem(CALLS_KEY)) || {}; } catch (e) { return {}; } }
 function saveCalls(c) { try { localStorage.setItem(CALLS_KEY, JSON.stringify(c)); } catch (e) {} }
 const callKey = u => u.name + '|' + (u.element || '');
@@ -1255,6 +1256,7 @@ function ART_NOTES(u) {
   const t = [], tb = u.goal === 'tank' || u.goal === 'bruiser';
   if (tb && u.dmgFirst) t.push('Damage first: when damage and bulk compete, damage wins. For monsters whose extra damage is worth more to you than being a little tankier.');
   if (tb && u.vsElem) t.push(`Built to face ${u.vsElem}: artifact lines against ${u.vsElem} count in full, lines for other elements don't count.`);
+  if (u.atkElem) t.push(`Built to kill ${u.atkElem}: its damage is scored against ${u.atkElem}${u.atkW ? `, at ${u.atkW}% weight (the rest against an enemy with no element)` : ''}. A planned kill keeps its own enemy.` + (u.goal === 'speed' || (u.goal === 'tank' && !u.artDmg && !u.dmgFirst) ? ' This only matters if something here is picked for damage, such as an artifact below.' : ''));
   if (u.leftArt || u.rightArt) t.push('An artifact with its own choice is picked for that, and the other artifact and the runes still follow the goal.');
   if (u.rightArt === 'accuracy') t.push('Accuracy weighs landing its debuffs against what the artifact would add otherwise. It pays most when one skill needs it. Pick that skill under "Accuracy counts the artifact line of" below, or every debuff skill counts.');
   return t.length ? el('span', { class: 'mut', text: t.join(' ') }) : null;
@@ -1287,7 +1289,9 @@ function unitCard(u, i) {
       u.locked ? null : field('Priority', sel(k + 'prio', [['1', 'Normal'], ['2', 'High: picks runes first'], ['3', 'Highest: picks before High']], String(u.prio || 1), v => u.prio = +v)),
       u.goal === 'tank' || u.goal === 'bruiser' ? field('Artifacts', sel(k + 'art', [['', 'For the goal'], ['1', 'Added damage']], u.artDmg ? '1' : '', v => u.artDmg = v === '1')) : null,
       !u.locked && (u.goal === 'tank' || u.goal === 'bruiser') ? field('Damage or bulk', sel(k + 'dfirst', [['', 'For the goal'], ['1', 'Damage first']], u.dmgFirst ? '1' : '', v => u.dmgFirst = v === '1')) : null,
-      !u.locked && (u.goal === 'tank' || u.goal === 'bruiser') ? field('Built to face', sel(k + 'vs', [['', 'Any element'], ...['Fire', 'Water', 'Wind', 'Light', 'Dark'].map(x => [x, x])], u.vsElem || '', v => u.vsElem = v)) : null,
+      !u.locked && (u.goal === 'tank' || u.goal === 'bruiser') ? field('Built to face (survive)', sel(k + 'vs', [['', 'Any element'], ...['Fire', 'Water', 'Wind', 'Light', 'Dark'].map(x => [x, x])], u.vsElem || '', v => u.vsElem = v)) : null,
+      u.locked ? null : field('Built to kill', sel(k + 'atkel', [['', 'Any element'], ...['Fire', 'Water', 'Wind', 'Light', 'Dark'].map(x => [x, x])], u.atkElem || '', v => u.atkElem = v)),
+      u.locked || !u.atkElem ? null : field('How much it counts', sel(k + 'atkw', [['', 'Fully'], ['75', 'Mostly (75%)'], ['50', 'Half (50%)'], ['25', 'A little (25%)']], u.atkW || '', v => u.atkW = v)),
       u.goal === 'damage' || u.goal === 'bruiser' ? field('Critical hits', sel(k + 'crit', [['auto', 'Auto'], ['always', 'Always crits'], ['never', 'Doesn\'t crit'], ['skills', 'Some skills']], u.crit || 'auto', v => u.crit = v)) : null),
     u.locked ? null : el('div', { class: 'row' },
       field('Left artifact (element)', sel(k + 'left', [['', 'For the goal'], ['damage', 'Damage'], ['bulk', 'Bulk']], u.leftArt || '', v => u.leftArt = v)),

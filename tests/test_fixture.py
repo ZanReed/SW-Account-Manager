@@ -354,7 +354,7 @@ ac_, ra_ = sides_(right_artifact='accuracy'); lb_, _ = sides_(left_artifact='bul
 best_ = max((a_ for a_ in T.Account(D).arts if a_['type'] == 2 and a_['style'] in (ac_[2]['style'], 98)), key=acc_sum_)
 check('right artifact for accuracy: takes an accuracy line when the box has one', acc_sum_(ac_[2]) > 0 or acc_sum_(best_) == 0, str(ac_[2]['L']))
 check('right artifact for accuracy: both artifacts are there, one of each type', set(ac_) == {1, 2} and set(lb_) == {1, 2})
-for bad_ in ({'left_artifact': 'accuracy'}, {'right_artifact': 'speed'}, {'vs_element': 'Earth'}):
+for bad_ in ({'left_artifact': 'accuracy'}, {'right_artifact': 'speed'}, {'vs_element': 'Earth'}, {'attack_element': 'Earth'}, {'attack_weight': 120}):
     try: sides_(**bad_); ok_ = False
     except SystemExit: ok_ = True
     check(f'artifact choice: {bad_} is refused', ok_)

@@ -22,6 +22,8 @@ Zealand time.
   monsters such as Tarnisha, where extra damage is worth more than a little more bulk. ([#31])
 - **Added:** "Built to face" an element for tanks and bruisers (`"vs_element": "Fire"`). Artifact lines against that element count
   in full and the other elements' don't count. ([#31])
+- **Added:** "Built to kill" an element for any monster (`"attack_element": "Wind"`), with a weight for monsters that also fight
+  other elements (`"attack_weight": 50`). Planned kills keep their real enemy. ([#31])
 - **Added:** the left (element) and right (type) artifact can each be picked for damage or bulk on their own, and the right one also
   for accuracy, weighed by how much it helps debuffs land. ([#31])
 - **Changed:** artifact verdicts now count rolls in the lines a monster really wants. Efficiency, score and grade no longer decide,

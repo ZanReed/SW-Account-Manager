@@ -212,7 +212,8 @@ and ACC, and enemies are allowed to move. For solo Rift Raid level 5 a safe star
 - Every hit carries the additional damage, so multi-hit skills get the most from those lines. Single-hit monsters can still
   want them when any extra damage beats a little more bulk (Tarnisha): that is the player's choice, `damage_first`.
 - A tank built to face one element (siege, a boss) wants "damage taken from" that element; lines for other elements do
-  nothing there (`vs_element`).
+  nothing there (`vs_element`). What it is built to kill is a separate choice, for any monster: `attack_element`, with
+  `attack_weight` for one that also fights other elements.
 - The left (element) and right (type) artifact can serve different purposes. On crowd control monsters the right one often
   goes to skill accuracy while the left one carries damage or bulk (`left_artifact`, `right_artifact`).
 - ATK relics go only on units dealing ATK-based damage. Supports and tanks get HP relics.

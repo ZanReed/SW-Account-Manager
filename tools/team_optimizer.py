@@ -192,7 +192,7 @@ SETTING_KEYS = {s[0]: s for s in SETTINGS}
 # tool's own numbers (Zan 2027-01-02 asked for the option, not for a ratio).
 DAMAGE_FIRST_TILT = (1.6, 0.4)
 ARTIFACT_AIMS = {'left_artifact': ('damage', 'bulk'), 'right_artifact': ('damage', 'bulk', 'accuracy')}
-def artifact_aimed(spec): return any(spec.get(k) for k in ('damage_first', 'vs_element', *ARTIFACT_AIMS))
+def artifact_aimed(spec): return any(spec.get(k) for k in ('damage_first', 'vs_element', 'attack_element', *ARTIFACT_AIMS))
 CHANGED = {}
 
 def apply_settings(values=None):
@@ -542,6 +542,11 @@ TEAM_HELP = """Team file keys (JSON):
     vs_element   "Fire" = the enemy element this monster is built to face: "damage taken from Fire" lines count in full and the
                  other elements' not at all (without it all five count as an average), and "damage on Fire" lines, the
                  crit bonus and glancing count too unless the target already names an element
+    attack_element  "Wind" = the enemy element this monster is built to kill, any goal: wherever its build is scored on damage,
+                 "damage on Wind" lines, the element's crit bonus and glancing count as against a Wind enemy. It wins over the
+                 team's general target; a planned kill keeps its real enemy. Separate from vs_element (what it has to survive)
+    attack_weight  0 to 100 (default 100): how much attack_element counts. 50 = half its damage is scored against that element and
+                 half against an enemy with no element, for a monster that also fights other things
     left_artifact / right_artifact   any goal: what that one artifact is picked for, whatever the rest of the build does:
                  "damage" (the damage-first score), "bulk" (effective HP, "damage taken from" lines included) or, on the
                  right (type) artifact only, "accuracy": the goal's score x the chance that its debuffs land, so skill
@@ -821,6 +826,14 @@ class Unit:
             e_ = str(spec['vs_element']).strip().capitalize()
             if e_ not in ELEM_DMG_LINE: sys.exit(f"{self.name}: vs_element must be one of {', '.join(ELEM_DMG_LINE)}, not {spec['vs_element']!r}")
             spec['vs_element'] = e_
+        if spec.get('attack_element'):
+            e_ = str(spec['attack_element']).strip().capitalize()
+            if e_ not in ELEM_DMG_LINE: sys.exit(f"{self.name}: attack_element must be one of {', '.join(ELEM_DMG_LINE)}, not {spec['attack_element']!r}")
+            spec['attack_element'] = e_
+        if spec.get('attack_weight') is not None:
+            try: w_ = float(spec['attack_weight'])
+            except (TypeError, ValueError): w_ = -1
+            if not 0 <= w_ <= 100: sys.exit(f"{self.name}: attack_weight must be a number from 0 to 100, not {spec['attack_weight']!r}")
         for k, ok_ in ARTIFACT_AIMS.items():
             if spec.get(k) and spec[k] not in ok_: sys.exit(f"{self.name}: {k} must be one of {', '.join(ok_)}, not {spec[k]!r}")
         if self.goal == 'damage' and not self.dmg_skills:
@@ -1010,7 +1023,11 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     # and the enemy it is scored against: its own "target", else the planned kill that leans on it most (see plan_targets)
     utg_ = dict(ctx.target, def_break=unit.brk_p) if getattr(unit, 'brk_p', None) is not None else ctx.target
     if getattr(unit, 'own_target', None): utg_ = dict(utg_, **unit.own_target)
-    if unit.spec.get('vs_element') and not utg_.get('element'): utg_ = dict(utg_, element=unit.spec['vs_element'])
+    # "attack_element": the element this monster is built to kill. It wins over the team's general target, but a planned kill (or
+    # the unit's own "target") keeps the real enemy's element, neutral included
+    if unit.spec.get('attack_element') and 'element' not in (getattr(unit, 'own_target', None) or {}):
+        utg_ = dict(utg_, element=unit.spec['attack_element'], element_share=float(unit.spec.get('attack_weight', 100)) / 100)
+    elif unit.spec.get('vs_element') and not utg_.get('element'): utg_ = dict(utg_, element=unit.spec['vs_element'])
     # the Soul Barrier is broken by the whole team's hits, so a build score leaves it out (it made every short skill score 0);
     # damage() itself still counts it, and the planned kills count it across all attackers
     stg_ = dict(utg_, barrier_hits=0) if utg_.get('barrier_hits') else utg_
@@ -1189,10 +1206,11 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         if tgt['element']:
             if ADV.get(m['element']) == tgt['element']: crb = 15
             elif ADV.get(tgt['element']) == m['element']: pg = 0.5; crb = -15
+        es_ = tgt.get('element_share', 1.0); pg *= es_; crb *= es_   # "attack_weight": the rest of the time the enemy has no element
         pc = np.clip((cr + crb) / 100, 0, 1)
         if hit == 'crit': pg, pc = 0.0, np.ones_like(atk)
         elif hit == 'noncrit': pg, pc = 0.0, np.zeros_like(atk)
-        fa = L.get(ELEM_DMG_LINE.get(tgt['element'] or '', 0), 0) / 100 + st.get('rdmg', 0) + (L.get(225, 0) / 100 if coop or lead else 0)
+        fa = es_ * L.get(ELEM_DMG_LINE.get(tgt['element'] or '', 0), 0) / 100 + st.get('rdmg', 0) + (L.get(225, 0) / 100 if coop or lead else 0)
         # Female Warrior's +20% adds to the element and co-op lines instead of multiplying (Zan's 1x Dragons clip 2026-12-24)
         if not tgt.get('buffed'): fa = fa + getattr(ctx, 'unbuffed_dmg', {}).get(m['name'], 0) / 100
         fa = fa + n_debuffs_ * sum(DMG_PER_DEBUFF_PASSIVE.get(i_, 0) for i_ in pids_) / 100
@@ -1339,6 +1357,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         if tgt.get('element'):
             if ADV.get(m['element']) == tgt['element']: crb = 15
             elif ADV.get(tgt['element']) == m['element']: pg = 0.5; crb = -15
+        es_ = tgt.get('element_share', 1.0); pg *= es_; crb *= es_
         pc = float(np.clip((float(np.ravel(cr)[0]) + crb) / 100, 0, 1))
         if is_fixed(s['mult']): return 0.0, 0.0
         if unit.always_crit(s): return 1.0, 0.0
@@ -1350,8 +1369,9 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         if is_fixed(s['mult']) or unit.crit == 'never': return np.zeros_like(st['cr'])
         if unit.always_crit(s): return np.ones_like(st['cr'])
         el = utg_.get('element'); adv = 15 if el and ADV.get(m['element']) == el else -15 if el and ADV.get(el) == m['element'] else 0
-        cr = (st['cr'] / 2 if utg_.get('cr_halved') else st['cr']) + (utg_.get('cr_bonus') or 0) + 30 * ('cr_up' in buffs) + SKILL_CRIT.get(s.get('c2u'), {}).get('cr', 0) + adv
-        return np.clip(cr / 100, 0, 1) * (0.5 if adv < 0 else 1.0)
+        es_ = utg_.get('element_share', 1.0)
+        cr = (st['cr'] / 2 if utg_.get('cr_halved') else st['cr']) + (utg_.get('cr_bonus') or 0) + 30 * ('cr_up' in buffs) + SKILL_CRIT.get(s.get('c2u'), {}).get('cr', 0) + adv * es_
+        return np.clip(cr / 100, 0, 1) * (1 - 0.5 * es_ if adv < 0 else 1.0)
 
     def kill_value(st, sk, need, avg):
         """Score of a hit that has to kill alone: average damage until a full-crit hit reaches `need`, then the chance that it does."""
@@ -4690,6 +4710,13 @@ def write_report(units, ctx, check, notes, acc, data, out, team):
             notes.append(f"{u.name}: artifact-damage unit, artifacts picked for additional damage: about {ad:,.0f} per hit, before buffs (DEF does not reduce it)"
                          + ('' if u.goal in ('tank', 'bruiser') else '; this only applies on the tank and bruiser goals, so it was ignored here')
                          + ('; its skills hit once each, so the lines do less here than on a multi-hit monster' if u.goal in ('tank', 'bruiser') and u.dmg_skills and max(s.get('hits') or 1 for s in u.dmg_skills) < 2 else ''))
+    for u in units:
+        if u.result and not u.result.get('locked') and u.spec.get('attack_element'):
+            e_ = u.spec['attack_element']; w_ = float(u.spec.get('attack_weight', 100))
+            if 'element' in (getattr(u, 'own_target', None) or {}): notes.append(f"{u.name}: built to kill {e_} was not used, because its own target or planned kill already names the enemy")
+            elif u.goal == 'speed' and 'damage' not in (u.spec.get('left_artifact'), u.spec.get('right_artifact')) or u.goal == 'tank' and not (u.spec.get('artifact_damage') or u.spec.get('damage_first') or 'damage' in (u.spec.get('left_artifact'), u.spec.get('right_artifact'))):
+                notes.append(f"{u.name}: built to kill {e_} does nothing here, because nothing in its build is picked for damage")
+            else: notes.append(f"{u.name}: built to kill {e_}{'' if w_ == 100 else f' at {w_:g}% weight'}: its artifacts add {art_flat(u.result['arts'])[1].get(ELEM_DMG_LINE[e_], 0):g}% damage on {e_}")
     for u in units:
         if u.result and not u.result.get('locked') and u.goal in ('tank', 'bruiser'):
             if u.spec.get('damage_first'): notes.append(f"{u.name}: damage first, so this build gives up bulk where that buys damage")

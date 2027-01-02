@@ -138,6 +138,12 @@ juno, tarn = mon('Juno'), mon('Tarnisha')
 gain = lambda m, a, b, **k: tank_score(m, a, **k) / tank_score(m, b, **k)
 check('vs Fire: 20% less from Fire counts in full', gain(tarn, {305: 20}, {}, vs_element='Fire'), 1 / 0.8, 1e-9)
 check('vs Fire: a Wind line counts for nothing', gain(tarn, {307: 20}, {}, vs_element='Fire'), 1.0, 1e-9)
+dmg_ = lambda L_, **k: tank_score(mon('Julie'), L_, goal='damage', **k)
+FIRE_ = {T.ELEM_DMG_LINE['Fire']: 20}
+on_, off_, none_, half_ = (dmg_(FIRE_, **k) / dmg_({}, **k) for k in ({'attack_element': 'Fire'}, {'attack_element': 'Water'}, {}, {'attack_element': 'Fire', 'attack_weight': 50}))
+check('built to kill Fire: damage on Fire counts, and for nothing against Water or with no element', (on_ > 1.1, off_, none_), (True, 1.0, 1.0))
+check('built to kill at half weight: the line counts for half', half_ - 1, (on_ - 1) / 2, 1e-6)
+check('built to kill and built to face are separate', gain(tarn, {305: 20}, {}, vs_element='Fire', attack_element='Wind'), 1 / 0.8, 1e-9)
 check('no element named: one element line counts as a fifth', gain(tarn, {305: 20}, {}), 1 / 0.96, 1e-9)
 twin = lambda h: dict(juno, skills=[dict(juno['skills'][0], hits=h, mult=f'{3.9 / h}*{{ATK}}')])   # the same total damage in h hits
 check('additional damage is worth more on three hits than on one', gain(twin(3), {221: 40}, {}, artifact_damage=True) > gain(twin(1), {221: 40}, {}, artifact_damage=True) > 1, True)
