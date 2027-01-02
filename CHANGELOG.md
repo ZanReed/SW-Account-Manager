@@ -18,6 +18,7 @@ Zealand time.
   ([#25])
 - **Added:** for a boss kill with nobody named, the report also says how often the boss dies in time when monsters pick skills
   at random, as they do on auto. The kill chance itself doesn't change. ([#29])
+- **Added:** a [kit folder](kit/README.md) with the full kit as a zip and the guide to artifact lines. ([#31])
 - **Added:** "Damage first" for tanks and bruisers (`"damage_first": true`): when damage and bulk compete, damage wins. For
   monsters such as Tarnisha, where extra damage is worth more than a little more bulk. ([#31])
 - **Added:** "Built to face" an element for tanks and bruisers (`"vs_element": "Fire"`). Artifact lines against that element count
