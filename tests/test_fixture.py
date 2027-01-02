@@ -84,6 +84,16 @@ check('deep search: the notes say what it did', getattr(_d[1], 'deep', None) and
 check('deep search: it ran without an error', 'error' not in _d[1].deep['text'], _d[1].deep['text'])
 check('deep search: the normal search is unchanged without it', not getattr(_n[1], 'deep', None) and not any('Deep search' in x for x in _n[3]))
 
+# a search that ran out of time says why, and which main stats to keep; a rerun starts from the build of an earlier run
+_g = next(u for u in _n[0] if u.name == 'Galleon'); _gr = dict(_g.result); _g.result = dict(_gr, lo=_gr['spd'] - 1, hi=10_000, deep=dict(bound=None, tried=0))
+_w = _g.result['deep']['wide'] = T.deep_wide(_g); _wt = T.deep_text(_g); _mains = {str(r_['slot']): T.ST[r_['main']] for r_ in _gr['runes'] if r_['slot'] in (2, 4, 6)}
+check('deep search out of time: names the speed minimum and the free main stats', len(_w['why']) == 2 and _w['mains'] == _mains and 'The time ran out' in _wt and all(x in _wt for x in _w['why']), _wt)
+_g.spec['slot_main'] = {k: [v] for k, v in _mains.items()}; _g.result['lo'] = 0; _w = T.deep_wide(_g)
+check('deep search out of time: nothing left to fix when the main stats are fixed', _w == dict(why=[], mains=None), str(_w))
+_from = dict(runes=[r_['id'] for r_ in _gr['runes']], arts=[a['id'] for a in _gr['arts']])
+_s = T.optimise({'settings': _quick, 'content': 'rta', 'search': 'deep', 'units': [dict(_dt['units'][0], deep_seconds=5, deep_start=_from, slot_main=_g.spec['slot_main'])]}, T.Account(D), DATA, log=lambda *a: None)[0][0].result
+check('deep search: a rerun from an earlier build with its main stats kept is never worse', _s['score'] >= _gr['score'] * (1 - 1e-9) and {str(r_['slot']): T.ST[r_['main']] for r_ in _s['runes'] if r_['slot'] in (2, 4, 6)} == _mains, f"{_s['score']} {_gr['score']}")
+
 # what the player fixed stays fixed: artifacts, relic, a locked set of runes
 _own = [a['id'] for a in _n[0][1].result['arts']]; _all = [u.result for u in T.optimise({'content': 'rta', 'exclude_artifacts': _own, 'units': [_dt['units'][1]]}, T.Account(D), DATA, log=lambda *a: None)[0]][0]
 _fix = dict(_dt['units'][1], use_arts=[a['id'] for a in _all['arts']], relic='none')

@@ -326,9 +326,13 @@ whole gets better. It has three layers:
   one so far must be worth at least a certain amount at those prices. Partial builds that can't reach that amount, even with
   the most valuable runes left, are dropped. This is safe, unlike the beam. When nothing is left, the build in hand is proven
   to be the best. If that takes too long, the same sum gives a limit, such as "other runes could add at most 1%".
+  `climb` first runs this with amounts that are only very likely right. That takes seconds and nearly always finds the best
+  build. `solve` then makes the amounts certain (`level_min`), which is what the proof needs.
 - **Artifacts and relic** (`deep_gear`). Runes and artifacts take turns again, and then the next best artifact and relic
   combinations each get their own best runes. This part is not proven: the limit is for the runes, with the artifacts and
-  relic held.
+  relic held. The time that is left goes to the proof. If it runs out, `deep_wide` says what made the search long and which main
+  stats to fix, and the builder offers that as a button. In tests the cause was nearly always a speed minimum that the build
+  only just reached.
 - **The team** (the deep section in `_optimise`). Each monster is built from the runes its teammates leave. Then each one gets
   first pick of everything, which shows how far it is from the best it could ever have. If that is worth it, it takes those
   runes, and the monsters it took them from are built again. The trade stands when the changes add up to a gain and nobody

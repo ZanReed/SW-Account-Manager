@@ -433,6 +433,8 @@ function unitSpec(u, view) {
     if (u.two && u.two.length) s.two_sets = u.two.slice();
     const sm = {}; for (const k of [2, 4, 6]) if (u.mains && u.mains[k] && u.mains[k].length) sm[k] = u.mains[k].slice();
     if (Object.keys(sm).length) s.slot_main = sm;
+    if (+u.deepSecs > 0 && state.quality === 'deep' && !u.locked) s.deep_seconds = +u.deepSecs;
+    if (FROM && FROM.name === u.name && state.quality === 'deep' && !u.locked) s.deep_start = { runes: FROM.runes, arts: FROM.arts };
     const fl = {}; for (const [k] of FLOORS) if (u.floors && u.floors[k] !== '' && u.floors[k] != null && !isNaN(+u.floors[k])) fl[k + P] = +u.floors[k];
     if (Object.keys(fl).length) s.floors = fl;
     if (u.accSkill) s.acc_skill = +u.accSkill;
@@ -1127,8 +1129,8 @@ let lastRows = null, lastErr = null;
 // PICKS: a build the player chose from "Other options" (rune ids, this export only, not saved). HOLD: every other monster's
 // build from the last run, held still while one monster is rebuilt after a feedback button.
 // LOCKS: a result build the player locked; it keeps exactly those runes and artifacts through every rebuild until unlocked.
-let PICKS = {}, HOLD = null, LASTASK = null, LOCKS = {}, CMP = {};
-function rerunOne(name) { const H = {}; for (const r of lastRows || []) if (!r.failed && r.name !== name && r.ids) H[r.name] = { runes: r.ids, arts: r.aids }; HOLD = H; delete PICKS[name]; delete LOCKS[name]; render(); run(); HOLD = null; }
+let PICKS = {}, HOLD = null, FROM = null, LASTASK = null, LOCKS = {}, CMP = {};
+function rerunOne(name) { const H = {}; for (const r of lastRows || []) if (!r.failed && r.name !== name && r.ids) H[r.name] = { runes: r.ids, arts: r.aids }; HOLD = H; const me = (lastRows || []).find(r => r.name === name && !r.failed && r.ids); FROM = me ? { name, runes: me.ids, arts: me.aids } : null; delete PICKS[name]; delete LOCKS[name]; render(); run(); HOLD = FROM = null; }
 function usePick(name, ids) { delete LOCKS[name]; PICKS[name] = { runes: ids }; render(); run(); }
 function drawView() {
   const anyLimit = state.units.some(u => u.smin || u.smax || Object.values(u.floors || {}).some(v => v !== '' && v != null));
@@ -1322,7 +1324,8 @@ function unitCard(u, i) {
     u.locked ? null : el('details', { ...(u.open2 ? { open: true } : {}), on: { toggle: e => { u.open2 = e.target.open; } } },
       el('summary', { text: 'Sets and main stats: ' + ([u.four.length ? u.four.join(' or ') : '', ...[2, 4, 6].map(s => (u.mains[s] || []).length ? `slot ${s} ${u.mains[s].join('/')}` : '')].filter(Boolean).join(', ') || 'any') }), el('div', {},
       el('div', { class: 'grp' }, el('span', { text: 'Allowed 4-sets (none picked = any)' }), chipSet(FOUR, u.four, render)),
-      el('div', { class: 'row' }, ...[2, 4, 6].map(s => el('div', { class: 'grp', style: 'flex:1 1 200px' }, el('span', { text: `Slot ${s} main stat` }), chipSet(MAINS[s], u.mains[s], render)))))),
+      el('div', { class: 'row' }, ...[2, 4, 6].map(s => el('div', { class: 'grp', style: 'flex:1 1 200px' }, el('span', { text: `Slot ${s} main stat` }), chipSet(MAINS[s], u.mains[s], render)))),
+      state.quality === 'deep' && !u.locked ? el('div', { class: 'row' }, field('Longest deep search, in seconds', num(k + 'deepsecs', u.deepSecs, v => u.deepSecs = v, String(+optSettings().DEEP_SECONDS || 90)), 's')) : null)),
     isPve() && !u.locked && cdSkills(u).length ? el('details', { ...(u.open3 || Object.keys(lowSkills(u)).length ? { open: true } : {}), on: { toggle: e => { u.open3 = e.target.open; } } },
       el('summary', { text: 'Skill levels: ' + (Object.entries(lowSkills(u)).map(([sl, v]) => `S${sl} at level ${v}`).join(', ') || 'max') }), el('div', {},
       el('div', { class: 'row' }, ...cdSkills(u).map(s => field(`S${s.slot} ${s.name}`, sel(k + 'lv' + s.slot, [['', 'Max'], ...s.ups.map((_, q) => [String(s.ups.length - q), `Level ${s.ups.length - q} of ${s.ups.length + 1}: ready every ${s.cd - s.ups.slice(0, s.ups.length - q - 1).filter(x => x.includes('Cooltime Turn')).length} turns`])], String((u.lv || {})[s.slot] || ''), v => { u.lv = Object.assign({}, u.lv, { [s.slot]: v }); render(); })))),
@@ -1404,7 +1407,7 @@ function sync() {
   if (!$('manual').checked) $('json').value = JSON.stringify(teamFile(), null, 2);
   const b = $('run');
   if (!running) { b.disabled = !EXPORT || !state.units.length; b.textContent = !EXPORT ? 'Load your export first' : !state.units.length ? 'Add a monster first' : `Optimize ${state.units.length} monster${state.units.length > 1 ? 's' : ''}`; }
-  const per = state.quality === 'quick' ? 13 : state.quality === 'deep' ? 32 + 2 * (+optSettings().DEEP_SECONDS || 90) : 32, secs = state.units.length * per;
+  const ds = +optSettings().DEEP_SECONDS || 90, secs = state.units.reduce((n, u) => n + (state.quality === 'quick' ? 13 : state.quality === 'deep' ? 32 + (u.locked ? 0 : 2 * (+u.deepSecs || ds)) : 32), 0);
   $('eta').textContent = state.units.length ? `${state.quality === 'deep' ? 'Roughly' : 'About'} ${secs < 90 ? secs + ' seconds' : Math.round(secs / 60) + ' minutes'} on a computer, longer on a phone.` : '';
   if (!running) { $('runreview').disabled = !EXPORT || !$('rerr').hidden; $('runreview').textContent = EXPORT ? 'Review my box' : 'Load your export first'; }
   const w = warnings(); if (!running) { $('status').className = w.length ? 'err' : 'mut'; $('status').textContent = w.join(' '); }
@@ -1595,7 +1598,7 @@ def compare(units, ctx, acc, team):
         if best: row['best'] = best[4]
         if res.get('locked'): row['locked'] = res['locked']
         if res.get('style'): row['style'] = res['style']
-        if res.get('deep'): row['deep'] = {'text': res['deep'].get('text')}
+        if res.get('deep'): row['deep'] = {'text': res['deep'].get('text'), 'wide': res['deep'].get('wide')}
         row['ids'] = [x['id'] for x in res['runes']]; row['aids'] = [a['id'] for a in res['arts']]
         row['alts'] = [dict(_eval(u, ctx, a['runes'], res['arts'], res['relic'], spec_ts, buffs), label=a['label'], ids=[x['id'] for x in a['runes']], differ=sum(1 for x in a['runes'] if x['id'] not in set(row['ids']))) for a in (res.get('alts') or [])]
         if best: row['cur'] = best[0]; row['source'] = best[1]
@@ -1756,7 +1759,16 @@ function drawChanges(rows, err) {
     }
     if (U && !r.locked) {
       const cur = k0 => r.new[pv ? k0 + '_p' : k0];
-      const press = (label, fn) => el('button', { type: 'button', class: 'ghost', text: label, on: { click: () => { const old = { smin: U.smin, floors: { ...U.floors } }; fn(); U.open = true; LASTASK = { name: r.name, label, undo: () => { U.smin = old.smin; U.floors = old.floors; } }; rerunOne(r.name); } } });
+      const press = (label, fn, open = 'open') => el('button', { type: 'button', class: 'ghost', text: label, on: { click: () => { const old = JSON.parse(JSON.stringify({ smin: U.smin, floors: U.floors, mains: U.mains, four: U.four, two: U.two, deepSecs: U.deepSecs || '' })); fn(); U[open] = true; LASTASK = { name: r.name, label, undo: () => Object.assign(U, old) }; rerunOne(r.name); } } });
+      const wide = r.deep && r.deep.wide;
+      if (wide && state.quality === 'deep') {
+        const ms = wide.mains ? [2, 4, 6].map(s => wide.mains[s]).join(' / ') : '', secs = 3 * (+U.deepSecs || +optSettings().DEEP_SECONDS || 90), mins = `${Math.round(secs / 6) / 10} minutes`;
+        const longer = () => { U.deepSecs = String(secs); };
+        art.append(el('div', { class: 'deepfix', style: 'display:flex;flex-direction:column;gap:6px' }, el('strong', { text: 'Let the deep search finish' }), el('div', { class: 'row' },
+          ms ? press(`Keep ${ms} and search up to ${mins}`, () => { longer(); U.mains = Object.fromEntries(Object.entries(wide.mains).map(([s, v]) => [s, [v]])); }, 'open2') : null,
+          press(`Search up to ${mins}`, longer, 'open2')),
+          el('span', { class: 'mut', text: `Each button searches only ${r.name} again, starting from this build, and the others keep theirs. ` + (ms ? 'Keeping the main stats of slots 2, 4 and 6 finishes most often, but then the proof only covers builds with those main stats. ' : '') + 'Both are set on the card, under its sets and main stats, where you can take them off again.' })));
+      }
       art.append(el('details', {}, el('summary', { text: 'Ask for something different' }), el('div', {},
         el('div', { class: 'row' },
           press('+10 speed', () => { U.smin = String(Math.round(cur('spd')) + 10); }),

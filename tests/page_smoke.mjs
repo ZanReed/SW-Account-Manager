@@ -154,6 +154,14 @@ check('page: result cards show the full build', fb.length > 0 && fb.every(x => x
 const sl = await page.evaluate(() => [...document.querySelectorAll('#steps article')].map(a => a.querySelectorAll(':scope > div').length));
 check('page: change list names every piece', sl.length === fb.length && sl.every((n, i) => n === fb[i].want), JSON.stringify(sl));
 
+// a deep search that ran out of time offers to search that one monster again, and both choices can be undone (Zan 2027-01-02)
+const df = await page.evaluate(() => { const keep = JSON.stringify(state), rows = lastRows, real = window.start_run, got = []; window.start_run = () => got.push(JSON.parse($('json').value));
+  state.quality = 'deep'; lastRows = JSON.parse(JSON.stringify(rows)); const r = lastRows.find(x => !x.failed && x.ids && !x.locked), i = state.units.findIndex(u => u.name === r.name); r.deep = { text: 'x', wide: { why: [], mains: { 2: 'SPD', 4: 'CD', 6: 'HP%' } } };
+  const buttons = () => { drawChanges(lastRows); return [...document.querySelectorAll('.deepfix button')]; }, labels = buttons().map(b => b.textContent), was = JSON.stringify(state.units[i].mains || {});
+  buttons()[0].click(); LASTASK.undo(); const undone = !state.units[i].deepSecs && JSON.stringify(state.units[i].mains || {}) === was; buttons()[1].click(); const me = got.map(t => t.units[i]), held = got[0].units.filter((u, j) => j !== i).every(u => u.use_runes || u.locked);
+  window.start_run = real; lastRows = rows; LASTASK = null; Object.assign(state, JSON.parse(keep)); render(); drawChanges(rows); return { labels, undone, held, mains: me[0].slot_main, secs: me.map(u => u.deep_seconds), start: me.every(u => u.deep_start && u.deep_start.runes.length === 6 && !u.use_runes), second: me[1].slot_main, clean: !document.querySelector('.deepfix') && !('deep_start' in teamFile().units[i]) }; });
+check('page: an unfinished deep search offers a rerun of that monster only', df.labels.length === 2 && /^Keep SPD \/ CD \/ HP% and search up to 4.5 minutes$/.test(df.labels[0]) && df.undone && df.held && JSON.stringify(df.mains) === '{"2":["SPD"],"4":["CD"],"6":["HP%"]}' && df.secs.every(x => x === 270) && df.start && !df.second && df.clean, JSON.stringify(df));
+
 check('page: report has the Sonia-proof note', report.includes('Sonia-proof'), report.slice(0, 200));
 // artifact choices for a tank reach the team file, and the page explains the ones that are on
 const arts = await page.evaluate(() => { const keep = JSON.stringify(state); Object.assign(state.units[2], { goal: 'tank', locked: false, style: '', dmgFirst: true, vsElem: 'Fire', atkElem: 'Wind', atkW: '50', leftArt: 'bulk', rightArt: 'accuracy' }); render();
