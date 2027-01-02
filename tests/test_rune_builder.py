@@ -80,6 +80,10 @@ a_, b_ = (kc_([_tau], [("Taurus", 2), ("Taurus", 1, n_)], {"shield_pct": 50})['e
 check('bomb: a shield soaks it (up after the first hit)', round(a_) == round(b_) > 0, True)
 _kob = built_('Malaka')
 r_ = kc_([_kob], [("Malaka", 1, 2)]); check('Firecracker: its bomb is reported as not counted without "bomb_mult"', (r_['bombs'][0]['known'], any('not in the monster data' in x for x in T.dot_bomb_text(r_))), (False, True))
+_joh = built_('John'); _joh.skills = [s for s in T.with_bomb_sizes(_joh.m['skills']) if not s.get('passive')]
+r_ = kc_([_joh], [("John", 3, 2)], {"max_hp": 1e6})
+check('John S3: two bombs of 4.5 x ATK (+20% skill-ups), off after 1 and 2 turns', [(round(b_['damage']), b_['after_turns']) for b_ in r_['bombs']], [(16200, 1), (16200, 2)])
+check('bomb sizes: the player\'s own number wins over the built-in one', [s['bomb_mult'] for s in T.with_bomb_sizes(_joh.m['skills'], {3: 6.0}) if s.get('bomb_mult')], [6.0])
 # continuous damage
 _hem = built_('Hemos', 2)    # Plague: 2 effects for 2 turns on everyone
 dot = lambda us, hits, tg=None, **k: kc_(us, hits, dict({"res": 0}, **(tg or {})), **k)
