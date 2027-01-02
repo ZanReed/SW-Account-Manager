@@ -71,18 +71,31 @@ bern = next(u for u in units if u.name == 'Bernard')
 check('team: the speed unit is faster than base speed', bern.result['spd'] > bern.m['spd'], str(bern.result['spd']))
 
 # deep search: never below the normal search, same rules, and it says what is left
-_lim = T.DEEP_SECONDS; T.DEEP_SECONDS = 15
-_dt = {'content': 'rta', 'units': [dict(name='Galleon', goal='bruiser', floors={'CR': 40}), dict(name='Julie', goal='damage', skill=3)]}
+_quick = {'DEEP_SECONDS': 12, 'DEEP_PAIRS': 2}
+_dt = {'settings': _quick, 'content': 'rta', 'units': [dict(name='Galleon', goal='bruiser', floors={'CR': 40}), dict(name='Julie', goal='damage', skill=3)]}
 _n = T.optimise(json.loads(json.dumps(_dt)), T.Account(D), DATA, log=lambda *a: None)
 _d = T.optimise(dict(_dt, search='deep'), T.Account(D), DATA, log=lambda *a: None)
-T.DEEP_SECONDS = _lim
 _sum = lambda res: sum(b.result['score'] / a.result['score'] for a, b in zip(_n[0], res[0]))
 _ids = [r_['id'] for u in _d[0] for r_ in u.result['runes']]
 check('deep search: the team is at least as good as the normal one', _sum(_d) >= 2 - 1e-6, str(_sum(_d)))
 check('deep search: twelve runes, none shared', len(_ids) == 12 == len(set(_ids)))
 check('deep search: keeps the floor', next(u for u in _d[0] if u.name == 'Galleon').result['stats']['cr'] >= 40)
 check('deep search: the notes say what it did', getattr(_d[1], 'deep', None) and _d[1].deep['text'] in _d[3] and (not _d[1].deep['kept'] or all(i.get('text') for i in _d[1].deep['units'].values())), str(getattr(_d[1], 'deep', None)))
+check('deep search: it ran without an error', 'error' not in _d[1].deep['text'], _d[1].deep['text'])
 check('deep search: the normal search is unchanged without it', not getattr(_n[1], 'deep', None) and not any('Deep search' in x for x in _n[3]))
+
+# what the player fixed stays fixed: artifacts, relic, a locked set of runes
+_own = [a['id'] for a in _n[0][1].result['arts']]; _all = [u.result for u in T.optimise({'content': 'rta', 'exclude_artifacts': _own, 'units': [_dt['units'][1]]}, T.Account(D), DATA, log=lambda *a: None)[0]][0]
+_fix = dict(_dt['units'][1], use_arts=[a['id'] for a in _all['arts']], relic='none')
+_f = T.optimise({'settings': _quick, 'content': 'rta', 'search': 'deep', 'units': [_fix]}, T.Account(D), DATA, log=lambda *a: None)
+check('deep search: keeps the artifacts the player chose', sorted(a['id'] for a in _f[0][0].result['arts']) == sorted(_fix['use_arts']) and sorted(_fix['use_arts']) != sorted(_own) and not _f[0][0].result.get('relic'))
+# planned kills and the passes that come after: still described, and no kill less sure
+_kt = dict(json.loads(json.dumps(T.EXAMPLE)), settings=_quick, kill_checks=[{'name': 'Wave 1', 'target': {'def': 800, 'max_hp': 12000}, 'attackers': [{'unit': 'Julie', 'skill': 3}]}])
+_k = [T.optimise(dict(json.loads(json.dumps(_kt)), search=m), T.Account(D), DATA, log=lambda *a: None) for m in ('auto', 'deep')]
+check('deep search with planned kills: no kill gets less sure', T.kill_rate(_k[1])[0] >= T.kill_rate(_k[0])[0] - 0.002, str([T.kill_rate(x) for x in _k]))
+_spd = [next(u for u in x[0] if u.goal == 'speed').result['spd'] for x in _k]
+check('deep search: a monster built for speed keeps its speed', _spd[1] >= _spd[0], str(_spd))
+check('deep search with planned kills: the report says what it did', 'error' not in _k[1][1].deep['text'] and _k[1][1].deep['text'] in _k[1][3], str(_k[1][1].deep))
 
 # build styles (2026-12-21): player-picked direction with soft targets
 def _style(**kw):

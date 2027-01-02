@@ -289,10 +289,10 @@ new version has to prove itself against the old one, or it is thrown away.
    search instead. Everyone else keeps their build. The monster may keep the speed it had, even outside its speed range,
    as long as the simulated moves stay the same. A kill that fails only because of the move order is skipped, since more
    damage can't fix that.
-   - **Dig for the best build** (`deep_pass`), only when the team file says `"search": "deep"`. See below.
 2. **Check the weaker skill** (`weaker_skill_pass`). On auto, a monster may use either skill. If a kill works with one skill
    but not the other, the team is built again for the skill that fails. The new build is kept only if every kill still
    works.
+   With `"search": "deep"`, the deep search comes next (`deep_pass`, see below).
 3. **Prepare for a missed DEF break** (`break_miss_pass`). The runs that fail are mostly the ones where DEF break misses or
    lands late. Between artifacts that leave every planned kill as sure, a damage dealer gets the ones that do more in those
    runs. The gain must be at least 3%, and no smaller than what a normal run loses.
@@ -318,8 +318,8 @@ In the example, two of these passes do something you can see in the report:
 
 #### The deep search (`deep_pass`, `deep_gear`, `ExactRunes`)
 
-The normal search can lose the best build on the way. The deep search starts from its result, so it can only end level or
-better. It has three layers:
+The normal search can lose the best build on the way. The deep search starts from its result and keeps it unless the team as a
+whole gets better. It has three layers:
 
 - **Runes for one monster** (`ExactRunes`). Runes that another rune of the same set and slot beats or ties on every stat go
   first. Then the search turns the score into a question of weight: give every stat a price, and a build that beats the best
@@ -332,7 +332,7 @@ better. It has three layers:
 - **The team** (the deep section in `_optimise`). Each monster is built from the runes its teammates leave. Then each one gets
   first pick of everything, which shows how far it is from the best it could ever have. If that is worth it, it takes those
   runes, and the monsters it took them from are built again. The trade stands when the changes add up to a gain and nobody
-  loses more than the limit for trades.
+  loses more than the limit for trades. A monster built for speed never loses speed this way.
 
 With planned kills, the deep result is kept only when the kills are at least as sure as before.
 

@@ -1405,7 +1405,7 @@ function sync() {
   const b = $('run');
   if (!running) { b.disabled = !EXPORT || !state.units.length; b.textContent = !EXPORT ? 'Load your export first' : !state.units.length ? 'Add a monster first' : `Optimize ${state.units.length} monster${state.units.length > 1 ? 's' : ''}`; }
   const per = state.quality === 'quick' ? 13 : state.quality === 'deep' ? 32 + 2 * (+optSettings().DEEP_SECONDS || 90) : 32, secs = state.units.length * per;
-  $('eta').textContent = state.units.length ? `${state.quality === 'deep' ? 'Up to about' : 'About'} ${secs < 90 ? secs + ' seconds' : Math.round(secs / 60) + ' minutes'} on a computer, longer on a phone.` : '';
+  $('eta').textContent = state.units.length ? `${state.quality === 'deep' ? 'Roughly' : 'About'} ${secs < 90 ? secs + ' seconds' : Math.round(secs / 60) + ' minutes'} on a computer, longer on a phone.` : '';
   if (!running) { $('runreview').disabled = !EXPORT || !$('rerr').hidden; $('runreview').textContent = EXPORT ? 'Review my box' : 'Load your export first'; }
   const w = warnings(); if (!running) { $('status').className = w.length ? 'err' : 'mut'; $('status').textContent = w.join(' '); }
   try { localStorage.setItem('sw-team-builder-v1', JSON.stringify(state)); } catch (e) {}
@@ -1659,7 +1659,7 @@ function newWorker() { exportSent = false; workerSpoke = false;
   worker.onerror = e => { if (!blobWorker && !workerSpoke) { blobWorker = true; try { worker.terminate(); } catch (x) {} worker = null; start_run(runKind); return; } finish('The page\'s Python worker stopped: ' + (e.message || 'unknown error')); }; }
 let doneUnits = 0, totalUnits = 1, t0 = 0, runKind = 'team', lastReview = '', lastSummary = '';
 const statusEl = () => $(runKind === 'review' ? 'rstatus' : 'status');
-let stageText = '', stageAt = 0, ticker = null, optAt = 0, unitAt = 0, unitWeights = [], tradeNow = '', deepNow = '', doneNames = new Set();
+let stageText = '', stageAt = 0, ticker = null, optAt = 0, unitAt = 0, unitWeights = [], tradeNow = '', deepNow = '', doneNames = new Set(), runDeep = false;
 const GOAL_WEIGHT = { speed: 0.12, tank: 0.4, damage: 0.9, bruiser: 1.1 };
 function tick() {
   if (!running) return;
@@ -1852,7 +1852,7 @@ function onMsg(ev) {
   else if (m.t === 'log') { if (runKind !== 'team') return; const lg = $('log'); lg.hidden = false; lg.textContent += m.s + '\n'; lg.scrollTop = lg.scrollHeight;
     const sl = /^(.+?): (?:speed|damage|bruiser|tank) score /.exec(m.s);
     // a deep search prints the finished builds again when it starts, so there each monster counts once
-    if (sl) { deepNow = ''; if (state.quality !== 'deep' || !doneNames.has(sl[1])) { doneNames.add(sl[1]); doneUnits++; } unitAt = Date.now(); tick(); }
+    if (sl) { deepNow = ''; if (!runDeep || !doneNames.has(sl[1])) { doneNames.add(sl[1]); doneUnits++; } unitAt = Date.now(); tick(); }
     if (m.s.startsWith('Deep search: ')) { deepNow = m.s; tick(); }
     const tb = /^Trade-back: checking (.+)$/.exec(m.s); if (tb) { tradeNow = tb[1]; tick(); } }
   else if (m.t === 'fail') finish(m.s);
@@ -1889,7 +1889,7 @@ async function start_run(kind) {
   if (kind === 'team') {
     let team; try { team = JSON.parse($('json').value); } catch (e) { return finish('The team file is not valid JSON: ' + e.message); }
     const allU = team.decks ? team.decks.flatMap(d => d.units || []) : (team.units || []);
-    doneUnits = 0; tradeNow = deepNow = ''; doneNames.clear(); totalUnits = allU.length || 1; unitWeights = allU.map(u => u.locked ? 0.02 : GOAL_WEIGHT[u.goal] || 1); $('log').textContent = ''; $('bar').style.width = '0';
+    doneUnits = 0; tradeNow = deepNow = ''; doneNames.clear(); runDeep = team.search === 'deep'; totalUnits = allU.length || 1; unitWeights = allU.map(u => u.locked ? 0.02 : GOAL_WEIGHT[u.goal] || 1); $('log').textContent = ''; $('bar').style.width = '0';
     msg.team = JSON.stringify(team); msg.quick = state.quality === 'quick';
   }
   if (kind === 'review') msg.settings = JSON.stringify(reviewSettings());
