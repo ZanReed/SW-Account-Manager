@@ -303,8 +303,9 @@ const CRIT = /*CRITDATA*/{};
 function alwaysCrits(mid) { const m = DATA && DATA[String(mid)]; if (!m) return false; return m.skills.some(s => s.passive ? (CRIT.passive || []).includes(s.name) : !!s.mult && ((CRIT.only || {})[s.name] ? CRIT.only[s.name].includes(m.name) : (CRIT.names || []).includes(s.name))); }
 // bombs and continuous damage: skills that only plant a bomb, skills that leave either one, bombs whose size the data doesn't have
 const isBomb = s => (CRIT.bombs || []).includes(s.c2u), lasting = s => (s.eff || []).some(e => e[0] === 'Bomb' || e[0] === 'Continuous DMG');
-const noBombSize = mid => ((DATA[String(mid)] || {}).skills || []).filter(s => (s.eff || []).some(e => e[0] === 'Bomb') && !(isBomb(s) && s.mult));
-const isBomber = mid => skillsOf(mid).some(s => isBomb(s) && s.mult);
+const bombSize = s => (CRIT.bombSize || {})[s.c2u];   // sizes the data leaves blank but players have worked out (BOMB_SIZE in the optimizer)
+const noBombSize = mid => ((DATA[String(mid)] || {}).skills || []).filter(s => (s.eff || []).some(e => e[0] === 'Bomb') && !(isBomb(s) && s.mult) && !bombSize(s));
+const isBomber = mid => skillsOf(mid).some(s => isBomb(s) && (s.mult || bombSize(s)));
 const planHits = mid => skillsOf(mid).filter(s => s.mult || lasting(s));
 // does this planned kill involve a bomb or continuous damage? Then the enemy's own turns matter
 const lastingPlan = k => (k.atk || []).some(a => { const [n, sl] = String(a || '').split('|'), u = state.units.find(x => x.name === n), m = u && u.mid ? DATA[String(u.mid)] : null; return !!m && m.skills.some(s => (s.passive || s.slot === +sl) && lasting(s)); });
@@ -1315,7 +1316,7 @@ function unitCard(u, i) {
     (u.goal === 'damage' || u.goal === 'bruiser') && !u.locked ? el('span', { class: 'mut', text: { always: 'Every hit counts as a critical hit, so crit rate is worth nothing and crit damage counts in full.', never: 'Crit rate and crit damage are both worth nothing for this monster.' }[u.crit] || 'Auto reads always-crit skills (such as Mihyang\'s Blade Fan) and fixed-damage skills from the skill data. The report says what it applied, so change this if it got it wrong.' }) : null,
     u.crit === 'skills' && !u.locked && dmg.length ? el('div', { class: 'grp' }, el('span', { text: 'Skills that always land as a critical hit' }), chipSet(dmg.map(s => 'S' + s.slot), u.critSkills ||= [], render)) : null,
     u.locked ? el('span', { class: 'mut', text: 'Its strongest saved build is kept and its runes are held back from the rest of the team. The goal above is only used to pick which saved build counts.' }) : null,
-    u.goal === 'damage' ? el('div', { class: 'row' }, field('Skill to maximize', sel(k + 'skill', [['', 'Strongest skill'], ...sk.filter(s => s.mult || (isBomb(s) && +u.bombMult > 0)).map(s => [String(s.slot), `Skill ${s.slot}: ${s.name}`])], u.skill ? String(u.skill) : '', v => u.skill = v))) : null,
+    u.goal === 'damage' ? el('div', { class: 'row' }, field('Skill to maximize', sel(k + 'skill', [['', 'Strongest skill'], ...sk.filter(s => s.mult || (isBomb(s) && (bombSize(s) || +u.bombMult > 0))).map(s => [String(s.slot), `Skill ${s.slot}: ${s.name}`])], u.skill ? String(u.skill) : '', v => u.skill = v))) : null,
     u.locked ? null : el('details', { ...(u.open2 ? { open: true } : {}), on: { toggle: e => { u.open2 = e.target.open; } } },
       el('summary', { text: 'Sets and main stats: ' + ([u.four.length ? u.four.join(' or ') : '', ...[2, 4, 6].map(s => (u.mains[s] || []).length ? `slot ${s} ${u.mains[s].join('/')}` : '')].filter(Boolean).join(', ') || 'any') }), el('div', {},
       el('div', { class: 'grp' }, el('span', { text: 'Allowed 4-sets (none picked = any)' }), chipSet(FOUR, u.four, render)),

@@ -346,6 +346,9 @@ BOMB_ACC = {4706: 50, 4707: 50, 4710: 50}   # Surprise Bomb "receives 50% additi
 # hits that also plant a bomb, whose size is not in the monster data (the data's multiplier is the hit's own): the bomb counts
 # for nothing until the unit's "bomb_mult" gives it. skill id -> fuse in enemy turns (the data has 1 for Firecracker, its text 2)
 BOMB_TURNS = {8901: 2, 8902: 2, 8903: 2, 8904: 2, 8905: 2}
+# bomb sizes (x ATK, before skill-ups) the monster data leaves blank, from a player-made list of multipliers (r/summonerswar, "List of
+# Semi-Documented Multipliers"): John S3 4.5, Figaro's passive 5.0 as one player tested it (the list itself only guessed 4.0)
+BOMB_SIZE = {15212: 4.5, 4714: 5.0}
 BOMB_TRIGGER = {7113, 8912, 10222}          # Seara S3, Zibrolta S3, Carrack S3: set off every bomb on the target at once
 BOMB_TRIGGER_PASSIVE = {25915}              # Thuban (Dark): an attack on a target with a bomb sets it off
 # Continuous damage: 5% of the target's max HP per effect at the start of each of its turns. "Pure damage": DEF, Brand, elements and
@@ -391,6 +394,10 @@ def is_bomb(s): return bool(s) and s.get('c2u') in BOMB_SKILLS
 def bombs_of(s):
     """[(chance %, enemy turns until it goes off)] of the bombs one use of the skill plants on its main target."""
     return [(min(100.0, (e[1] or 100) + skill_ups(s)[1]), BOMB_TURNS.get(s.get('c2u'), e[2] or 2)) for e in s['eff'] if e[0] == 'Bomb']
+def with_bomb_sizes(skills, given=None):
+    """The skills with the bomb sizes the data leaves blank: BOMB_SIZE, or the player's own ("bomb_mult", {slot: x ATK}) first."""
+    size = lambda s: (given or {}).get(s['slot']) or BOMB_SIZE.get(s.get('c2u'))
+    return [dict(s, bomb_mult=size(s), **({'mult': f'{size(s)}*{{ATK}}'} if is_bomb(s) else {})) if size(s) else s for s in skills]
 def dot_rule(s):
     """How a skill (or a passive that works on attacks) leaves continuous damage, None when it doesn't: dict r, n, t, c (%), ..."""
     d = next((e for e in s['eff'] if e[0] == 'Continuous DMG'), None); x = DOT_RULES.get(s.get('c2u'))
@@ -573,7 +580,7 @@ TEAM_HELP = """Team file keys (JSON):
                 the skill's rate and the target's RES, like any debuff
   (target) dot_pct 5: HP share one continuous damage effect takes per turn; "dot_immune": true = it never lands
            (unset = true for a boss in content "dungeon" and "toa": final Abyss and ToA bosses are immune; give false for a mid-boss such as Kuhn or a B10 boss)
-  (unit) bomb_mult {"3": 5.4}: size of a bomb (x ATK, before skill-ups) the monster data doesn't have: John S3, the bombs on
+  (unit) bomb_mult {"1": 4.2}: size of a bomb (x ATK, before skill-ups) the monster data doesn't have: the bombs on
                Firecracker, Bombardment and Dancing Star, Figaro's and Thuban's passives. Without it that bomb counts for nothing
   (kill check) effects_on_target 8: harmful effects on the target when the hits land; skills whose damage grows with them
                 (Kro S3 +50% each, Brandia S3 +40% each, Xiao Lin S3, Naomi) are raised by that
@@ -865,13 +872,14 @@ class Unit:
             self.m = dict(self.m, skills=[dict(s, ups=s['ups'][:lv[s['slot']] - 1]) if s['slot'] in lv else s for s in self.m['skills']])
         elif spec.get('skill_levels', 'max') != 'max':
             sys.exit(f"{spec['name']}: skill_levels must be \"max\", \"export\" or levels by skill number")
-        if spec.get('bomb_mult') is not None:   # {"3": 5.4}: bomb size (x ATK, before skill-ups) where the data has none
+        bm_ = None
+        if spec.get('bomb_mult') is not None:   # {"1": 4.2}: bomb size (x ATK, before skill-ups) where the data has none
             bm_ = spec['bomb_mult']
             try: bm_ = {int(k): float(v) for k, v in (bm_ if isinstance(bm_, dict) else {next((s['slot'] for s in self.m['skills'] if bombs_of(s)), 0): bm_}).items()}
-            except (TypeError, ValueError): sys.exit(f"{spec['name']}: bomb_mult must be a number, or numbers by skill, e.g. {{\"3\": 5.4}}")
+            except (TypeError, ValueError): sys.exit(f"{spec['name']}: bomb_mult must be a number, or numbers by skill, e.g. {{\"1\": 4.2}}")
             bad_ = [k for k in bm_ if not any(s['slot'] == k and bombs_of(s) for s in self.m['skills'])]
             if bad_ or any(v <= 0 for v in bm_.values()): sys.exit(f"{spec['name']}: bomb_mult needs a skill that plants a bomb and a number above 0")
-            self.m = dict(self.m, skills=[dict(s, bomb_mult=bm_[s['slot']], **({'mult': f"{bm_[s['slot']]}*{{ATK}}"} if is_bomb(s) else {})) if s['slot'] in bm_ else s for s in self.m['skills']])
+        self.m = dict(self.m, skills=with_bomb_sizes(self.m['skills'], bm_))
         self.skills = [s for s in self.m['skills'] if not s.get('passive')]
         self.dmg_skills = [s for s in self.skills if s['mult']]
         self.passives = [s for s in self.m['skills'] if s.get('passive')]

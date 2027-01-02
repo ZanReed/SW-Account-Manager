@@ -66,6 +66,8 @@ const im = await page.evaluate(() => { const keep = JSON.stringify(state); setMo
   const ix = enemies().findIndex(e => e.boss && nm.test(e.n)); state.units = [{ name: 'Taurus', mid: findByName('Taurus', 'Wind'), goal: 'damage' }]; state.kills = [{ ei: String(ix), atk: ['Taurus|2', '', ''] }]; return teamFile().kill_checks[0].target.dot_immune; });
   state = JSON.parse(keep); attachOwned(); render(); return out; });
 check('page: B10 bosses and Abyss mid-bosses take continuous damage, the final Abyss boss is left to the optimizer (immune)', im[0] === undefined && im[1] === false && im[2] === false, JSON.stringify(im));
+const jo = await page.evaluate(() => ['John', 'Figaro', 'Malaka'].map(n => { const mid = Object.keys(DATA).find(k => DATA[k].name === n); return [isBomber(mid), noBombSize(mid).length]; }));
+check('page: John and Figaro have a built-in bomb size, Malaka\'s Firecracker still asks for one', JSON.stringify(jo) === '[[true,0],[false,0],[true,1]]', JSON.stringify(jo));
 check('page: the nuker preset drops crit for a bomber', bomb.cr === 0 && bomb.m4.join() === 'ATK%', JSON.stringify(bomb));
 
 // stats and sets to aim for: shown per content, and the debuffer preset asks for the accuracy that content needs

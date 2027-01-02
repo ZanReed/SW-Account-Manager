@@ -35,6 +35,7 @@ Zealand time.
   enemy has taken enough turns (`"enemy_turns"` on a hit, or the simulated turn order) or when a skill sets it off (Seara,
   Zibrolta, Carrack). Brand on the target raises them. Bombs whose size isn't in the monster data
   need `"bomb_mult"`. ([#33])
+- **Added:** built-in bomb sizes for John's skill 3 (4.5 times attack) and Figaro's passive (5 times attack, from one player's test). ([#34])
 - **Added:** continuous damage in planned kills: 5% of max HP per effect on each enemy turn, as often as it lands, at most 10
   effects. Shields soak it, Sath doubles it, and Groa's spread hits the rest of the wave outside boss battles.
   Blowing it up deals all the turns it has left. Final Abyss bosses and Trial of Ascension bosses are immune. ([#33])
@@ -174,4 +175,5 @@ First public version. ([#1])
 [#31]: https://github.com/ZanReed/SW-Account-Manager/pull/31
 [#32]: https://github.com/ZanReed/SW-Account-Manager/pull/32
 [#33]: https://github.com/ZanReed/SW-Account-Manager/pull/33
+[#34]: https://github.com/ZanReed/SW-Account-Manager/pull/34
 [#35]: https://github.com/ZanReed/SW-Account-Manager/pull/35
