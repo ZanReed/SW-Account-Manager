@@ -248,7 +248,7 @@ the example:
 
 This list decides what counts in the next step. `time_debuffs` and `time_buffs` compare it with the plan. A DEF break only
 helps hits that come after it, and a buff only helps while it lasts. When a dungeon is planned wave by wave, bars reset
-between waves and cooldowns carry over.
+between waves and cooldowns carry over. Buffs are counted for Chilling, who gains speed with each one (`SPD_PER_BUFF`).
 
 For those wave-by-wave plans, `speed_slack` then plays the moves again with one monster a little slower each time, up to 10
 speed. The report says how much speed each monster can lose before the order changes. A monster with none to spare breaks

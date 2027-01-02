@@ -137,6 +137,19 @@ ag_h = [k_['parts'][0]['crit'] for k_ in T.optimise(ag_team, T.Account(D_ag), DA
 check('Agrius: no DEF ignore against a faster boss or outside boss battles', abs(ag_h[0] - ag_h[4]) < 1, str(ag_h))
 check('Agrius: more damage the bigger the speed lead, and slow on the boss widens it', ag_h[0] <= ag_h[1] < ag_h[2] <= ag_h[3], str(ag_h))
 
+# ---- Chilling gains 15 speed per buff on him: Will and a teammate's Shield set are up from the start (Zan 2027-01-02)
+D_ch = json.loads(json.dumps(D)); ch_six = [u_ for u_ in D_ch['unit_list'] if len(u_['runes']) == 6]
+for u_, mid_ in zip(ch_six, (20711, 34112)): u_['unit_master_id'] = mid_
+def ch_run(sets, mate):
+    r_ = T.optimise({"content": "arena", "pool": "all", "turn_order": ["Chilling", "Agrius"], "target": {"max_hp": 40000, "def": 1200}, "turn_sim": {"enemies": [{"name": "E", "spd": 100}], "turns": 3},
+                     "units": [{"name": "Chilling", "goal": "speed", "two_sets": sets, "min_sets": {sets[0]: 1}}, {"name": "Agrius", "goal": "damage", "skill": 2, "two_sets": mate, "min_sets": {mate[0]: 1} if mate else {}}]},
+                    T.Account(D_ch), DATA, log=lambda *a: None)
+    c_ = next(u_ for u_ in r_[0] if u_.name == 'Chilling')
+    return T.start_buffs(c_, r_[0]), r_[1]
+ch_b, ch_x = ch_run(['Will'], ['Shield'])
+check('Chilling: Will and a teammate\'s Shield set are up at the start', ch_b == {'Immunity': 1, 'Shield': 3}, str(ch_b))
+check('Chilling: after skill 2 the turn order lists his own two buffs and the shield', 'Chilling has 3 buffs: +45 SPD' in ch_x.turn_results['moves'][0]['notes'], str(ch_x.turn_results['moves'][0]))
+
 # ---- a Homunculus uses the skills its copy has learned, not its first ones
 homu = T.learned_skills({'skills': [[10131012, 5], [10132021, 6], [10133030, 5], [10134000, 1]]}, DATA['1000113'])
 check('homunculus: the learned skills replace the first ones', [s_['name'] for s_ in homu['skills']] ==
