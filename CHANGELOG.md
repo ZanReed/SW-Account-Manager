@@ -30,6 +30,14 @@ Zealand time.
   were two numbers for everything (`ARTS_MANY` and `ARTS_FEW`); they still work and set the new ones together. ([#32])
 - **Added:** the left (element) and right (type) artifact can each be picked for damage or bulk on their own, and the right one also
   for accuracy, weighed by how much it helps debuffs land. ([#31])
+- **Added:** bombs. They deal attack times the skill's multiplier, raised by skill-ups and the Bomb DMG artifact line, with no crit,
+  DEF, element or glancing. Bombers are built for attack (crit counts for nothing), and a planned kill counts a bomb when the
+  enemy has taken enough turns (`"enemy_turns"` on a hit, or the simulated turn order) or when a skill sets it off (Seara,
+  Zibrolta, Carrack). Brand on the target raises them. Bombs whose size isn't in the monster data
+  need `"bomb_mult"`. ([#33])
+- **Added:** continuous damage in planned kills: 5% of max HP per effect on each enemy turn, as often as it lands, at most 10
+  effects. Shields soak it, Sath doubles it, and Groa's spread hits the rest of the wave outside boss battles.
+  Blowing it up deals all the turns it has left. Final Abyss bosses and Trial of Ascension bosses are immune. ([#33])
 - **Changed:** artifact verdicts now count rolls in the lines a monster really wants. Efficiency, score and grade no longer decide,
   so many verdicts come out differently. New verdicts: surplus, and likely sell as a duplicate. ([#31])
 - **Changed:** the artifact numbers in the review settings are new. Your saved changes to the old ones are dropped. ([#31])
@@ -162,3 +170,4 @@ First public version. ([#1])
 [#30]: https://github.com/ZanReed/SW-Account-Manager/pull/30
 [#31]: https://github.com/ZanReed/SW-Account-Manager/pull/31
 [#32]: https://github.com/ZanReed/SW-Account-Manager/pull/32
+[#33]: https://github.com/ZanReed/SW-Account-Manager/pull/33

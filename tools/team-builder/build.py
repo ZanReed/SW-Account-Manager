@@ -43,7 +43,7 @@ html = html.replace('/*OPTSETTINGS*/{}', json.dumps(_T.settings_schema(), separa
 assert '/*STYLES*/{}' in html
 html = html.replace('/*STYLES*/{}', json.dumps(_T.styles_schema(), separators=(',', ':')))
 assert '/*CRITDATA*/{}' in html
-html = html.replace('/*CRITDATA*/{}', json.dumps({'names': sorted(_T.ALWAYS_CRIT), 'only': {k: sorted(v) for k, v in _T.ALWAYS_CRIT_ONLY.items()}, 'passive': sorted(_T.ALWAYS_CRIT_PASSIVE)}))
+html = html.replace('/*CRITDATA*/{}', json.dumps({'names': sorted(_T.ALWAYS_CRIT), 'only': {k: sorted(v) for k, v in _T.ALWAYS_CRIT_ONLY.items()}, 'passive': sorted(_T.ALWAYS_CRIT_PASSIVE), 'bombs': sorted(_T.BOMB_SKILLS)}))
 opt = open(S + 'team_optimizer.py', 'rb').read(); swh = open(S + 'sw_html.py', 'rb').read()
 rev = open(S + 'sw_review.py', 'rb').read()
 mon = gzip.open(S + 'monster-data.json.gz', 'rt', encoding='utf-8').read().replace('</', '<\\/').replace('<!--', '<\\!--')

@@ -50,6 +50,66 @@ def line(sets=(), **stats):
     counts = {st: np.array([sum(1 for x in sets if x == st)]) for st in T.SETS}
     return V, counts, counts[T.INTANG]
 
+# ------------------------------------------------------------------ bombs and continuous damage (Zan 2027-01-02)
+# "Bombs scale off flat attack, no critical hits, and ignore defense and elemental matchup." "Dots: 5% of max HP. Shields mitigate the
+# damage. Sath doubles the damage. Groa spreads the damage."
+def built_(name, awaken=1, element=None, arts=None, **st):
+    u = unit(mon(name, awaken, element), goal='damage'); u.passives = [s for s in u.m['skills'] if s.get('passive')]; u.follow = None; u.copies = 1
+    st = dict(dict(atk=3000., df=800., hp=25000., spd=200., cr=100., cd=150., res=15., acc=85.), **st)
+    u.result = dict(runes=[1], arts=arts or [], ts={}, buffs=set(), relic=None, stats={k: np.array([float(v)]) for k, v in st.items()}); return u
+def kc_(us, hits, target=None, **check):
+    c = ctx(element='Fire'); c.content = check.pop('content', 'dungeon')
+    tg = dict({"def": 1500, "max_hp": 100000, "element": "Water", "res": 0}, **(target or {}))
+    return T.kill_checks(us, c, [dict({"name": "x", "target": tg, "attackers": [dict(zip(("unit", "skill", "enemy_turns"), h)) for h in hits]}, **check)], 20000)[0][0]
+_tau = built_('Taurus')
+_bd = 3000 * 4.2 * 1.3   # Time Bomb 4.2 x ATK, skill-ups +30%
+def bval(u, el=None, L=None, buffs=(), **kw): return float(T.make_fn(u, ctx(element=el, defense=kw.pop('d', 1000)), L or {}, {'HP': 0, 'ATK': 0, 'DEF': 0}, {}, set(buffs), 0, 10_000).damage(dict(u.result['stats'], **kw), [u.skill(2)])[0])
+check('bomb: ATK x multiplier x skill-ups', bval(_tau), _bd, 0.5)
+check('bomb: DEF, element, crit change nothing', [round(x) for x in (bval(_tau, d=3000), bval(_tau, el='Fire'), bval(_tau, el='Water'), bval(_tau, cr=np.array([0.]), cd=np.array([300.])))], [round(_bd)] * 4)
+check('bomb: Bomb DMG +12 and element lines (only the bomb line counts)', bval(_tau, el='Water', L={210: 12, 301: 20, 219: 4}), _bd * 1.12, 0.5)
+check('bomb: an ATK buff on the planter counts', bval(_tau, buffs=['atk_up']), _bd * 1.5, 0.5)
+check('bomber: CRIT Rate and CRIT DMG are worth nothing', (_tau.needs_cr([_tau.skill(2)]), _tau.uses_cd([_tau.skill(2)]), T.strongest_skill(_tau.dmg_skills)['slot']), (False, False, 2))
+r_ = kc_([_tau], [("Taurus", 2)], {"max_hp": 15000})
+check('bomb: does nothing before the enemy takes 2 turns', (r_['chance'], r_['expected'], r_['bombs'][0]['off']), (0.0, 0.0, False))
+check('bomb: one enemy turn is not enough', kc_([_tau], [("Taurus", 2, 1)], {"max_hp": 15000})['chance'], 0.0)
+check('bomb: goes off on the 2nd enemy turn, as often as it lands (85%)', kc_([_tau], [("Taurus", 2, 2)], {"max_hp": 15000})['chance'], 0.85, 0.01)
+_sea = built_('Seara')
+r_ = kc_([_tau, _sea], [("Taurus", 2), ("Seara", 3)], {"def": 1e9, "max_hp": 15000})
+check('Seara S3 sets the bomb off at once', (abs(r_['chance'] - 0.85) < 0.01, r_['bombs'][0]['after_turns'], r_['target_turns']), (True, 0, 0))
+a_, b_ = (kc_([_tau], [("Taurus", 2), ("Taurus", 1, n_)], {"shield_pct": 50})['expected'] for n_ in (0, 2))
+check('bomb: a shield soaks it (up after the first hit)', round(a_) == round(b_) > 0, True)
+_kob = built_('Malaka')
+r_ = kc_([_kob], [("Malaka", 1, 2)]); check('Firecracker: its bomb is reported as not counted without "bomb_mult"', (r_['bombs'][0]['known'], any('not in the monster data' in x for x in T.dot_bomb_text(r_))), (False, True))
+# continuous damage
+_hem = built_('Hemos', 2)    # Plague: 2 effects for 2 turns on everyone
+dot = lambda us, hits, tg=None, **k: kc_(us, hits, dict({"res": 0}, **(tg or {})), **k)
+r_ = dot([_hem], [("Hemos", 2, 1)])
+check('dots: 2 effects on one enemy turn = 10% of max HP, landing 85%', r_['dots']['expected'], 8500, 150)
+check('dots: 2 turns of effects tick twice, not three times', dot([_hem], [("Hemos", 2, 3)])['dots']['expected'], 17000, 250)
+check('dots: no enemy turn, no damage, and the report says so', (dot([_hem], [("Hemos", 2)])['expected'], any('takes no turn' in x for x in T.dot_bomb_text(dot([_hem], [("Hemos", 2)])))), (0.0, True))
+_sath = built_('Sath', 2)
+check('dots: Sath doubles them', dot([_hem, _sath], [("Hemos", 2, 1)])['dots']['expected'], 17000, 300)
+check('dots: DEF, Brand and damage reduction change nothing', dot([_hem], [("Hemos", 2, 1)], {"def": 9000, "brand": True, "dmg_reduction": 50})['dots']['expected'], 8500, 150)
+_groa = built_('Groa')
+a_, b_ = (dot([_hem, _groa], [("Hemos", 2, 1)], {"count": 3, "boss": x, "dot_immune": False})['dots'] for x in (False, True))
+check('dots: Groa adds half of each other enemy (3 in the wave: 2 x half), not in a boss battle', (abs(a_['spread'] - 8500) < 200, b_['spread']), (True, 0.0))
+check('dots: never more than 10 effects', max(dot([_hem], [("Hemos", 2)] * 7 + [("Hemos", 2, 1)])['dots']['effects']) <= 10, True)
+check('dots: an immune target takes none', 'dots' in dot([_hem], [("Hemos", 2, 1)], {"dot_immune": True}), False)
+check('dots: a resistant target takes fewer (100 RES, 50 ACC: half land)', dot([built_('Hemos', 2, acc=50)], [("Hemos", 2, 1)], {"res": 100})['dots']['expected'], 5000, 150)
+# Zan's answers, 2027-01-02: Brand raises bombs, blowing up pays every turn left, Abyss and ToA bosses are immune
+r_ = [kc_([_tau], [("Taurus", 2, 2)], {"max_hp": 1e6, "brand": b_})['bombs'][0]['damage'] for b_ in (False, True)]
+check('bomb: Brand raises it by 25%', r_[1] / r_[0], 1.25, 0.01)
+_tat = built_('Tatu', 2)
+a_, b_ = (dot(us_, [("Hemos", 2), ("Tatu", 3)], {"max_hp": 1e7, "count": 1})['dots']['burst'] for us_ in ([_hem, _tat], [_hem, _tat, _sath]))
+check('dots: blowing them up pays all turns left (2 effects x 2 turns x 5%, landing 85%), twice that with Sath', (round(a_ / 1e7, 2), round(b_ / a_, 1)), (0.17, 2.0))
+for ct_, tg_, want_ in (('dungeon', {"boss": True}, True), ('toa', {"boss": True}, True), ('dungeon', {}, False), ('dungeon', {"boss": True, "dot_immune": False}, False), ('pve', {"boss": True}, False)):
+    r_ = dot([_hem], [("Hemos", 2, 1)], tg_, content=ct_)
+    check(f'dots: {ct_} {tg_}: immune = {want_}', (bool(r_.get('dots_blocked')), 'dots' in r_), (want_, not want_))
+# the target's turns are read from the simulated order, between the planned hits only
+c_ = {"name": "Wave 1 Golem", "target": {}, "attackers": [{"unit": "Hemos", "skill": 2}, {"unit": "Taurus", "skill": 3}]}
+T.time_enemy_turns(c_, [dict(n=i + 1, side=s, name=n, skill=k) for i, (s, n, k) in enumerate([('A', 'Hemos', 2), ('E', 'Golem', None), ('E', 'Other', None), ('A', 'Taurus', 3), ('E', 'Golem', None)])])
+check('enemy turns between planned hits come from the turn order', [a.get('_enemy_turns') for a in c_['attackers']], [1, None])
+
 # ------------------------------------------------------------------ 1. speed rounding (SWGT-checked cases)
 GALLEON_LEAD = dict(attr='Attack Speed', amount=24, area='Guild', element=None)
 def combat_spd(m, rune_spd, swift):
