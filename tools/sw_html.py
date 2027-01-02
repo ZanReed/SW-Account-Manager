@@ -174,10 +174,11 @@ def review_data(R):
               art_used=len(R.art_used), art_stale=len(R.art_stale), std=std,
               s2=[_r1(R.S2P[k]) for k in s2], gaps=gaps, extra=extra, mains=mains, farm=farm_notes, notes=notes,
               lab=[_S.pct_name(_S.LIKELY_SELL_PCT), _S.pct_name(_S.REVIEW_PCT), _S.pct_name(_S.GOOD_SPARE_PCT)] if hasattr(_S, 'pct_name') else ['bottom 10%', 'bottom 25%', 'median'],
-              lsm=getattr(_S, 'LIKELY_SELL_MAX_SPEED', 12), changed=[[v[4], k] for k, v in getattr(_S, 'SETTING_KEYS', {}).items() if k in getattr(_S, 'CHANGED', {})],
+              lsm=getattr(_S, 'LIKELY_SELL_MAX_SPEED', 12), changed=[[_S.setting_name(k), k] for k, v in getattr(_S, 'SETTING_KEYS', {}).items() if k in getattr(_S, 'CHANGED', {})],
               cand=sum(1 for x in base if x['eff'] < getattr(_S, 'GEMGRIND_TARGET', 100) and max(x['max_hero'], x['max_legend']) >= getattr(_S, 'GEMGRIND_TARGET', 100)),
               heldgain=sum(1 for x in base if x['with_held'] - x['eff'] >= 3), spdwarn=sum(1 for x in base if x['spd_warn']),
               ndd=len(R.dd_units - getattr(R, 'tank_units', set())), amed=[R.AS['Attribute'][0.5] if 0.5 in R.AS['Attribute'] else None, R.AS['Type'].get(0.5)],
+              spares=[list(x) for x in getattr(R, 'spare_counts', [])],
               nups=len(R.UP), nupm=len({u[1] for u in R.UP}))
     return dict(kind='review', ov=ov, runes=runes, mons=mons, arts=arts, ups=ups, relics=relics)
 
@@ -254,6 +255,7 @@ def rules_data(S=None):
         ['Artifacts', [
             ['Built slow', f"under {g('SLOW_UNIT')} SPD a monster is built slow, so speed lines are worth nothing to it", '', '"Treat 170 SPD as slow."'],
             ['Upgrade swaps', f"suggested when a spare fits a monster {g('UPGRADE_MIN_GAIN')}+ points better than what it wears", '', '"Only show swaps worth 20+ points."'],
+            ['Spares kept per line', '; '.join(f"{s[2]}: {g(s[0])}" for s in g('SPARE_LINES') or []), 'Counted for each element or type on its own. Better spares go first; the rest are surplus or duplicates. Each element and type can also keep more or fewer.', '"Keep 3 bomb artifacts per element, and 2 fewer of everything on Water."'],
         ]],
     ]
 
@@ -748,6 +750,16 @@ function gemsView() {
   $('#f-q').addEventListener('input', run); $('#f-c').addEventListener('change', run); run();
 }
 
+// how many spares each setting kept and dropped, so the numbers can be tuned
+function sparesBox() {
+  const S = (D.ov.spares || []).filter(s => s[4] || s[5] || s[6]); if (!S.length) return '';
+  const part = (line, head, num) => { const rows = S.filter(s => s[3] === line); return !rows.length ? '' : `<div class="scroll"><table><thead><tr><th>${head}</th><th class="n">${num}</th><th class="n">Kept</th><th class="n">Surplus</th><th class="n">Duplicate</th></tr></thead><tbody>
+    ${rows.map(s => `<tr><td>${esc(s[1])}</td><td class="n">${line ? s[2] : s[2] ? (s[2] > 0 ? '+' : '') + s[2] : 'same'}</td><td class="n">${s[4]}</td><td class="n">${s[5]}</td><td class="n">${s[6]}</td></tr>`).join('')}</tbody></table></div>`; };
+  return `<details style="margin:0 0 14px"><summary style="cursor:pointer;padding:8px 0;font-weight:600">How many spares are kept per line</summary>
+    <p class="small">Each artifact counts at its best line. Duplicates are likely sells. Artifacts to sell for other reasons are left out. The numbers are settings: change them in the Team builder under "Artifact spares to keep", or ask Claude.</p>
+    ${part(true, 'Line', 'Keep per line')}${part(false, 'Element or type', 'More or fewer')}</details>`;
+}
+
 function artifactsView() {
   const q = qs();
   const A = D.arts;
@@ -756,7 +768,7 @@ function artifactsView() {
   <label>Verdict<select id="f-g"><option value="">All spares</option>${['sell','lsell','review','extra','keep','good','up','use'].map(g => `<option value="${g}" ${q.g === g ? 'selected' : ''}>${GROUPS[g]}</option>`).join('')}</select></label>
   <label>Kind<select id="f-k">${opts(['Attribute','Type'], q.k, 'Both kinds')}</select></label>
   <label>Element / type<select id="f-e">${opts(uniq(A.map(a => a.eo)), q.e, 'Any')}</select></label>
-  <div class="seg" role="group" aria-label="Layout"><button class="btn ${q.view !== 'table' ? 'on' : ''}" id="f-card">Cards</button><button class="btn ${q.view === 'table' ? 'on' : ''}" id="f-tab">Table</button></div></div><div id="out"></div>`;
+  <div class="seg" role="group" aria-label="Layout"><button class="btn ${q.view !== 'table' ? 'on' : ''}" id="f-card">Cards</button><button class="btn ${q.view === 'table' ? 'on' : ''}" id="f-tab">Table</button></div></div>${sparesBox()}<div id="out"></div>`;
   const run = () => {
     const f = {q: $('#f-q').value, g: $('#f-g').value, k: $('#f-k').value, e: $('#f-e').value, view: q.view}; setq('artifacts', f);
     const t = f.q.toLowerCase();
