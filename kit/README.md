@@ -15,4 +15,5 @@ You need your own account export from [SWEX](https://github.com/Xzandro/sw-expor
 **New in this version:** artifacts are judged by rolls in the lines a monster really wants, not by efficiency or grade. The Team
 builder can put damage first on tanks and bruisers, build a monster to survive or to kill one element, and pick the left and right
 artifact separately. It also counts bombs and continuous damage in planned kills, and the number of spare
-artifacts to keep can be set per line, element and type.
+artifacts to keep can be set per line, element and type. An optional deep search looks for
+the very best builds and says how much better each monster's runes could still get.
