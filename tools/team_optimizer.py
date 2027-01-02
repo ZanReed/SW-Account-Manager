@@ -383,7 +383,7 @@ DOT_RULES = {
 # effect has left at once (Zan 2027-01-02), and the effects are gone; 'turn' = one tick each, one turn shorter; 'keep' = fixed damage
 # of 5% of max HP each, the effects stay, not on a boss. Sath doubles the first two (my reading, not confirmed)
 DOT_BURST = {1362: 'use', 17513: 'use', 18013: 'use', 1312: 'turn', 25212: 'keep', 25712: 'keep'}
-DOT_IMMUNE_BOSS = {'dungeon', 'toa'}   # Abyss and ToA bosses are immune (Zan 2027-01-02); target "dot_immune": false overrides it (B10)
+DOT_IMMUNE_BOSS = {'dungeon', 'toa'}   # final Abyss bosses and ToA bosses are immune (Zan 2027-01-02); target "dot_immune": false for a mid-boss or B10
 DOT_DOUBLE = {'Living Hell (Passive)'}        # Sath: continuous damage deals twice as much to everyone
 DOT_SPREAD = {'Transfer Reaction (Passive)': 0.5}   # Groa: every other enemy loses half of what it dealt; not in boss battles, doesn't add up
 def _dot_spread(s): return DOT_SPREAD.get(s['name'], 0.5 if s.get('c2u') in (19214, 19614) else 0)
@@ -572,7 +572,7 @@ TEAM_HELP = """Team file keys (JSON):
                 after the last hit. Skills that set off bombs (Seara S3, Zibrolta S3, Carrack S3) need no enemy turn. What lands follows
                 the skill's rate and the target's RES, like any debuff
   (target) dot_pct 5: HP share one continuous damage effect takes per turn; "dot_immune": true = it never lands
-           (unset = true for a boss in content "dungeon" and "toa": Abyss and ToA bosses are immune; false for a B10 boss)
+           (unset = true for a boss in content "dungeon" and "toa": final Abyss and ToA bosses are immune; give false for a mid-boss such as Kuhn or a B10 boss)
   (unit) bomb_mult {"3": 5.4}: size of a bomb (x ATK, before skill-ups) the monster data doesn't have: John S3, the bombs on
                Firecracker, Bombardment and Dancing Star, Figaro's and Thuban's passives. Without it that bomb counts for nothing
   (kill check) effects_on_target 8: harmful effects on the target when the hits land; skills whose damage grows with them
@@ -2507,7 +2507,7 @@ def dot_bomb_text(r):
         if d['ticks']: out.append(f"continuous damage ticks on {T(d['ticks'])} of the target ({', '.join(f'{x:.1f}' for x in d['effects'])} effects on it) for about {d['expected'] - d['spread']:,.0f} in all, {(d['expected'] - d['spread']) / mhp:.0%} of its HP" + (', doubled by Sath' if d['double'] else ''))
         if d['spread']: out.append(f"Groa's spread from the other enemies adds about {d['spread']:,.0f}")
         if d['burst']: out.append(f"setting off the continuous damage adds about {d['burst']:,.0f}")
-    elif r.get('dots_blocked'): out.append('its continuous damage does nothing here: this target is immune to it' + (' (Abyss and Trial of Ascension bosses are)' if (r.get('target') or {}).get('boss') else ''))
+    elif r.get('dots_blocked'): out.append('its continuous damage does nothing here: this target is immune to it' + (' (final Abyss bosses and Trial of Ascension bosses are)' if (r.get('target') or {}).get('boss') else ''))
     elif r.get('dots_left'): out.append(f"{r['dots_left']:.1f} continuous damage effects are on it at the end, but it takes no turn in this plan, so they do nothing yet")
     return list(dict.fromkeys(out))
 

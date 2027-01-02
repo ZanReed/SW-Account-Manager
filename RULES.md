@@ -70,7 +70,8 @@ ROUND(((HP% + ATK% + DEF% + ACC% + RES%) / 40 + (SPD + CR) / 30 + CD / 35
   for bomb damage. ATK is read when the bomb is planted, and Brand on the target raises it. There are no crushing hits.
 - Continuous damage takes 5% of the target's max HP per effect at the start of each of its turns. Shields soak it, Sath doubles
   it, and Groa passes half of it on to every other enemy (not in boss battles). A target holds 10 effects
-  at most. A skill that blows them up deals every turn they have left. Abyss and Trial of Ascension bosses are immune.
+  at most. A skill that blows them up deals every turn they have left. The final
+  Abyss bosses and Trial of Ascension bosses are immune; Abyss mid-bosses such as Kuhn are not.
 - Stat-granting passives and HP-scaling skills use the unit's base stats, not its runed totals.
 - In RTA, DEF counts at 38.5% when scoring bulk (a DEF% roll is worth about 0.9 of an HP% roll). Units whose skills
   scale on DEF keep full DEF value.
