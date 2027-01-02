@@ -122,6 +122,9 @@ const ug = await page.evaluate(() => { const e = $('usual'), was = e.value, on =
   e.value = was; e.dispatchEvent(new Event('input', { bubbles: true })); return { was, on: on === undefined, off, back: teamFile().usual_gear === undefined }; });
 check('page: the usual gear choice reaches the team file', ug.was === 'yes' && ug.on && ug.off === false && ug.back, JSON.stringify(ug));
 
+// the deep search is a choice: it reaches the team file, and only then
+const ds = await page.evaluate(() => { const e = $('quality'), was = e.value, set = v => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); return [teamFile().search, $('eta').textContent]; }; const r = { was, deep: set('deep'), full: set('full') }; set(was); return r; });
+check('page: deep search reaches the team file only when picked', ds.was === 'full' && ds.deep[0] === 'deep' && /^Up to about/.test(ds.deep[1]) && ds.full[0] === undefined, JSON.stringify(ds));
 await page.$eval('#quality', e => { e.value = 'quick'; e.dispatchEvent(new Event('change', { bubbles: true })); });
 await page.click('#run');
 await page.waitForTimeout(500);

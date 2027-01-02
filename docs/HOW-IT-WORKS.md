@@ -201,6 +201,8 @@ How much is kept depends on the run (`search_width`). When the team has planned 
 This finds a very good build, not a guaranteed best one. A test compares the normal search with checking every
 combination on six small random boxes, and it must find the best score there to within 0.2%.
 
+The **deep search** closes that gap when the player asks for it (step 9).
+
 If no build passes the limits, the search runs once more, steered toward the limits instead of the score. Only after
 that does it say "no build".
 
@@ -287,6 +289,7 @@ new version has to prove itself against the old one, or it is thrown away.
    search instead. Everyone else keeps their build. The monster may keep the speed it had, even outside its speed range,
    as long as the simulated moves stay the same. A kill that fails only because of the move order is skipped, since more
    damage can't fix that.
+   - **Dig for the best build** (`deep_pass`), only when the team file says `"search": "deep"`. See below.
 2. **Check the weaker skill** (`weaker_skill_pass`). On auto, a monster may use either skill. If a kill works with one skill
    but not the other, the team is built again for the skill that fails. The new build is kept only if every kill still
    works.
@@ -312,6 +315,26 @@ In the example, two of these passes do something you can see in the report:
   That is the kill-chance score from step 3 at work.
 - *"Usual gear kept: Bernard (artifacts)."* The search had picked two artifacts from storage for him. His usual ones do the
   job just as well: his speed is the same, and the kill stays at 70.1%.
+
+#### The deep search (`deep_pass`, `deep_gear`, `ExactRunes`)
+
+The normal search can lose the best build on the way. The deep search starts from its result, so it can only end level or
+better. It has three layers:
+
+- **Runes for one monster** (`ExactRunes`). Runes that another rune of the same set and slot beats or ties on every stat go
+  first. Then the search turns the score into a question of weight: give every stat a price, and a build that beats the best
+  one so far must be worth at least a certain amount at those prices. Partial builds that can't reach that amount, even with
+  the most valuable runes left, are dropped. This is safe, unlike the beam. When nothing is left, the build in hand is proven
+  to be the best. If that takes too long, the same sum gives a limit, such as "other runes could add at most 1%".
+- **Artifacts and relic** (`deep_gear`). Runes and artifacts take turns again, and then the next best artifact and relic
+  combinations each get their own best runes. This part is not proven: the limit is for the runes, with the artifacts and
+  relic held.
+- **The team** (the deep section in `_optimise`). Each monster is built from the runes its teammates leave. Then each one gets
+  first pick of everything, which shows how far it is from the best it could ever have. If that is worth it, it takes those
+  runes, and the monsters it took them from are built again. The trade stands when the changes add up to a gain and nobody
+  loses more than the limit for trades.
+
+With planned kills, the deep result is kept only when the kills are at least as sure as before.
 
 When `upgrade_hunt` is on, the report also tries the grindstones and gems you own on the chosen runes, and lists the ones
 that raise the success rate most. It leaves speed alone on runes that several decks share.
@@ -417,6 +440,7 @@ quickest way to learn why a strange-looking line exists.
 | Extra turns, attack bar effects | `atb_simulate`, **and** the same code in `atb_sim.py` |
 | A new goal or a different score | The end of `fn`, inside `make_fn`, and the stats it cares about in `fn.dims` |
 | How wide the search is | `search_width`, `SEARCH_QUICK` and `SEARCH_WIDE` in `team_optimizer.py` |
+| How long the deep search may take | `DEEP_SECONDS` and `DEEP_PAIRS` in `SETTINGS` |
 | Artifacts for runs where DEF break misses | `break_miss_pass` in `team_optimizer.py` |
 | When supports keep their own gear | `usual_gear_pass` in `team_optimizer.py` |
 | A build style | `STYLES` in `team_optimizer.py` |
@@ -448,7 +472,8 @@ Then add a check to the tests, and read [CONTRIBUTING.md](../CONTRIBUTING.md) be
 
 ## 10. What it does not do
 
-- It doesn't promise the single best build. See step 4.
+- It doesn't promise the single best build. See step 4. The deep search can prove it for one monster's runes, not for a whole
+  team.
 - It doesn't simulate whole fights. Enemies take turns in the turn order, but their skills are not played.
 - Violent procs are not counted in the turn order.
 - Speed buffs a monster gives itself through a passive are not in the optimizer's turn order.

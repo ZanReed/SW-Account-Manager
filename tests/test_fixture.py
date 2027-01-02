@@ -70,6 +70,20 @@ for u in units:
 bern = next(u for u in units if u.name == 'Bernard')
 check('team: the speed unit is faster than base speed', bern.result['spd'] > bern.m['spd'], str(bern.result['spd']))
 
+# deep search: never below the normal search, same rules, and it says what is left
+_lim = T.DEEP_SECONDS; T.DEEP_SECONDS = 15
+_dt = {'content': 'rta', 'units': [dict(name='Galleon', goal='bruiser', floors={'CR': 40}), dict(name='Julie', goal='damage', skill=3)]}
+_n = T.optimise(json.loads(json.dumps(_dt)), T.Account(D), DATA, log=lambda *a: None)
+_d = T.optimise(dict(_dt, search='deep'), T.Account(D), DATA, log=lambda *a: None)
+T.DEEP_SECONDS = _lim
+_sum = lambda res: sum(b.result['score'] / a.result['score'] for a, b in zip(_n[0], res[0]))
+_ids = [r_['id'] for u in _d[0] for r_ in u.result['runes']]
+check('deep search: the team is at least as good as the normal one', _sum(_d) >= 2 - 1e-6, str(_sum(_d)))
+check('deep search: twelve runes, none shared', len(_ids) == 12 == len(set(_ids)))
+check('deep search: keeps the floor', next(u for u in _d[0] if u.name == 'Galleon').result['stats']['cr'] >= 40)
+check('deep search: the notes say what it did', getattr(_d[1], 'deep', None) and _d[1].deep['text'] in _d[3] and (not _d[1].deep['kept'] or all(i.get('text') for i in _d[1].deep['units'].values())), str(getattr(_d[1], 'deep', None)))
+check('deep search: the normal search is unchanged without it', not getattr(_n[1], 'deep', None) and not any('Deep search' in x for x in _n[3]))
+
 # build styles (2026-12-21): player-picked direction with soft targets
 def _style(**kw):
     t = {"content": "rta", "units": [dict(name='Galleon', **kw)]}

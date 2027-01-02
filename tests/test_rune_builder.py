@@ -250,6 +250,30 @@ for seed in range(6):
     worst = min(worst, float(sc) / best)
 check('beam + refine vs exhaustive search on 6 random boxes (worst ratio to the true best)', round(worst, 4), 1.0, 0.002)
 
+# deep search: on small boxes it must find the very best build, and a limit it states must hold (floors, speed caps, relics,
+# artifact lines, Intangible and wanted sets included)
+import time as _time
+_cases = [dict(goal='damage', skill=3), dict(goal='bruiser', skill=3), dict(goal='speed'), dict(goal='tank'), dict(goal='bruiser', skill=3, floors={'CR': 40, 'ACC': 10}),
+          dict(goal='tank', min_sets={'Energy': 1}), dict(goal='bruiser', skill=3, two_sets=['Blade', 'Energy']), dict(goal='damage', skill=3, floors={'HP+': 6000})]
+_seen = []; _missed = []; _wrong = []; _proven = 0
+for seed in range(16):
+    rng = np.random.default_rng(100 + seed); box = random_box(rng, 5); u = unit(abi, **_cases[seed % 8])
+    lo, hi = (0, 10_000) if seed < 8 else (u.m['spd'] + 20, u.m['spd'] + 70)
+    L = [{}, {219: 20, 221: 30}, {222: 20, 223: 20}][seed % 3]; rel = None
+    f = T.make_fn(u, ctx(), L, {'HP': 1500, 'ATK': 0, 'DEF': 100}, {}, set(), lo, hi, relic=rel)
+    combos = [list(c) for c in itertools.product(*[[r for r in box if r['slot'] == s] for s in range(1, 7)])]
+    sc = T.score_many(combos, f, [3]); best = float(sc.max())
+    if best < -1e17: continue
+    ok_ = np.flatnonzero(sc > -1e17); start = combos[int(rng.choice(ok_))]   # from any legal build, not a good one
+    got = T.ExactRunes(u, f, f, box, lambda r: True).solve(start, _time.time() + 60)
+    _seen.append(seed); _proven += got[2] == 0
+    if got[0] < best * (1 - 1e-9): _missed.append((seed, got[0] / best, got[2]))
+    if abs(float(T.score_many([got[1]], f, [3])[0]) - got[0]) > 1e-6 * abs(best) or (got[2] is not None and best > got[0] * (1 + got[2]) * (1 + 1e-6)): _wrong.append(seed)
+check('deep search vs every combination: enough boxes had a legal build', len(_seen) >= 10, True)
+check('deep search vs every combination: finds the best build', _missed, [])
+check('deep search vs every combination: no false limit', _wrong, [])
+check('deep search vs every combination: proves most of them', _proven >= len(_seen) * 0.8, True)
+
 # ------------------------------------------------------------------ 7. rune efficiency and rune score (efficiency doc examples)
 def rune(slot, main, level, subs, innate=(0, 0), set_id=13, cls=6, extra=5):
     return dict(rune_id=1, slot_no=slot, set_id=set_id, **{'class': cls}, extra=extra, upgrade_curr=level, pri_eff=[main, 0],

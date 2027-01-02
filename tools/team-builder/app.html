@@ -162,7 +162,7 @@ main{padding-bottom:110px}
 <label class="f">Other options for each monster<select id="alts"><option value="yes">Show up to nine other builds on each result card</option><option value="no">Off</option></select></label>
 <label class="f">Second pass<select id="trade"><option value="no">Off: each monster keeps what it picked</option><option value="yes">Trade runes back between monsters (two to four times slower)</option></select></label>
 <label class="f">Gear for supports<select id="usual"><option value="yes">With planned kills, keep the gear they usually wear unless a swap improves a kill</option><option value="no">Always pick the best free gear</option></select></label>
-<label class="f">Search<select id="quality"><option value="full">Thorough (about 30 seconds per monster on a computer)</option><option value="quick">Quick (faster, can miss the best build)</option></select></label>
+<label class="f">Search<select id="quality"><option value="full">Thorough (about 30 seconds per monster on a computer)</option><option value="quick">Quick (faster, can miss the best build)</option><option value="deep">Deep (several minutes per monster, says how much better a build could still get)</option></select></label>
 </div></details>
 </section>
 
@@ -218,6 +218,7 @@ main{padding-bottom:110px}
 <div class="seg" id="viewsw2" role="group" aria-label="Stats shown as" style="grid-template-columns:repeat(2,1fr)"></div>
 <div id="rbar" class="fbar" hidden></div>
 <div class="chg" id="changes"></div>
+<p id="deepnote" hidden></p>
 <p class="mut" id="chgnote"></p>
 <div id="upg" style="display:flex;flex-direction:column;gap:6px"></div>
 <div id="lcmp" style="display:flex;flex-direction:column;gap:6px"></div>
@@ -451,6 +452,7 @@ function teamFile() {
   if (state.leader) t.leader = state.leader;
   if (state.keep === 'yes') t.keep_speed_order = true;
   if (state.trade === 'yes') t.trade_back = true;
+  if (state.quality === 'deep') t.search = 'deep';
   if (state.usual === 'no') t.usual_gear = false;
   if (state.hunt === 'yes') t.upgrade_hunt = true;
   if (state.alts !== 'no') t.alternatives = true;
@@ -1385,8 +1387,8 @@ function sync() {
   if (!$('manual').checked) $('json').value = JSON.stringify(teamFile(), null, 2);
   const b = $('run');
   if (!running) { b.disabled = !EXPORT || !state.units.length; b.textContent = !EXPORT ? 'Load your export first' : !state.units.length ? 'Add a monster first' : `Optimize ${state.units.length} monster${state.units.length > 1 ? 's' : ''}`; }
-  const per = state.quality === 'quick' ? 13 : 32, secs = state.units.length * per;
-  $('eta').textContent = state.units.length ? `About ${secs < 90 ? secs + ' seconds' : Math.round(secs / 60) + ' minutes'} on a computer, longer on a phone.` : '';
+  const per = state.quality === 'quick' ? 13 : state.quality === 'deep' ? 32 + 2 * (+optSettings().DEEP_SECONDS || 90) : 32, secs = state.units.length * per;
+  $('eta').textContent = state.units.length ? `${state.quality === 'deep' ? 'Up to about' : 'About'} ${secs < 90 ? secs + ' seconds' : Math.round(secs / 60) + ' minutes'} on a computer, longer on a phone.` : '';
   if (!running) { $('runreview').disabled = !EXPORT || !$('rerr').hidden; $('runreview').textContent = EXPORT ? 'Review my box' : 'Load your export first'; }
   const w = warnings(); if (!running) { $('status').className = w.length ? 'err' : 'mut'; $('status').textContent = w.join(' '); }
   try { localStorage.setItem('sw-team-builder-v1', JSON.stringify(state)); } catch (e) {}
@@ -1576,6 +1578,7 @@ def compare(units, ctx, acc, team):
         if best: row['best'] = best[4]
         if res.get('locked'): row['locked'] = res['locked']
         if res.get('style'): row['style'] = res['style']
+        if res.get('deep'): row['deep'] = {'text': res['deep'].get('text')}
         row['ids'] = [x['id'] for x in res['runes']]; row['aids'] = [a['id'] for a in res['arts']]
         row['alts'] = [dict(_eval(u, ctx, a['runes'], res['arts'], res['relic'], spec_ts, buffs), label=a['label'], ids=[x['id'] for x in a['runes']], differ=sum(1 for x in a['runes'] if x['id'] not in set(row['ids']))) for a in (res.get('alts') or [])]
         if best: row['cur'] = best[0]; row['source'] = best[1]
@@ -1598,6 +1601,7 @@ def run(team_text, quick):
                 od = 'out/deck-%d' % (i + 1)
                 T.write_report(units, ctx, check, notes, acc, _C['data'], od, dt)
                 r['decks'].append({'name': name, 'files': _files(od)})
+                if getattr(ctx, 'deep', None): r['deep'] = (r['deep'] + ' ' if r.get('deep') else '') + name + ': ' + ctx.deep['text']
                 try:
                     rows = compare(units, ctx, acc, dt)
                     for row in rows: row['name'] = name + ' · ' + row['name']
@@ -1607,6 +1611,7 @@ def run(team_text, quick):
         units, ctx, check, notes = T.optimise(team, acc, _C['data'])
         T.write_report(units, ctx, check, notes, acc, _C['data'], 'out', team)
         r = {'files': _files('out')}
+        if getattr(ctx, 'deep', None): r['deep'] = ctx.deep['text']
         if getattr(ctx, 'turn_results', None): r['turns'] = ctx.turn_results
         if getattr(ctx, 'wave_results', None): r['waves'] = [ctx.wave_results[k_] for k_ in sorted(ctx.wave_results)]
         if getattr(ctx, 'speed_ladder', None): r['ladder'] = ctx.speed_ladder
@@ -1637,18 +1642,19 @@ function newWorker() { exportSent = false; workerSpoke = false;
   worker.onerror = e => { if (!blobWorker && !workerSpoke) { blobWorker = true; try { worker.terminate(); } catch (x) {} worker = null; start_run(runKind); return; } finish('The page\'s Python worker stopped: ' + (e.message || 'unknown error')); }; }
 let doneUnits = 0, totalUnits = 1, t0 = 0, runKind = 'team', lastReview = '', lastSummary = '';
 const statusEl = () => $(runKind === 'review' ? 'rstatus' : 'status');
-let stageText = '', stageAt = 0, ticker = null, optAt = 0, unitAt = 0, unitWeights = [], tradeNow = '';
+let stageText = '', stageAt = 0, ticker = null, optAt = 0, unitAt = 0, unitWeights = [], tradeNow = '', deepNow = '', doneNames = new Set();
 const GOAL_WEIGHT = { speed: 0.12, tank: 0.4, damage: 0.9, bruiser: 1.1 };
 function tick() {
   if (!running) return;
   const secs = Math.round((Date.now() - t0) / 1000), inStage = Math.round((Date.now() - stageAt) / 1000), st = statusEl();
   let s = `${stageText} · ${secs < 60 ? secs + ' s' : Math.floor(secs / 60) + ' min ' + (secs % 60) + ' s'} so far`;
   if (/^Loading/.test(stageText) && inStage > 60) s += '. Loading is taking unusually long. It gives up by itself after a few minutes and says why.';
-  else if (/^Optimizing/.test(stageText)) s += tradeNow ? `. First pass done. Second pass: checking whether ${tradeNow} should take runes from another monster.` : `. Working on monster ${Math.min(doneUnits + 1, totalUnits)} of ${totalUnits}.`;
+  else if (/^Optimizing/.test(stageText)) s += deepNow ? `. ${deepNow}.` : tradeNow ? `. First pass done. Second pass: checking whether ${tradeNow} should take runes from another monster.` : `. Working on monster ${Math.min(doneUnits + 1, totalUnits)} of ${totalUnits}.`;
   st.className = 'mut'; st.textContent = s;
   if (runKind !== 'team') return;
   const box = $('barbox'), lab = $('barlab');
   if (!/^Optimizing/.test(stageText)) { box.classList.add('wait'); box.removeAttribute('aria-valuenow'); lab.textContent = 'Getting ready…'; return; }
+  if (deepNow) { box.classList.add('wait'); box.removeAttribute('aria-valuenow'); lab.textContent = deepNow; return; }
   if (tradeNow) { box.classList.add('wait'); box.removeAttribute('aria-valuenow'); lab.textContent = `Second pass · checking ${tradeNow}`; return; }
   box.classList.remove('wait');
   // each monster's share of the work depends on its goal (a speed build is quick, a damage or bruiser build is slow)
@@ -1720,6 +1726,7 @@ function drawChanges(rows, err) {
     if (GOAL_SCORE[r.goal]) line(r.goal === 'tank' && (x => x && (x.artDmg || x.dmgFirst))(state.units.find(x => x.name === r.name)) ? 'Damage and bulk score' : GOAL_SCORE[r.goal], r.cur ? r.cur.score : 0, r.new.score, true);
     art.append(tb);
     if (r.steps) art.append(el('details', rows.length <= BIG ? { open: '' } : {}, el('summary', { text: 'Full build: every rune and artifact' }), fullBuild(r)));
+    if (r.deep && r.deep.text) art.append(el('span', { class: 'mut', text: 'Deep search: ' + r.deep.text }));
     if (r.style) { const f = (k, x) => (k.endsWith('+') ? '+' : '') + fmt(x);
       art.append(el('span', { class: 'mut', text: `Build style: ${r.style.label} (${r.style.strength}). ` + (r.style.targets.length ? r.style.targets.map(t => `${styleKeyLabel(t.key)} ${f(t.key, t.have)} of ${f(t.key, t.want)}${t.met ? '' : ' (short)'}`).join(', ') + '.' : '') + (r.style.dropped.length ? ` ${r.style.dropped.map(styleKeyLabel).join(' and ')} target dropped: this monster's damage can't crit or doesn't use it.` : '') })); }
     if (r.cur && !r.cur.ok) art.append(el('span', { class: 'mut', text: 'The build it has now does not meet the rules you set.' }));
@@ -1826,7 +1833,10 @@ function onMsg(ev) {
   const m = ev.data, st = statusEl();
   if (m.t === 'stage') setStage(m.s);
   else if (m.t === 'log') { if (runKind !== 'team') return; const lg = $('log'); lg.hidden = false; lg.textContent += m.s + '\n'; lg.scrollTop = lg.scrollHeight;
-    if (/: (speed|damage|bruiser|tank) score /.test(m.s)) { doneUnits++; unitAt = Date.now(); tick(); }
+    const sl = /^(.+?): (?:speed|damage|bruiser|tank) score /.exec(m.s);
+    // a deep search prints the finished builds again when it starts, so there each monster counts once
+    if (sl) { deepNow = ''; if (state.quality !== 'deep' || !doneNames.has(sl[1])) { doneNames.add(sl[1]); doneUnits++; } unitAt = Date.now(); tick(); }
+    if (m.s.startsWith('Deep search: ')) { deepNow = m.s; tick(); }
     const tb = /^Trade-back: checking (.+)$/.exec(m.s); if (tb) { tradeNow = tb[1]; tick(); } }
   else if (m.t === 'fail') finish(m.s);
   else if (m.t === 'done') {
@@ -1846,6 +1856,7 @@ function onMsg(ev) {
       } else { lastMd = f['team-report.md'] || ''; lastHtml = f['team-report.html'] || ''; $('report').srcdoc = lastHtml || '<pre>' + lastMd.replace(/</g, '&lt;') + '</pre>'; }
       $('result').hidden = false;
       lastUp = m.out.upgrades || null; lastWaves = m.out.waves || null; lastKills = m.out.kills || null; lastTurns = m.out.turns || null; lastLadder = m.out.ladder || null; drawRate(); drawUpgrades(); lastDeb = m.out.debuffs || null; drawDebRes();
+      $('deepnote').hidden = !m.out.deep; $('deepnote').textContent = m.out.deep || '';
       drawChanges(m.out.compare, m.out.compare_error); drawSteps(m.out.compare); drawLoggedCmp(m.out.compare);
       setRunning(false); st.className = 'ok'; st.textContent = `Done in ${secs} seconds.`; $('result').scrollIntoView(smooth);
     }
@@ -1861,7 +1872,7 @@ async function start_run(kind) {
   if (kind === 'team') {
     let team; try { team = JSON.parse($('json').value); } catch (e) { return finish('The team file is not valid JSON: ' + e.message); }
     const allU = team.decks ? team.decks.flatMap(d => d.units || []) : (team.units || []);
-    doneUnits = 0; tradeNow = ''; totalUnits = allU.length || 1; unitWeights = allU.map(u => u.locked ? 0.02 : GOAL_WEIGHT[u.goal] || 1); $('log').textContent = ''; $('bar').style.width = '0';
+    doneUnits = 0; tradeNow = deepNow = ''; doneNames.clear(); totalUnits = allU.length || 1; unitWeights = allU.map(u => u.locked ? 0.02 : GOAL_WEIGHT[u.goal] || 1); $('log').textContent = ''; $('bar').style.width = '0';
     msg.team = JSON.stringify(team); msg.quick = state.quality === 'quick';
   }
   if (kind === 'review') msg.settings = JSON.stringify(reviewSettings());
