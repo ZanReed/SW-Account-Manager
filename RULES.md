@@ -66,7 +66,12 @@ ROUND(((HP% + ATK% + DEF% + ACC% + RES%) / 40 + (SPD + CR) / 30 + CD / 35
   monster screen shows it). A CD slot 4 can work too.
 - Damage over time teams with Haegang, and Lamiella with Amber, want no bonus crit rate. CR and CD count as zero on monsters
   that only play in those teams.
-- Bombs can't crit: CR and CD do nothing for bomb damage. There are no crushing hits.
+- Bombs scale off the planter's ATK. They can't crit or glance and ignore DEF and the elemental matchup, so CR and CD do nothing
+  for bomb damage. ATK is read when the bomb is planted, and Brand on the target raises it. There are no crushing hits.
+- Continuous damage takes 5% of the target's max HP per effect at the start of each of its turns. Shields soak it, Sath doubles
+  it, and Groa passes half of it on to every other enemy (not in boss battles). A target holds 10 effects
+  at most. A skill that blows them up deals every turn they have left. The final
+  Abyss bosses and Trial of Ascension bosses are immune; Abyss mid-bosses such as Kuhn are not.
 - Stat-granting passives and HP-scaling skills use the unit's base stats, not its runed totals.
 - In RTA, DEF counts at 38.5% when scoring bulk (a DEF% roll is worth about 0.9 of an HP% roll). Units whose skills
   scale on DEF keep full DEF value.
@@ -132,6 +137,8 @@ RES rolls count only when the rune fits a build that reaches 100 RES. They are c
   5 = 286, 4 = 358, 3 = 477.
 - Speed buff % = 30% x (1 + Speed Increasing Effect %), cut to a whole number. The buffed speed itself is not rounded
   for turn order.
+- Chilling gains about 15 speed for each buff on him, before the speed buff multiplies: his own skill 2 (speed and crit rate)
+  is worth (speed + 30) x 1.3. Will and Shield count from the start of the battle, so he moves earlier than his listed speed.
 - Towers apply in RTA too, speed totem included.
 - RTA speed leads aren't guaranteed (bans, leader pick): a team must move in the planned order with towers only and
   with towers plus its lead.
@@ -200,6 +207,8 @@ and ACC, and enemies are allowed to move. For solo Rift Raid level 5 a safe star
 - The bar is the account's own quality in that line. Starting out, one or two rolls are worth keeping. Spares that are as good
   as what is worn but outclassed by better ones with the same line are marked as surplus.
 - Lines only a few monsters want (Bomb, co-op, many skill lines): keep only the best few per element or type.
+  The review keeps 2 per line there and 5 per widely wanted line. Each kind of line, element and type has its own number
+  (the `SPARE_` settings).
 - Key for many: damage dealt on and taken from an element, additional damage by SPD, HP and ATK on multi-hit skills, and CRIT
   DMG of the main attack skill on Attack types. ATK UP effect is key on the type side when the team brings the buff.
 - Skill Accuracy is key when one skill needs it. A monster that needs accuracy on every skill gets it from runes.

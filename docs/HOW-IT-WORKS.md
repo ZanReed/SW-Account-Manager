@@ -250,7 +250,7 @@ the example:
 
 This list decides what counts in the next step. `time_debuffs` and `time_buffs` compare it with the plan. A DEF break only
 helps hits that come after it, and a buff only helps while it lasts. When a dungeon is planned wave by wave, bars reset
-between waves and cooldowns carry over.
+between waves and cooldowns carry over. Buffs are counted for Chilling, who gains speed with each one (`SPD_PER_BUFF`).
 
 For those wave-by-wave plans, `speed_slack` then plays the moves again with one monster a little slower each time, up to 10
 speed. The report says how much speed each monster can lose before the order changes. A monster with none to spare breaks
@@ -362,7 +362,8 @@ standard library.
    comparison with your standard. Swift and Vampire runes get a second look as damage runes. A locked rune is marked for a
    check, never as a plain sell.
 5. **Do the same for artifacts** (`Review.artifacts`). `Review.profile` works out which artifact lines each monster wants
-   from its stats and skills. Spare artifacts are then matched to the monsters they fit best.
+   from its stats and skills. Spare artifacts are then matched to the monsters they fit best. Of each line,
+   only the best few per element or type are kept: `spare_cap` adds the line's `SPARE_` setting to the one of the element or type.
 
 An example from the test account, a +15 Guard slot 2 DEF% rune with HP% 8+5, SPD 4, HP 1,044 and DEF 17:
 

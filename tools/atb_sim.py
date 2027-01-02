@@ -21,6 +21,8 @@ Rules (Zan 2026-12-10/11; same model as team_optimizer.simulate, which matches S
   start of the receiver's turn (same timing as here).
 - AI: fill/boost skills are used whenever available (Zan: Garuda always uses S2 when it can, on the lowest-bar ally);
   otherwise the highest-numbered available active skill. Override per unit with "ai": [3, 1] (slots in priority order).
+- Chilling's passive: +15 speed for each buff on him (Zan 2027-01-02), before the speed buff multiplies. Counted: speed buff,
+  buffs from his own and teammates' skills that always land, and "start_buffs" (Will, Shield). Not counted: stolen buffs.
 - Additional Turn (e.g. Talia S2): the unit moves again right away.
 - Enemies only race for turns (their skills are not modelled).
 
@@ -31,7 +33,8 @@ plan.json:
    "units": [{"name": "Agrius", "spd": 280, "spd_up_effect": 17}, {"name": "Teon", "spd": 305}, ...],
    "enemies": [{"name": "Boss", "spd": 163}], "turns": 12}
   Unit keys: name (as in the monster data), optional element / awaken, spd (combat SPD, with lead and tower),
-  spd_up_effect (artifact Speed Increasing Effect %), ai (skill slot priority), bar (starting attack bar %, default 0), skills (override: list of
+  spd_up_effect (artifact Speed Increasing Effect %), ai (skill slot priority), bar (starting attack bar %, default 0),
+  start_buffs (buffs up at the start and their turns, e.g. {"Immunity": 1, "Shield": 3}), skills (override: list of
   {"slot", "cd", "fill", "team_atb", "self_atb", "team_spd", "target_spd", "extra_turn"}).
 """
 import argparse, gzip, json, math, os, re, sys
@@ -55,6 +58,10 @@ FULL_BAR = {**{i: 'sure' for i in (9114, 14907, 14908, 14910, 15708, 15709, 1740
             **{i: 'kill' for i in (17214, 17714)}, **{i: 'full' for i in (5508, 5509, 5515)}, **{i: 'death' for i in (15512, 21015)}}
 ALLY_TURN = {2615, 9714, 18815}   # gives a teammate a turn at once (taken as the one with the lowest attack bar)
 KILL_CD = {2062: 1, 2077: 1}      # Raoq 2A: a kill also takes 1 turn off his cooldowns
+SPD_PER_BUFF = {11511: 15}        # Chilling's The Cunning: about 15 flat speed per beneficial effect on him (Zan 2027-01-02). The speed buff
+                                  # multiplies it too: SWGT's 39 for two buffs, one of them the speed buff, is 2 x 15 x 1.3
+COUNTED_BUFFS = {'Increase ATK', 'Increase DEF', 'Increase CRI Rate', 'Increase CRIT Rate', 'Increase CRI Resist', 'Immunity', 'Shield', 'Recovery',
+                 'Invincible', 'Endure', 'Reflect DMG', 'Counter', 'Soul Protection', 'Defend', 'Threat'}   # besides the speed buff
 CHARGED = {8016, 8017, 8018, 8019, 8020, 8036, 8037, 8038, 8039, 8040}   # Samurai skill 4 needs charging up: used only when "ai" names it
 
 def buff_pct(base, effect_pct=0, team_pct=0):
@@ -69,7 +76,7 @@ def skill_effects(s):
     cd = s.get('cd')
     if cd: cd = cd - sum(1 for u in s.get('ups', []) if 'Cooltime Turn -1' in u)
     e = dict(slot=s['slot'], name=s.get('name', ''), cd=cd or 0, fill=0, team_atb=0, self_atb=0, team_spd=0, target_spd=0,
-             self_spd=0, extra_turn=False, passive='(Passive)' in s.get('name', ''), gives={})
+             self_spd=0, extra_turn=False, passive='(Passive)' in s.get('name', ''), gives={}, marks=[])
     sid = s.get('c2u'); e.update(turn_if=EXTRA_TURN.get(sid), bar_if='sure', attack=bool(s.get('mult', 1)), ally_turn=sid in ALLY_TURN, kill_cd=KILL_CD.get(sid, 0), charged=sid in CHARGED)
     for nm, ch, qty, aoe, selfe in s.get('eff', []):
         if nm == 'Increase ATB':
@@ -83,6 +90,9 @@ def skill_effects(s):
         elif nm in ONE_ALLY_BUFF and not aoe and not selfe: e['gives'][ONE_ALLY_BUFF[nm]] = qty or 1
         elif nm == 'Additional Turn' and selfe:
             e['extra_turn'] = True; e['turn_if'] = e['turn_if'] or ('sure' if ch == 100 else 'maybe')
+        if nm in COUNTED_BUFFS and (ch == 100 or (ch == 0 and not e['passive'])):   # only the ones that are sure to come
+            e['marks'].append((nm, 'all' if aoe else 'self' if selfe else 'one', qty if 0 < qty <= 5 else 2))   # a shield's number can be its size
+    if sid in SPD_PER_BUFF: e['self_spd'] = 0; e['spd_per_buff'] = SPD_PER_BUFF[sid]   # the data tags the passive as a speed buff
     if sid in EXTRA_TURN: e['extra_turn'] = True
     if sid in FULL_BAR: e['self_atb'] = 100; e['bar_if'] = FULL_BAR[sid]
     if sid in ALLY_TURN or sid == 9114: e['fill'] = 100   # 9114: Yeonhong fills an ally's bar and her own
@@ -114,16 +124,19 @@ def simulate_plan(plan, data=None, log=None):
                       buff_self_new=False, skills=sk, cdleft={s['slot']: int((u.get('cd_start') or {}).get(s['slot'], 0)) for s in sk}, ai=u.get('ai'), order=i,
                       every_spd=max([s['self_spd'] for s in every] + [u.get('self_spd_every_turn', 0)]), joined_by=u.get('joined_by'),
                       pas=pas, extra=u.get('extra_turns'), sure_crit=bool(u.get('sure_crit')), kills=set((plan.get('kill_turns') or {}).get(key, ())),
-                      nturn=0, foe=False, acted=bool(u.get('first_turn_bonus')) or key in (plan.get('acted') or ())))
+                      nturn=0, foe=False, acted=bool(u.get('first_turn_bonus')) or key in (plan.get('acted') or ()),
+                      per_buff=sum(s.get('spd_per_buff', 0) for s in pas), marks={k: [n, False] for k, n in (u.get('start_buffs') or {}).items()}))
     for j, e in enumerate(plan.get('enemies', [])):
         U.append(dict(name=e.get('name', f'Enemy{j + 1}'), side='E', spd=e['spd'], eff=0, bar=0.0, buff=0, buff_self_new=False,
-                      skills=[], cdleft={}, ai=None, order=100 + j, every_spd=0, pas=[], extra=None, sure_crit=False, kills=set(), nturn=0, foe=False, acted=False))
+                      skills=[], cdleft={}, ai=None, order=100 + j, every_spd=0, pas=[], extra=None, sure_crit=False, kills=set(), nturn=0, foe=False, acted=False, per_buff=0, marks={}))
     allies = [u for u in U if u['side'] == 'A']
     # Necropolis boss 'The Time of the Dead': every unit's attack speed is capped ("spd_cap") and skill effects that move the
     # attack bar don't activate ("atb_effects": false). The cap's value has no hard data.
     cap_ = plan.get('spd_cap') or 0; atb_on = plan.get('atb_effects', True) is not False
+    def n_buffs(u): return (u['buff'] > 0) + len(u['marks'])
     def eff_spd(u):
-        v = u['spd'] * (1 + buff_pct(30, u['eff'], team_eff) / 100) if u['buff'] > 0 else u['spd']
+        v = u['spd'] + u['per_buff'] * n_buffs(u)   # Chilling: faster with every buff on him
+        if u['buff'] > 0: v *= 1 + buff_pct(30, u['eff'], team_eff) / 100
         return min(v, cap_) if cap_ else v
     def pick(u):
         ready = [s for s in u['skills'] if u['cdleft'][s['slot']] <= 0 and (not s.get('charged') or s['slot'] in (u['ai'] or ()))]
@@ -160,8 +173,12 @@ def simulate_plan(plan, data=None, log=None):
                     foe_moved = True
                     for a in allies: a['foe'] = True   # it may have been hit
                 s = pick(mover) if mover['side'] == 'A' else None
-                note = []; given = None
+                note = []; given = None; counts = {a['name']: n_buffs(a) for a in allies if a['per_buff']}
+                def mark(a, k, n): a['marks'][k] = [max(n, a['marks'].get(k, [0])[0]), a is mover]
+                for p in mover['pas']:   # a passive that buffs the whole team does it on each of its owner's turns
+                    for k, who, n in p.get('marks') or (): [mark(a, k, n) for a in allies if who == 'all']
                 if s:
+                    for k, who, n in s.get('marks') or (): [mark(a, k, n) for a in allies if who == 'all' or (who == 'self' and a is mover)]
                     if s['cd']: mover['cdleft'][s['slot']] = s['cd']
                     if s['fill'] and atb_on:
                         cand = [a for a in allies if a is not mover]
@@ -171,6 +188,7 @@ def simulate_plan(plan, data=None, log=None):
                             else: tgt['bar'] += s['fill']
                             note.append(f"fills {tgt['name']} +{s['fill']:g}% -> {tgt['bar']:.1f}%")
                             if s.get('gives'): given = dict(to=tgt['name'], buffs=s['gives'])
+                            for k, who, n in s.get('marks') or (): who == 'one' and mark(tgt, k, n)
                             if s['target_spd']: tgt['buff'] = max(tgt['buff'], s['target_spd']); note.append(f"SPD buff on {tgt['name']}")
                     if s['team_atb'] and atb_on:
                         for a in allies:
@@ -201,6 +219,9 @@ def simulate_plan(plan, data=None, log=None):
                 # end of turn: cooldowns and own buff count down
                 if mover['buff'] > 0 and not mover['buff_self_new']: mover['buff'] -= 1
                 mover['buff_self_new'] = False
+                mover['marks'] = {k: [n - (not new), False] for k, (n, new) in mover['marks'].items() if n - (not new) > 0}
+                more = [f"{a['name']} has {n_buffs(a)} buff{'' if n_buffs(a) == 1 else 's'}: +{a['per_buff'] * n_buffs(a)} SPD" for a in allies if a['per_buff'] and n_buffs(a) != counts[a['name']]]
+                if more: seq[-1]['notes'] = '; '.join(note + more)
                 for k in list(mover['cdleft']):
                     if s and k == s['slot']: continue
                     if mover['cdleft'][k] > 0: mover['cdleft'][k] -= 1

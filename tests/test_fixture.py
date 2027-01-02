@@ -151,6 +151,19 @@ ag_h = [k_['parts'][0]['crit'] for k_ in T.optimise(ag_team, T.Account(D_ag), DA
 check('Agrius: no DEF ignore against a faster boss or outside boss battles', abs(ag_h[0] - ag_h[4]) < 1, str(ag_h))
 check('Agrius: more damage the bigger the speed lead, and slow on the boss widens it', ag_h[0] <= ag_h[1] < ag_h[2] <= ag_h[3], str(ag_h))
 
+# ---- Chilling gains 15 speed per buff on him: Will and a teammate's Shield set are up from the start (Zan 2027-01-02)
+D_ch = json.loads(json.dumps(D)); ch_six = [u_ for u_ in D_ch['unit_list'] if len(u_['runes']) == 6]
+for u_, mid_ in zip(ch_six, (20711, 34112)): u_['unit_master_id'] = mid_
+def ch_run(sets, mate):
+    r_ = T.optimise({"content": "arena", "pool": "all", "turn_order": ["Chilling", "Agrius"], "target": {"max_hp": 40000, "def": 1200}, "turn_sim": {"enemies": [{"name": "E", "spd": 100}], "turns": 3},
+                     "units": [{"name": "Chilling", "goal": "speed", "two_sets": sets, "min_sets": {sets[0]: 1}}, {"name": "Agrius", "goal": "damage", "skill": 2, "two_sets": mate, "min_sets": {mate[0]: 1} if mate else {}}]},
+                    T.Account(D_ch), DATA, log=lambda *a: None)
+    c_ = next(u_ for u_ in r_[0] if u_.name == 'Chilling')
+    return T.start_buffs(c_, r_[0]), r_[1]
+ch_b, ch_x = ch_run(['Will'], ['Shield'])
+check('Chilling: Will and a teammate\'s Shield set are up at the start', ch_b == {'Immunity': 1, 'Shield': 3}, str(ch_b))
+check('Chilling: after skill 2 the turn order lists his own two buffs and the shield', 'Chilling has 3 buffs: +45 SPD' in ch_x.turn_results['moves'][0]['notes'], str(ch_x.turn_results['moves'][0]))
+
 # ---- a Homunculus uses the skills its copy has learned, not its first ones
 homu = T.learned_skills({'skills': [[10131012, 5], [10132021, 6], [10133030, 5], [10134000, 1]]}, DATA['1000113'])
 check('homunculus: the learned skills replace the first ones', [s_['name'] for s_ in homu['skills']] ==
@@ -258,6 +271,17 @@ hits_ = br_(1)['hits']
 check('Soul Barrier: one barrier for the whole team', br_(1)['expected'] < br_(1, 0)['expected'] and abs((br_(3)['expected'] / br_(3, 0)['expected']) - (3 * hits_ - 7) / (3 * hits_)) < 0.06,
       str((hits_, br_(3)['expected'] / br_(3, 0)['expected'])))
 check('Soul Barrier: it does not zero the build score', one_(bu_, target=bk_['target'])[0][0].result['score'] > 1000)
+
+# bombs and continuous damage in a whole build (2027-01-02): Taurus plants, Hemos leaves continuous damage, the enemy moves in between
+mid_ = lambda n_, a_: next(k_ for k_, m_ in DATA.items() if m_['name'] == n_ and m_['awaken'] == a_)
+bt_ = [{"name": "Taurus", "unit_master_id": mid_('Taurus', 1), "goal": "damage"}, {"name": "Hemos", "awaken": 2, "unit_master_id": mid_('Hemos', 2), "goal": "bruiser"}]
+bo_ = one_(bt_, kill_checks=[{"name": "golem", "target": {"def": 1200, "max_hp": 60000, "element": "Water", "res": 15}, "attackers": [{"unit": "Hemos", "skill": 2}, {"unit": "Taurus", "skill": 2, "enemy_turns": 2}]}])
+bk1_ = bo_[1].kill_results[0][0]; tau_ = bo_[0][0].result
+check('bombs and continuous damage reach the kill check and the report', bk1_.get('error') is None and bk1_['bombs'][0]['off'] and bk1_['dots']['ticks'] == 2 and any('bomb of Taurus S2 deals' in n_ for n_ in bo_[3]), str(bk1_))
+bw_ = lambda f_: one_(bt_, kill_checks=[{"name": "golem", "target": {"def": 1200, "max_hp": 5000, "element": "Water", "res": 15}, "attackers": [{"unit": "Taurus", "skill": 2, "enemy_turns": 2}]}], turn_sim={"enemies": [{"name": "golem", "spd": 50}], "enemy_turn_fails": f_})[1].kill_results[0][0]
+bw1_, bw2_ = bw_(False), bw_(True)
+check('a plan that waits for its bomb says so, and fails where an enemy turn loses the run', 'waits for 2 enemy turns' in bw1_['turn_note'] and abs(bw1_['chance'] - 0.85) < 0.02 and bw2_['chance'] == 0, str((bw1_['turn_note'], bw1_['chance'], bw2_['chance'])))
+check('a bomber is scored on its bomb', abs(tau_['score'] / (bk1_['bombs'][0]['damage']) - 1) < 1e-6, str((tau_['score'], bk1_['bombs'][0]['damage'])))
 
 ak_ = [{"name": "Wave 1 golem", "wave": 1, "target": {"def": 800, "max_hp": 9000, "element": None, "boss": False}}, {"name": "Wave 2 boss", "wave": 2, "target": {"def": 1500, "max_hp": 110000, "element": None, "boss": True}}]
 ts_ = {"enemies": [{"name": "golem", "spd": 90}], "waves": [{"name": "Wave 1", "enemies": [{"name": "golem", "spd": 90}]}, {"name": "Wave 2", "enemies": [{"name": "boss", "spd": 100}]}]}

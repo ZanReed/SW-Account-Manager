@@ -56,6 +56,20 @@ await page.fill('#u2-soniaatk', '2200');
 await page.waitForTimeout(300);
 check('page: Sonia-proof goes into the team file', /"sonia_proof": 2200/.test(await page.$eval('#json', e => e.value)));
 
+// bombs and continuous damage: a bomb skill can be listed on a planned kill, which then asks for the enemy's turns
+const bomb = await page.evaluate(() => { const keep = JSON.stringify(state); const mid = findByName('Taurus', 'Wind');
+  state.units = [{ name: 'Taurus', mid, goal: 'damage' }]; setMode('cairos'); state.kills = [{ ei: 'custom', hp: 30000, def: 1000, el: '', res: 15, atk: ['Taurus|2', '', ''], et: { 0: '2' } }];
+  applyPreset(state.units[0], 'nuker'); render(); const tf = teamFile();
+  const r = { turns: !!document.getElementById('k0et0'), hit: tf.kill_checks[0].attackers[0], cr: state.units[0].styleT.CR, m4: state.units[0].mains[4] }; state = JSON.parse(keep); attachOwned(); render(); return r; });
+check('page: a planned bomb asks for the enemy turns and passes them on', bomb.turns && bomb.hit.enemy_turns === 2 && bomb.hit.skill === 2, JSON.stringify(bomb));
+const im = await page.evaluate(() => { const keep = JSON.stringify(state); setMode('cairos'); const out = [['Abyss Hard', /Abyssal/], ['B10', /Ancient Giant/], ['Abyss Hard', /Kuhn/]].map(([st, nm]) => { state.dungeon = "Giant's Keep"; state.stage = st;
+  const ix = enemies().findIndex(e => e.boss && nm.test(e.n)); state.units = [{ name: 'Taurus', mid: findByName('Taurus', 'Wind'), goal: 'damage' }]; state.kills = [{ ei: String(ix), atk: ['Taurus|2', '', ''] }]; return teamFile().kill_checks[0].target.dot_immune; });
+  state = JSON.parse(keep); attachOwned(); render(); return out; });
+check('page: B10 bosses and Abyss mid-bosses take continuous damage, the final Abyss boss is left to the optimizer (immune)', im[0] === undefined && im[1] === false && im[2] === false, JSON.stringify(im));
+const jo = await page.evaluate(() => ['John', 'Figaro', 'Malaka'].map(n => { const mid = Object.keys(DATA).find(k => DATA[k].name === n); return [isBomber(mid), noBombSize(mid).length]; }));
+check('page: John and Figaro have a built-in bomb size, Malaka\'s Firecracker still asks for one', JSON.stringify(jo) === '[[true,0],[false,0],[true,1]]', JSON.stringify(jo));
+check('page: the nuker preset drops crit for a bomber', bomb.cr === 0 && bomb.m4.join() === 'ATK%', JSON.stringify(bomb));
+
 // stats and sets to aim for: shown per content, and the debuffer preset asks for the accuracy that content needs
 const aims = await page.evaluate(() => { const keep = JSON.stringify(state); const acc = {}, li = {};
   for (const m of ['siege', 'rta', 'raid', 'laby']) { setMode(m); render(); li[m] = document.querySelectorAll('#mtips li').length; applyPreset(state.units[0], 'debuff'); acc[m] = state.units[0].styleT.ACC; }
@@ -148,6 +162,14 @@ const arts = await page.evaluate(() => { const keep = JSON.stringify(state); Obj
   Object.assign(state, JSON.parse(keep)); render(); return { t, seen, txt: /Damage first: when/.test(txt) && /Built to face Fire/.test(txt), gone, sp }; });
 check('page: artifact choices reach the team file', arts.seen && arts.txt && arts.t.damage_first === true && arts.t.vs_element === 'Fire' && arts.t.attack_element === 'Wind' && arts.t.attack_weight === 50 && arts.t.left_artifact === 'bulk' && arts.t.right_artifact === 'accuracy', JSON.stringify(arts.t));
 check('page: damage first is for tanks and bruisers, the sides for everyone', arts.gone && !arts.sp.damage_first && arts.sp.right_artifact === 'accuracy', JSON.stringify(arts.sp));
+// artifact spares: a number per kind of line, element and type, and numbers saved by an older version carry over
+const spares = await page.evaluate(() => { const fields = document.querySelectorAll('#rsparebox .rs').length; const set = (k, v) => { const e = document.getElementById('rs-' + k); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); };
+  set('SPARE_BOMB', '4'); set('SPARE_WATER', '-2'); const got = reviewSettings(), sum = document.getElementById('rsparesum').textContent;
+  localStorage.setItem('sw-review-settings-v1', JSON.stringify({ preset: 'standard', vals: { ARTS_MANY: 7 } })); return { fields, got, sum }; });
+check('page: every spares setting has a field and reaches the review', spares.fields === 23 && spares.got.SPARE_BOMB === 4 && spares.got.SPARE_WATER === -2 && /2 changed/.test(spares.sum), JSON.stringify(spares));
+await page.reload(); await page.waitForFunction(() => document.querySelectorAll('.unit').length === 3, null, { timeout: 30000 });
+const old = await page.evaluate(() => reviewSettings());
+check('page: the old spares number carries over', JSON.stringify(old) === '{"SPARE_DEALT":7,"SPARE_TAKEN":7,"SPARE_ADDL":7}', JSON.stringify(old));
 check('page: no page errors', errors.length === 0, errors.join(' | ').slice(0, 300));
 
 await browser.close(); server.close();

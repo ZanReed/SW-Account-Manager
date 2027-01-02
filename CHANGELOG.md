@@ -25,8 +25,20 @@ Zealand time.
   in full and the other elements' don't count. ([#31])
 - **Added:** "Built to kill" an element for any monster (`"attack_element": "Wind"`), with a weight for monsters that also fight
   other elements (`"attack_weight": 50`). Planned kills keep their real enemy. ([#31])
+- **Added:** the number of spare artifacts to keep is a setting for each kind of line (damage dealt, damage taken, skill accuracy,
+  bomb and so on), and each element and type can keep more or fewer. The report shows how many each setting kept. Before, there
+  were two numbers for everything (`ARTS_MANY` and `ARTS_FEW`); they still work and set the new ones together. ([#32])
 - **Added:** the left (element) and right (type) artifact can each be picked for damage or bulk on their own, and the right one also
   for accuracy, weighed by how much it helps debuffs land. ([#31])
+- **Added:** bombs. They deal attack times the skill's multiplier, raised by skill-ups and the Bomb DMG artifact line, with no crit,
+  DEF, element or glancing. Bombers are built for attack (crit counts for nothing), and a planned kill counts a bomb when the
+  enemy has taken enough turns (`"enemy_turns"` on a hit, or the simulated turn order) or when a skill sets it off (Seara,
+  Zibrolta, Carrack). Brand on the target raises them. Bombs whose size isn't in the monster data
+  need `"bomb_mult"`. ([#33])
+- **Added:** built-in bomb sizes for John's skill 3 (4.5 times attack) and Figaro's passive (5 times attack, from one player's test). ([#34])
+- **Added:** continuous damage in planned kills: 5% of max HP per effect on each enemy turn, as often as it lands, at most 10
+  effects. Shields soak it, Sath doubles it, and Groa's spread hits the rest of the wave outside boss battles.
+  Blowing it up deals all the turns it has left. Final Abyss bosses and Trial of Ascension bosses are immune. ([#33])
 - **Changed:** artifact verdicts now count rolls in the lines a monster really wants. Efficiency, score and grade no longer decide,
   so many verdicts come out differently. New verdicts: surplus, and likely sell as a duplicate. ([#31])
 - **Changed:** the artifact numbers in the review settings are new. Your saved changes to the old ones are dropped. ([#31])
@@ -50,6 +62,9 @@ Zealand time.
 - **Fixed:** Teshar's Tempest, the second hit on every enemy after his own attack, now counts in planned kills. ([#27])
 - **Fixed:** an ATK buff given to one ally was left out when a teammate who buffs everyone had not moved yet. ([#27])
 - **Fixed:** the "Pure" enemies in Spiritual Realm have no element. ([#27])
+- **Changed:** Chilling's speed grows by 15 for each buff on him in the simulated turn order: his own speed and crit buffs,
+  teammates' buffs that always land, Will and Shield sets. The turn order lists the change. His damage doesn't count it, and
+  neither do stolen buffs. `atb_sim.py` also no longer gives him a permanent speed buff. ([#35])
 
 ## [0.5.0] (2026-12-25)
 
@@ -158,3 +173,7 @@ First public version. ([#1])
 [#29]: https://github.com/ZanReed/SW-Account-Manager/pull/29
 [#30]: https://github.com/ZanReed/SW-Account-Manager/pull/30
 [#31]: https://github.com/ZanReed/SW-Account-Manager/pull/31
+[#32]: https://github.com/ZanReed/SW-Account-Manager/pull/32
+[#33]: https://github.com/ZanReed/SW-Account-Manager/pull/33
+[#34]: https://github.com/ZanReed/SW-Account-Manager/pull/34
+[#35]: https://github.com/ZanReed/SW-Account-Manager/pull/35
