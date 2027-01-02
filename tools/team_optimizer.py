@@ -2844,7 +2844,7 @@ def kill_checks(units, ctx, checks, samples=None, seed=7):
         if bar_: tg = dict(tg, barrier_hits=bar_)
         row = dict(name=c.get('name', ''), need=goal_, chance=p, expected=float(dmg.mean()), low=float(np.percentile(dmg, 1)),
                    parts=parts, debuffs=debs, target=tg, hits=nhits)
-        if turns_[0] or bomb_rows_: row['enemy_turns'] = turns_[0]
+        if turns_[0] or bomb_rows_: row['target_turns'] = turns_[0]
         if bomb_rows_: row['bombs'] = [dict(b_, off='after_turns' in b_) for b_ in bomb_rows_]
         if dot_['ticks'] or dot_['spread'] or dot_['burst']: row['dots'] = dot_
         elif D[:, 0].any(): row['dots_left'] = float(D[:, 0].sum(1).mean())   # left on the target with no turn to tick on
@@ -4095,7 +4095,10 @@ def _optimise(team, acc, data, log=print):
                     r['auto_attackers'] = True; r['enemy_turns'] = len(foes_); r['one_enemy'] = bool(c_.get('_one_enemy'))
                     if done_: r['turn_note'] = (f"finished at move {done_['n']}, " if r['chance'] >= 0.99 else f"not certain by move {done_['n']}, ") + (f"after {len(foes_)} enemy turn{'s' if len(foes_) != 1 else ''}" if foes_ else 'before any enemy turn')
                 elif r['enemy_first']: r['enemy_turn'] = 1.0
-                if (r['enemy_first'] or done_ is None) and to['fails']:
+                # the player's plan waits for a bomb or continuous damage after its last hit
+                wait_ = int((c_.get('attackers') or [{}])[-1].get('enemy_turns') or 0)
+                if wait_ and done_ is not None: r['turn_note'] = ('last hit' if not r['enemy_first'] else f"{r['enemy_first']['name']} moves before the last hit") + f" at move {done_['n']}, then the plan waits for {wait_} enemy turn{'s' if wait_ != 1 else ''}"
+                if (r['enemy_first'] or done_ is None or wait_) and to['fails']:
                     r['chance_no_turns'] = r['chance']; r['chance'] = 0.0
                 late_ = late_finisher(units, ctx, c_, r, to_of(c_)['moves'])
                 if late_: r['late_finisher'] = late_

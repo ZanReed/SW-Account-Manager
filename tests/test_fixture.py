@@ -251,6 +251,9 @@ bt_ = [{"name": "Taurus", "unit_master_id": mid_('Taurus', 1), "goal": "damage"}
 bo_ = one_(bt_, kill_checks=[{"name": "golem", "target": {"def": 1200, "max_hp": 60000, "element": "Water", "res": 15}, "attackers": [{"unit": "Hemos", "skill": 2}, {"unit": "Taurus", "skill": 2, "enemy_turns": 2}]}])
 bk1_ = bo_[1].kill_results[0][0]; tau_ = bo_[0][0].result
 check('bombs and continuous damage reach the kill check and the report', bk1_.get('error') is None and bk1_['bombs'][0]['off'] and bk1_['dots']['ticks'] == 2 and any('bomb of Taurus S2 deals' in n_ for n_ in bo_[3]), str(bk1_))
+bw_ = lambda f_: one_(bt_, kill_checks=[{"name": "golem", "target": {"def": 1200, "max_hp": 5000, "element": "Water", "res": 15}, "attackers": [{"unit": "Taurus", "skill": 2, "enemy_turns": 2}]}], turn_sim={"enemies": [{"name": "golem", "spd": 50}], "enemy_turn_fails": f_})[1].kill_results[0][0]
+bw1_, bw2_ = bw_(False), bw_(True)
+check('a plan that waits for its bomb says so, and fails where an enemy turn loses the run', 'waits for 2 enemy turns' in bw1_['turn_note'] and abs(bw1_['chance'] - 0.85) < 0.02 and bw2_['chance'] == 0, str((bw1_['turn_note'], bw1_['chance'], bw2_['chance'])))
 check('a bomber is scored on its bomb', abs(tau_['score'] / (bk1_['bombs'][0]['damage']) - 1) < 1e-6, str((tau_['score'], bk1_['bombs'][0]['damage'])))
 
 ak_ = [{"name": "Wave 1 golem", "wave": 1, "target": {"def": 800, "max_hp": 9000, "element": None, "boss": False}}, {"name": "Wave 2 boss", "wave": 2, "target": {"def": 1500, "max_hp": 110000, "element": None, "boss": True}}]

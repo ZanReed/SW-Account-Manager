@@ -56,6 +56,14 @@ await page.fill('#u2-soniaatk', '2200');
 await page.waitForTimeout(300);
 check('page: Sonia-proof goes into the team file', /"sonia_proof": 2200/.test(await page.$eval('#json', e => e.value)));
 
+// bombs and continuous damage: a bomb skill can be listed on a planned kill, which then asks for the enemy's turns
+const bomb = await page.evaluate(() => { const keep = JSON.stringify(state); const mid = findByName('Taurus', 'Wind');
+  state.units = [{ name: 'Taurus', mid, goal: 'damage' }]; setMode('cairos'); state.kills = [{ ei: 'custom', hp: 30000, def: 1000, el: '', res: 15, atk: ['Taurus|2', '', ''], et: { 0: '2' } }];
+  applyPreset(state.units[0], 'nuker'); render(); const tf = teamFile();
+  const r = { turns: !!document.getElementById('k0et0'), hit: tf.kill_checks[0].attackers[0], cr: state.units[0].styleT.CR, m4: state.units[0].mains[4] }; state = JSON.parse(keep); attachOwned(); render(); return r; });
+check('page: a planned bomb asks for the enemy turns and passes them on', bomb.turns && bomb.hit.enemy_turns === 2 && bomb.hit.skill === 2, JSON.stringify(bomb));
+check('page: the nuker preset drops crit for a bomber', bomb.cr === 0 && bomb.m4.join() === 'ATK%', JSON.stringify(bomb));
+
 // stats and sets to aim for: shown per content, and the debuffer preset asks for the accuracy that content needs
 const aims = await page.evaluate(() => { const keep = JSON.stringify(state); const acc = {}, li = {};
   for (const m of ['siege', 'rta', 'raid', 'laby']) { setMode(m); render(); li[m] = document.querySelectorAll('#mtips li').length; applyPreset(state.units[0], 'debuff'); acc[m] = state.units[0].styleT.ACC; }

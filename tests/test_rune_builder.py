@@ -75,7 +75,7 @@ check('bomb: one enemy turn is not enough', kc_([_tau], [("Taurus", 2, 1)], {"ma
 check('bomb: goes off on the 2nd enemy turn, as often as it lands (85%)', kc_([_tau], [("Taurus", 2, 2)], {"max_hp": 15000})['chance'], 0.85, 0.01)
 _sea = built_('Seara')
 r_ = kc_([_tau, _sea], [("Taurus", 2), ("Seara", 3)], {"def": 1e9, "max_hp": 15000})
-check('Seara S3 sets the bomb off at once', (abs(r_['chance'] - 0.85) < 0.01, r_['bombs'][0]['after_turns'], r_['enemy_turns']), (True, 0, 0))
+check('Seara S3 sets the bomb off at once', (abs(r_['chance'] - 0.85) < 0.01, r_['bombs'][0]['after_turns'], r_['target_turns']), (True, 0, 0))
 a_, b_ = (kc_([_tau], [("Taurus", 2), ("Taurus", 1, n_)], {"shield_pct": 50})['expected'] for n_ in (0, 2))
 check('bomb: a shield soaks it (up after the first hit)', round(a_) == round(b_) > 0, True)
 _kob = built_('Malaka')
