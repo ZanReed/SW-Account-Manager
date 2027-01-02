@@ -3508,6 +3508,7 @@ def deep_text(u):
     held = ', '.join(held[:-1]) + ' and ' + held[-1] if len(held) > 1 else held[0]
     out = ('its runes are the best there are for this goal' if b == 0 else f'other runes could add at most {max(b, 0.001):.1%}' if b is not None else 'no better runes turned up, but that is not proven') + f' with {held}'
     if mate and d.get('auras'): out += ', keeping the aura sets it brings'
+    if d.get('held_spd'): out += f", at the {u.result['spd']} speed it has (the speed rules of this team leave it no other)"
     if u.goal == 'speed': out += ' (speed first, then bulk)'
     if d.get('tried'): out += f". {d['tried']} other artifact and relic combination{'s' if d['tried'] > 1 else ''} got {'their' if d['tried'] > 1 else 'its'} own best runes, and none did better"
     if mate:
@@ -4101,6 +4102,9 @@ def _optimise(team, acc, data, log=print):
         was_ = u.spec.get('_spd_was')
         if was_ is not None:
             u.loose = not lo <= was_ <= hi; lo, hi = min(lo, was_), max(hi, was_)
+        # the same for the deep search, which then holds it at exactly that speed, so no move can change
+        st_ = (deep or {}).get('start'); held_spd = bool(st_) and not (lo <= st_['spd'] <= hi and lo0 <= st_['spd0'] <= hi0)
+        if held_spd: lo = hi = st_['spd']; lo0 = hi0 = st_['spd0']
         buffs = set(u.spec['buffs']) if 'buffs' in u.spec else set(team_buffs)
         sm = {int(k): {STID[x] for x in v} for k, v in (u.spec.get('slot_main') or {}).items()}
         slot_ok = lambda r, sm=sm: (r['slot'] not in sm) or (r['main'] in sm[r['slot']])
@@ -4190,7 +4194,7 @@ def _optimise(team, acc, data, log=print):
                 if sc0 >= best[0]: best = (sc0, old['runes'], old['arts'], old.get('relic'))
             if best[1] is not None and best[0] > -1e17:
                 got = deep_gear(u, factory_, pool, slot_ok, (c1, c2), rcands, repick_, best, time.time() + DEEP_SECONDS)
-                best, deep_info = got[:4], got[4]
+                best, deep_info = got[:4], dict(got[4], held_spd=held_spd)
         if best[1] is None:
             return None
         sc, rs, ua, urel = best
