@@ -345,6 +345,20 @@ check('team-up: co-op artifact damage counts on the skill that calls allies, not
 ic_ = lambda df_: T.team_up_pulls(type('U', (), {'result': {'stats': {'df': np.array([df_])}}})(), {'c2u': 2056})
 check('team-up: Icaru calls three allies only from 3,301 DEF', (ic_(3301), ic_(3200)) == (3, 1))
 
+# ---- each artifact can be picked for its own purpose (left = element, right = type)
+def sides_(**k):
+    u_, _, _, notes_ = T.optimise({"content": "siege", "units": [dict({"name": "Galleon", "goal": "tank"}, **k)]}, T.Account(D), DATA, log=lambda *a: None)
+    r_ = u_[0].result; return {a_['type']: a_ for a_ in r_['arts']}, r_
+acc_sum_ = lambda a_: sum(a_['L'].get(k_, 0) for k_ in (407, 408, 409))
+ac_, ra_ = sides_(right_artifact='accuracy'); lb_, _ = sides_(left_artifact='bulk', right_artifact='accuracy', vs_element='Fire')
+best_ = max((a_ for a_ in T.Account(D).arts if a_['type'] == 2 and a_['style'] in (ac_[2]['style'], 98)), key=acc_sum_)
+check('right artifact for accuracy: takes an accuracy line when the box has one', acc_sum_(ac_[2]) > 0 or acc_sum_(best_) == 0, str(ac_[2]['L']))
+check('right artifact for accuracy: both artifacts are there, one of each type', set(ac_) == {1, 2} and set(lb_) == {1, 2})
+for bad_ in ({'left_artifact': 'accuracy'}, {'right_artifact': 'speed'}, {'vs_element': 'Earth'}):
+    try: sides_(**bad_); ok_ = False
+    except SystemExit: ok_ = True
+    check(f'artifact choice: {bad_} is refused', ok_)
+
 # a wave that waits for teammates it does not need before its finisher moves (an order copied from a team whose opener one-shots it)
 class LU_:
     def __init__(s_, n_, spd_, sk_): s_.name = n_; s_.result = {'spd': spd_}; s_.spec = {}; s_._k = sk_

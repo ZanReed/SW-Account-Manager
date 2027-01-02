@@ -188,6 +188,11 @@ SETTINGS = [
     ('TURN_SIM_TURNS', 12, 2, 'Turn order', 'Moves simulated in the turn order', 'How many moves of the opening the turn order shows and checks.', 4, 40, 1, 'moves'),
 ]
 SETTING_KEYS = {s[0]: s for s in SETTINGS}
+# "damage_first" on a tank or bruiser: score = damage^1.6 x bulk^0.4, so 1% damage is worth giving up about 4% bulk. This
+# tool's own numbers (Zan 2027-01-02 asked for the option, not for a ratio).
+DAMAGE_FIRST_TILT = (1.6, 0.4)
+ARTIFACT_AIMS = {'left_artifact': ('damage', 'bulk'), 'right_artifact': ('damage', 'bulk', 'accuracy')}
+def artifact_aimed(spec): return any(spec.get(k) for k in ('damage_first', 'vs_element', *ARTIFACT_AIMS))
 CHANGED = {}
 
 def apply_settings(values=None):
@@ -530,7 +535,19 @@ TEAM_HELP = """Team file keys (JSON):
     relic        relic id to fix one, or "none"; "relic_main": "auto" (default: no ATK relic unless the unit deals ATK-based
                  damage) | "any" | "hp" | "atk" | "def"
     artifact_damage  true on a tank or bruiser goal = artifact-damage unit: built bulky, artifacts picked for the summed
-                 additional damage per hit (Ramael and Judiah, Ganymede)
+                 additional damage per hit (Ramael and Judiah, Ganymede). Scored as bulk x the damage of its skills, so every hit
+                 of a multi-hit skill carries the lines and a single-hit monster gets less out of them
+    damage_first true on a tank or bruiser goal = when damage and bulk compete, damage wins (see DAMAGE_FIRST_TILT): for
+                 monsters whose extra damage matters more than being a little tankier. Nothing is forbidden or required
+    vs_element   "Fire" = the enemy element this monster is built to face: "damage taken from Fire" lines count in full and the
+                 other elements' not at all (without it all five count as an average), and "damage on Fire" lines, the
+                 crit bonus and glancing count too unless the target already names an element
+    left_artifact / right_artifact   any goal: what that one artifact is picked for, whatever the rest of the build does:
+                 "damage" (the damage-first score), "bulk" (effective HP, "damage taken from" lines included) or, on the
+                 right (type) artifact only, "accuracy": the goal's score x the chance that its debuffs land, so skill
+                 accuracy wins bulk or damage only for what it adds to landing. It reads "acc_skill" when given, else every
+                 skill with a debuff or strip (a monster that needs accuracy on several skills gains less from one line).
+                 Enemy RES: the target's "res", else 50 in PvE and 100 elsewhere (85 ACC = the useful maximum)
     ignore_def   damage skills that ignore DEF come from the skill data; false turns it off, [3] names the skill numbers
     sonia_proof  RTA only. true | 3000 | {"atk_plus": 2100, "lead": 0}: keep combat DEF above 60% of an enemy Sonia's
                  unbuffed combat ATK so her Guard Crush (S2) can't ignore it (true = SONIA_PROOF_ATK; dict = her screen +ATK)
@@ -800,6 +817,12 @@ class Unit:
         self.goal = spec.get('goal', 'damage')
         if self.goal not in ('speed', 'damage', 'bruiser', 'tank'):
             sys.exit(f"{self.name}: unknown goal '{self.goal}' (use speed, damage, bruiser or tank)")
+        if spec.get('vs_element'):
+            e_ = str(spec['vs_element']).strip().capitalize()
+            if e_ not in ELEM_DMG_LINE: sys.exit(f"{self.name}: vs_element must be one of {', '.join(ELEM_DMG_LINE)}, not {spec['vs_element']!r}")
+            spec['vs_element'] = e_
+        for k, ok_ in ARTIFACT_AIMS.items():
+            if spec.get(k) and spec[k] not in ok_: sys.exit(f"{self.name}: {k} must be one of {', '.join(ok_)}, not {spec[k]!r}")
         if self.goal == 'damage' and not self.dmg_skills:
             sys.exit(f"{self.name} has no damaging skill in the monster data, so the damage goal can't be scored; use speed, bruiser or tank")
         if spec.get('skill') and self.goal == 'damage' and not (self.skill(spec['skill']) or {}).get('mult'):
@@ -987,6 +1010,7 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     # and the enemy it is scored against: its own "target", else the planned kill that leans on it most (see plan_targets)
     utg_ = dict(ctx.target, def_break=unit.brk_p) if getattr(unit, 'brk_p', None) is not None else ctx.target
     if getattr(unit, 'own_target', None): utg_ = dict(utg_, **unit.own_target)
+    if unit.spec.get('vs_element') and not utg_.get('element'): utg_ = dict(utg_, element=unit.spec['vs_element'])
     # the Soul Barrier is broken by the whole team's hits, so a build score leaves it out (it made every short skill score 0);
     # damage() itself still counts it, and the planned kills count it across all attackers
     stg_ = dict(utg_, barrier_hits=0) if utg_.get('barrier_hits') else utg_
@@ -1032,6 +1056,8 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     acc_line = L.get({1: 407, 2: 408, 3: 409}.get(acc_sk, 0), 0)
     goal = mode or unit.goal
     tilt_ = unit.tilt if goal == 'bruiser' and not mode else None
+    first_ = bool(spec.get('damage_first')) and goal in ('tank', 'bruiser') and not mode
+    if first_: tilt_ = DAMAGE_FIRST_TILT
     soft_ = {} if mode else {k: (STYLE_KEYS[k], float(v)) for k, v in (unit.soft or {}).items() if v}
     if soft_ and ('CR' in soft_ or 'CD' in soft_):   # crit targets only where the monster's damage can crit
         if not unit.dmg_skills or not unit.needs_cr(unit.dmg_skills): soft_.pop('CR', None)
@@ -1278,7 +1304,8 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
     elif ctx.content == 'rta' and not any(re.search(r'\{DEF\}', s.get('mult') or '') for s in unit.skills): def_w = RTA_DEF_WEIGHT
     else: def_w = 1.0
     def ehp(st):
-        red = min(0.3, L.get(214, 0) / 100 * 0.3) + sum(L.get(k, 0) for k in range(305, 310)) / 100 / 5
+        vs_ = spec.get('vs_element')   # the "damage taken from" lines: the named element in full, else the average of all five
+        red = min(0.3, L.get(214, 0) / 100 * 0.3) + (L.get(ELEM_DMG_LINE[vs_] + 5, 0) / 100 if vs_ else sum(L.get(k, 0) for k in range(305, 310)) / 100 / 5)
         red = red + st.get('rred', 0)
         return st['hp'] * (1140 + 3.5 * st['df'] * def_w) / 1000 / (1 - np.minimum(0.7, red))
 
@@ -1348,6 +1375,22 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
         vb_ = np.where(hb_ >= need, need * (1 + pk_) + 0.01 * avg, np.minimum(avg * hb_ / np.maximum(1, hc_), need))
         return (1 - p_) * v + p_ * np.maximum(v, vb_)
 
+    # what one artifact is being picked for (set by pick_arts while it chooses a side), None = the goal's own score
+    aim_ = None if mode else getattr(unit, 'aim', None)
+    acc_slots_ = acc_aim_slots(unit) if aim_ == 'accuracy' else []
+    acc_res_ = float(stg_.get('res') or (KILL_DEFAULT_RES if ctx.content in PVE_CONTENT else 100))
+    def land(st):
+        """Average chance (proc rate left out) that a debuff of these skills is not resisted."""
+        return sum(1 - np.clip((acc_res_ - st['acc'] - L.get(406 + n_, 0)) / 100, 0.15, 1) for n_ in acc_slots_) / len(acc_slots_)
+    def skill_damage(st, V, counts, nint):
+        """Damage per attack for the "added damage" and "damage first" scores. On a monster built bulky the skills are read at the
+        ATK and crit it has without runes: runes stay on HP, DEF and SPD instead of drifting into a crit build."""
+        if not dsk: return np.maximum(1.0, addl(st))
+        if goal in ('tank', 'speed'):
+            if not bare_: bare_.append({k_: float(x_[0]) for k_, x_ in stats(V[:1] * 0, {k_: x_[:1] * 0 for k_, x_ in counts.items()}, nint[:1] * 0)[0].items() if k_ in ('atk', 'cr', 'cd')})
+            st = dict(st, **{k_: np.full(len(V), x_) for k_, x_ in bare_[0].items()})
+        return np.maximum(1.0, damage(st, dsk, tg=stg_))
+    bare_ = []   # ATK, CR and CD without runes, filled on first use
     def fn(V, counts, nint, S, detail=False):
         st, ok = stats(V, counts, nint)
         if detail: return st
@@ -1384,11 +1427,17 @@ def make_fn(unit, ctx, arts_L, arts_flat, team_sets, buffs, spd_lo, spd_hi, mode
             else: sc = damage(st, dsk, tg=stg_) * ehp(st) / 1e6 if dsk else ehp(st)
         else:
             sc = ehp(st)
-        if art_dmg and goal in ('tank', 'bruiser'):
+        if goal in ('tank', 'bruiser') and (art_dmg or first_):
             # Artifact-damage unit (Zan 2026-12-16: Ramael and Judiah, Ganymede, Karuel, Lanoah; built tanky, artifacts
-            # picked for additional damage per hit). Score = bulk x the summed additional damage of one hit (DEF never
-            # reduces it). The even weighting of the two is this tool's own choice, not a rule from Zan.
-            sc = ehp(st) * np.maximum(1.0, addl(st))
+            # picked for additional damage per hit) and "damage_first" (Zan 2027-01-02: Tarnisha). Score = the damage of its
+            # skills x bulk, tilted toward damage for "damage_first". Every hit carries the additional damage (never reduced
+            # by DEF), so multi-hit skills gain the most. A monster with no damaging skill in the data keeps the plain sum of
+            # the lines. The weighting is this tool's own choice, not a rule from Zan.
+            ta_, tb_ = tilt_ or (1.0, 1.0)
+            sc = (skill_damage(st, V, counts, nint) / 1e3) ** ta_ * (ehp(st) / 1e3) ** tb_
+        if aim_ == 'damage': sc = (skill_damage(st, V, counts, nint) / 1e3) ** DAMAGE_FIRST_TILT[0] * (ehp(st) / 1e3) ** DAMAGE_FIRST_TILT[1]
+        elif aim_ == 'bulk': sc = ehp(st)
+        elif aim_ == 'accuracy' and acc_slots_: sc = sc * land(st)
         if fight_w_ and goal != 'speed':   # what its Fight sets add to the teammates; never at the cost of its own planned kill
             fm_ = (1 + fight_w_) ** st['fight']
             sc = sc * (np.where(sc > sole_ * (1 + DAMAGE_ROLL), fm_, 1.0) if sole_ and dsk and not getattr(fn, 'partial', False) else fm_)
@@ -1742,6 +1791,31 @@ def art_flat(arts):
         for k, v in a['L'].items(): L[k] = L.get(k, 0) + v
     return f, L
 
+def acc_aim_slots(unit):
+    """Skills a right artifact picked for accuracy is read on: "acc_skill", else every skill (passives included) with an effect
+    the enemy can resist. Only skills 1 to 3 have an accuracy line."""
+    if unit.spec.get('acc_skill') in (1, 2, 3): return [unit.spec['acc_skill']]
+    want = IMMUNITY_BLOCKS | NOT_BLOCKED | STRIPS
+    return sorted({s['slot'] for s in unit.m['skills'] if s['slot'] in (1, 2, 3) and any(e[0] in want for e in s.get('eff') or [])
+                   and not any(e[0] == 'Ignore Resistance' for e in s.get('eff') or [])})
+
+def aimed_arts(unit, rs, fn_factory, pair, sides):
+    """Re-picks each artifact that has its own aim ("left_artifact" / "right_artifact"), the other one held. Two rounds, since
+    each choice can move the other. A pick that breaks a stat floor is never taken."""
+    def score(arts, aim):
+        unit.aim = aim
+        try: f, L = art_flat(arts); return score_many([rs], fn_factory(f, L), [3])[0]
+        finally: unit.aim = None
+    pair = list(pair)
+    for _ in range(2 if unit.spec.get('left_artifact') and unit.spec.get('right_artifact') else 1):
+        for k, key in enumerate(ARTIFACT_AIMS):
+            aim = unit.spec.get(key)
+            if not aim: continue
+            test = lambda a: score([a, pair[1]] if k == 0 else [pair[0], a], aim)
+            top = max(sides[k], key=test)
+            if test(top) > test(pair[k]): pair[k] = top
+    return pair
+
 def pick_arts(unit, rs, fn_factory, arts_pool):
     attr = ELEM_ID[unit.m['element']]; style = {v: k for k, v in STYLE.items()}.get(unit.m['archetype'], 0)
     c1 = [a for a in arts_pool if a['type'] == 1 and a['attr'] in (attr, 98)]
@@ -1762,7 +1836,8 @@ def pick_arts(unit, rs, fn_factory, arts_pool):
         for b in t2:
             s = sc([a, b])
             if s > best[0]: best = (s, [a, b])
-    return best[1] or [t1[0], t2[0]]
+    pair = best[1] or [t1[0], t2[0]]
+    return aimed_arts(unit, rs, fn_factory, pair, (c1, c2)) if any(unit.spec.get(k) for k in ARTIFACT_AIMS) else pair
 
 # ---------------------------------------------------------------- kill checks and success rate
 DEBUFF_EFFECT = {'def_break': 'Decrease DEF', 'brand': 'Brand', 'buff_block': 'Beneficial Effects Blocked'}
@@ -2902,7 +2977,7 @@ def break_miss_pass(team, first, acc, data, log=print):
         return sum(sum(p['expected'] for p in r.get('parts') or [] if p['unit'] == name) / max(1.0, r['need']) for r in rs) / max(1, len(rs))
     for name in hitters:
         x = spec.get(name) or {}
-        if x.get('locked') or x.get('use_arts') or x.get('use_runes') or name in built_for: continue
+        if x.get('locked') or x.get('use_arts') or x.get('use_runes') or name in built_for or artifact_aimed(x): continue
         us, cx = cur[0], cur[1]; u = next(v for v in us if v.name == name); have = list(u.result['arts'])
         if len(have) != 2 or any(a is None for a in have): continue
         taken = {a['id'] for v in us if v is not u for a in v.result['arts'] if a}
@@ -3031,7 +3106,7 @@ def usual_gear_pass(team, first, acc, data, log=print):
     if not getattr(ctx, 'kill_results', None) or team.get('usual_gear', True) is False or team.get('_build_only') or any(not u.result for u in units): return first
     cand = {}
     for u, s in zip(units, team['units']):
-        if u.locked or s.get('use_runes') or s.get('use_arts') or not s.get('usual_gear', u.goal not in ('damage', 'bruiser')): continue
+        if u.locked or s.get('use_runes') or s.get('use_arts') or not s.get('usual_gear', u.goal not in ('damage', 'bruiser') and not artifact_aimed(s)): continue
         have_r, have_a = {r['id'] for r in u.result['runes']}, {a['id'] for a in u.result['arts'] if a}
         r_, a_ = usual_gear(acc, u.uid)
         opts = []
@@ -4613,7 +4688,24 @@ def write_report(units, ctx, check, notes, acc, data, out, team):
             st = u.result['stats']; f_, L_ = art_flat(u.result['arts'])
             ad = sum(float(np.ravel(st[k])[0]) * L_.get(c, 0) / 100 for k, c in (('atk', 219), ('hp', 218), ('df', 220), ('spd', 221)))
             notes.append(f"{u.name}: artifact-damage unit, artifacts picked for additional damage: about {ad:,.0f} per hit, before buffs (DEF does not reduce it)"
-                         + ('' if u.goal in ('tank', 'bruiser') else '; this only applies on the tank and bruiser goals, so it was ignored here'))
+                         + ('' if u.goal in ('tank', 'bruiser') else '; this only applies on the tank and bruiser goals, so it was ignored here')
+                         + ('; its skills hit once each, so the lines do less here than on a multi-hit monster' if u.goal in ('tank', 'bruiser') and u.dmg_skills and max(s.get('hits') or 1 for s in u.dmg_skills) < 2 else ''))
+    for u in units:
+        if u.result and not u.result.get('locked') and u.goal in ('tank', 'bruiser'):
+            if u.spec.get('damage_first'): notes.append(f"{u.name}: damage first, so this build gives up bulk where that buys damage")
+            if u.spec.get('vs_element'):
+                e_ = u.spec['vs_element']; L_ = art_flat(u.result['arts'])[1]
+                notes.append(f"{u.name}: built to face {e_}: its artifacts take {L_.get(ELEM_DMG_LINE[e_] + 5, 0):g}% off damage from {e_} (lines for other elements were not counted)")
+        if u.result and not u.result.get('locked') and not u.spec.get('use_arts'):
+            for k, side in (('left_artifact', 'left (element)'), ('right_artifact', 'right (type)')):
+                aim = u.spec.get(k)
+                if not aim: continue
+                if aim == 'accuracy' and not acc_aim_slots(u): notes.append(f"{u.name}: no skill 1 to 3 with a debuff the enemy can resist, so the right artifact was picked for the goal, not for accuracy"); continue
+                more = ''
+                if aim == 'accuracy':
+                    L_ = art_flat(u.result['arts'])[1]; acc0 = float(np.ravel(u.result['stats']['acc'])[0])
+                    more = ': ' + ', '.join(f"S{n} at {acc0 + L_.get(406 + n, 0):.0f} ACC ({L_.get(406 + n, 0):g} from the artifact)" for n in acc_aim_slots(u))
+                notes.append(f"{u.name}: {side} artifact picked for {aim}{more}")
     for u in units:
         if u.style and u.result and not u.result.get('locked') and 'style' not in u.result:
             u.result['style'] = style_report(u)

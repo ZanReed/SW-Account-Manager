@@ -197,6 +197,12 @@ and ACC, and enemies are allowed to move. For solo Rift Raid level 5 a safe star
 
 - Artifact lines are scored as the sum of all lines, not the best single line. Additional damage lines ignore DEF
   for the added part; units that deal damage mainly through artifacts get artifacts picked for that.
+- Every hit carries the additional damage, so multi-hit skills get the most from those lines. Single-hit monsters can still
+  want them when any extra damage beats a little more bulk (Tarnisha): that is the player's choice, `damage_first`.
+- A tank built to face one element (siege, a boss) wants "damage taken from" that element; lines for other elements do
+  nothing there (`vs_element`).
+- The left (element) and right (type) artifact can serve different purposes. On crowd control monsters the right one often
+  goes to skill accuracy while the left one carries damage or bulk (`left_artifact`, `right_artifact`).
 - ATK relics go only on units dealing ATK-based damage. Supports and tanks get HP relics.
 
 ## 10. Data

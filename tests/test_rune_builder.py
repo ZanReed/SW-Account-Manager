@@ -130,6 +130,24 @@ _f2 = T.make_fn(unit(julie, goal='speed'), ctx(lead=GALLEON_LEAD, tower=0.15), {
 check('no-lead SPD floor rejects a 254 no-lead build', bool(_f2(*line(sets=[3] * 4, SPD=109), None)[1][0]), False)
 check('no-lead SPD floor accepts it at +110 (no-lead 255)', bool(_f2(*line(sets=[3] * 4, SPD=110), None)[1][0]), True)
 
+# ------------------------------------------------------------------ 3b. tanks: the element they face, additional damage, damage first (Zan 2027-01-02)
+def tank_score(m, L, V=None, aim=None, main=None, **spec):
+    u_ = unit(m, **{'goal': 'tank', **spec}); u_.aim = aim
+    return float(T.make_fn(u_, ctx(), L, dict({'HP': 0, 'ATK': 0, 'DEF': 0}, **(main or {})), {}, set(), 0, 10_000)(*(V or line(HPP=100, DEFP=60, SPD=100)), None)[0][0])
+juno, tarn = mon('Juno'), mon('Tarnisha')
+gain = lambda m, a, b, **k: tank_score(m, a, **k) / tank_score(m, b, **k)
+check('vs Fire: 20% less from Fire counts in full', gain(tarn, {305: 20}, {}, vs_element='Fire'), 1 / 0.8, 1e-9)
+check('vs Fire: a Wind line counts for nothing', gain(tarn, {307: 20}, {}, vs_element='Fire'), 1.0, 1e-9)
+check('no element named: one element line counts as a fifth', gain(tarn, {305: 20}, {}), 1 / 0.96, 1e-9)
+twin = lambda h: dict(juno, skills=[dict(juno['skills'][0], hits=h, mult=f'{3.9 / h}*{{ATK}}')])   # the same total damage in h hits
+check('additional damage is worth more on three hits than on one', gain(twin(3), {221: 40}, {}, artifact_damage=True) > gain(twin(1), {221: 40}, {}, artifact_damage=True) > 1, True)
+check('an additional-damage tank is not pushed into CR runes', tank_score(juno, {221: 40}, V=line(CR=50, CD=50, ATKP=50), artifact_damage=True), tank_score(juno, {221: 40}, V=line(), artifact_damage=True), 1e-6)
+check('a plain tank ignores additional damage, damage first does not', (gain(tarn, {221: 40}, {}) == 1, gain(tarn, {221: 40}, {}, damage_first=True) > 1), (True, True))
+check('damage first takes damage over a little bulk, a plain tank the bulk', [tank_score(tarn, {221: 40}, **k) > tank_score(tarn, {214: 12}, **k) for k in ({}, dict(damage_first=True))], [False, True])
+check('accuracy aim: a line on a debuff skill helps until the resist minimum', (gain(tarn, {408: 10}, {}, aim='accuracy', acc_skill=2) > 1, gain(tarn, {408: 10}, {}, aim='accuracy', acc_skill=2, V=line(ACC=60))), (True, 1.0))
+check('accuracy aim: a line for a skill that is not the chosen one does nothing', gain(tarn, {407: 10}, {}, aim='accuracy', acc_skill=2), 1.0, 1e-9)
+check('accuracy aim: with no skill chosen, every debuff skill counts', T.acc_aim_slots(unit(tarn)), [1, 2, 3])
+
 # ------------------------------------------------------------------ 4. damage doc worked example (Abigail S3: 26,311 crit / 10,426 non-crit)
 abi = dict(name='Abigail (doc example)', element='Water', archetype='Attack', awaken=1, hp=9225, atk=736, def_=626, spd=103, cr=15, cd=50,
            res=15, acc=0, leader=None, skills=[dict(slot=3, name='S3', passive=False, aoe=False, hits=1, mult='3.5*{ATK}',
